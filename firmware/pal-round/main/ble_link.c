@@ -97,6 +97,9 @@ static bool s_busy;
 static int64_t s_last_traffic;
 
 static void advertise(void);
+static int64_t s_fast_until;   // advertise fast until then (esp_timer µs)
+static bool s_adv_fast;        // the running advertisement is the fast one
+#define FAST_ADV_US (60 * 1000000LL)
 
 // --- the gateway host (DNS hook) ------------------------------------------------------
 
@@ -277,6 +280,7 @@ static int gap_event(struct ble_gap_event *e, void *arg)
         s_subscribed = false;
         s_busy = false;
         post_ctrl(C_DISCONNECTED, 0, 0, 0);
+        s_fast_until = esp_timer_get_time() + FAST_ADV_US;   // the phone is probably right there
         advertise();
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:
@@ -339,9 +343,14 @@ static void advertise(void)
     r.name_len = strlen(s_name);
     r.name_is_complete = 1;
     ble_gap_adv_rsp_set_fields(&r);
-    // pairing: fast (the phone is scanning right now); relay: ~0.76 s (the
-    // phone's background autoConnect finds it within seconds, ~0.1 mA)
-    uint16_t itvl = s_pairing ? 160 : 1216;
+    // Pairing, and the first minute of waiting for the phone (relay just
+    // started, or the phone just dropped): 100 ms, so the phone's scan finds it
+    // in a second or two. Then ~0.32 s: Android's low-duty background scan
+    // windows are short, and at the old 0.76 s it could miss the Round for
+    // minutes. Costs ~0.2 mA while waiting, nothing once connected.
+    bool fast = s_pairing || esp_timer_get_time() < s_fast_until;
+    s_adv_fast = fast;
+    uint16_t itvl = fast ? 160 : 510;
     struct ble_gap_adv_params p = {
         .conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN, .itvl_min = itvl, .itvl_max = itvl + 32,
     };
@@ -685,9 +694,12 @@ static void common_init(void)
 static esp_timer_handle_t s_adv_timer;
 static void adv_check(void *arg)
 {
-    if (s_running && s_relay && s_conn == BLE_HS_CONN_HANDLE_NONE && !ble_gap_adv_active()) {
+    if (!s_running || !s_relay || s_conn != BLE_HS_CONN_HANDLE_NONE) return;
+    if (!ble_gap_adv_active()) {
         ESP_LOGW(TAG, "not advertising while waiting for the phone: restarting it");
         advertise();
+    } else if (s_adv_fast && !s_pairing && esp_timer_get_time() >= s_fast_until) {
+        advertise();   // the fast minute is over: slow down
     }
 }
 
@@ -705,6 +717,7 @@ bool link_start(void)
     xQueueReset(s_ctrl);
     s_relay = true;
     s_up = false;
+    s_fast_until = esp_timer_get_time() + FAST_ADV_US;
     xTaskCreateWithCaps(bridge_task, "link", 6144, NULL, 5, &s_bridge, MALLOC_CAP_SPIRAM);
     advertise();
     if (!s_adv_timer) {

@@ -16,10 +16,16 @@ import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.bluetooth.BluetoothStatusCodes;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanFilter;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Handler;
@@ -39,6 +45,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -51,9 +58,10 @@ import java.util.concurrent.LinkedBlockingQueue;
  * Threading: every bit of link state (GATT, the op queue, the stream map) is
  * owned by one HandlerThread. GATT callbacks and socket worker threads post to
  * it. Each stream has a socket reader (blocks on credit, then on read) and a
- * writer (blocks on its queue). No timers run while idle: reconnection is the
- * OS's autoConnect, and the only delayed callbacks are one-shot GATT-op
- * timeouts / write retries that exist only while an op is in flight.
+ * writer (blocks on its queue). While waiting for the Round, a pending
+ * autoConnect plus a filtered scan (see "finding the Round") bring the link up;
+ * once connected, the only delayed callbacks are one-shot GATT-op timeouts /
+ * write retries that exist only while an op is in flight.
  */
 @SuppressLint("MissingPermission")   // BLUETOOTH_CONNECT is checked before any GATT use
 public class PalLinkService extends Service {
@@ -101,19 +109,54 @@ public class PalLinkService extends Service {
     };
     private final Runnable pumpRunnable = this::pump;
 
-    // Reconnecting after a drop: a few quick direct connects first (seconds,
-    // while the Round is most likely right there), then the OS's low-power
-    // autoConnect. Some stacks let a pending autoConnect go stale, so while
-    // still disconnected the client is re-armed every few minutes.
-    private static final int DIRECT_TRIES = 3;
+    // Reconnecting after a drop: one quick direct connect first (the Round is
+    // most likely right there), then a pending autoConnect plus the scan below.
+    // Some stacks let a pending autoConnect go stale, so while still
+    // disconnected the client (and the scan) is re-armed every few minutes.
+    private static final int DIRECT_TRIES = 1;
     private static final long DIRECT_REARM_MS = 35_000;   // Android gives up a direct connect after ~30 s
     private static final long AUTO_REARM_MS = 180_000;
     private int directLeft = 0;
     private final Runnable rearm = () -> {
         if (destroyed || gattConnected) return;
         Log.i(TAG, "still disconnected — re-arming the connection");
+        stopScan();   // restarted by connect(); long-running scans get downgraded by the OS
         closeGatt();
         connect();
+    };
+
+    // ---- finding the Round ---------------------------------------------------
+    // autoConnect alone relies on the controller's background scan, whose
+    // windows are short: with the Round advertising every few hundred ms it
+    // could take minutes, or "rarely", to connect. So while waiting, the
+    // service also runs a scan filtered to the Round's address (allowed with
+    // the screen off from a foreground service): low-latency for the first
+    // half minute, low-power after that. The moment it sees the Round, it
+    // drops the pending autoConnect and connects directly (about a second).
+    private static final long SCAN_FAST_MS = 30_000;
+    private boolean scanning = false;
+    private boolean scanFast = false;
+    private boolean scanFastNext = true;   // the next scan starts fast (service start, a drop)
+    private long lastScanConnectAt = -60_000;
+    private final Runnable scanSlowDown = () -> {
+        if (!scanning || !scanFast) return;
+        stopScan();
+        startScan(false);
+    };
+    private final ScanCallback scanCallback = new ScanCallback() {
+        @Override
+        public void onScanResult(int callbackType, ScanResult result) {
+            final String a = result.getDevice() != null ? result.getDevice().getAddress() : null;
+            h.post(() -> onScanHit(a));
+        }
+
+        @Override
+        public void onScanFailed(int errorCode) {
+            h.post(() -> {
+                Log.w(TAG, "scan failed (" + errorCode + ") — relying on autoConnect");
+                scanning = false;
+            });
+        }
     };
 
     // ---- lifecycle -----------------------------------------------------------
@@ -164,6 +207,7 @@ public class PalLinkService extends Service {
                 try { unregisterReceiver(adapterReceiver); } catch (Exception ignored) { }
                 receiverRegistered = false;
             }
+            stopScan();
             closeGatt();
             PalLinkState.setLive(false, false, 0);
             thread.quitSafely();
@@ -261,6 +305,8 @@ public class PalLinkService extends Service {
         }
         boolean direct = directLeft > 0;
         if (direct) directLeft--;
+        if (direct) stopScan();
+        else { startScan(scanFastNext); scanFastNext = false; }
         Log.i(TAG, "connectGatt(" + (direct ? "direct" : "autoConnect") + ") " + address);
         // autoConnect=true: the controller's low-duty background scan brings the
         // link up whenever the Round advertises — no app-side scanning/polling.
@@ -269,6 +315,62 @@ public class PalLinkService extends Service {
         h.removeCallbacks(rearm);
         h.postDelayed(rearm, direct ? DIRECT_REARM_MS : AUTO_REARM_MS);
         publish();
+    }
+
+    private boolean hasScanPermission() {
+        String perm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            ? "android.permission.BLUETOOTH_SCAN" : "android.permission.ACCESS_FINE_LOCATION";
+        return ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void startScan(boolean fast) {
+        if (scanning || destroyed || gattConnected || address == null || !hasScanPermission()) return;
+        BluetoothManager bm = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+        BluetoothLeScanner sc = adapter != null && adapter.isEnabled() ? adapter.getBluetoothLeScanner() : null;
+        if (sc == null) return;
+        ScanSettings set = new ScanSettings.Builder()
+            .setScanMode(fast ? ScanSettings.SCAN_MODE_LOW_LATENCY : ScanSettings.SCAN_MODE_LOW_POWER)
+            .build();
+        try {
+            sc.startScan(Collections.singletonList(new ScanFilter.Builder().setDeviceAddress(address).build()),
+                set, scanCallback);
+        } catch (Exception e) {
+            Log.w(TAG, "startScan failed", e);
+            return;
+        }
+        scanning = true;
+        scanFast = fast;
+        Log.i(TAG, "scanning for the Round (" + (fast ? "fast" : "low power") + ")");
+        h.removeCallbacks(scanSlowDown);
+        if (fast) h.postDelayed(scanSlowDown, SCAN_FAST_MS);
+    }
+
+    private void stopScan() {
+        h.removeCallbacks(scanSlowDown);
+        if (!scanning) return;
+        scanning = false;
+        try {
+            BluetoothManager bm = getSystemService(BluetoothManager.class);
+            BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+            BluetoothLeScanner sc = adapter != null ? adapter.getBluetoothLeScanner() : null;
+            if (sc != null) sc.stopScan(scanCallback);
+        } catch (Exception ignored) { }
+    }
+
+    /** The scan saw the Round advertising: connect to it directly, now. */
+    private void onScanHit(String addr) {
+        if (destroyed || gattConnected || !scanning || addr == null || !addr.equalsIgnoreCase(address)) return;
+        // A direct connect that just failed (e.g. status 133) must not turn into
+        // a connect-per-advertisement loop: at most one every 10 s.
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastScanConnectAt < 10_000) return;
+        lastScanConnectAt = now;
+        Log.i(TAG, "Round seen advertising — connecting directly");
+        stopScan();
+        closeGatt();   // the pending autoConnect
+        directLeft = 1;
+        connect();
     }
 
     /** Close the GATT client + every stream. No frames (the link is gone). */
@@ -300,6 +402,7 @@ public class PalLinkService extends Service {
         public void onReceive(Context ctx, Intent intent) {
             int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
             if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
+                stopScan();
                 if (gatt != null) { Log.i(TAG, "Bluetooth turning off"); closeGatt(); }
             } else if (state == BluetoothAdapter.STATE_ON) {
                 if (gatt == null) { Log.i(TAG, "Bluetooth on — re-arming"); connect(); }
@@ -381,6 +484,7 @@ public class PalLinkService extends Service {
         if (newState == BluetoothProfile.STATE_CONNECTED) {
             Log.i(TAG, "GATT connected (status " + status + ")");
             h.removeCallbacks(rearm);
+            stopScan();
             directLeft = 0;
             gattConnected = true;
             linkUp = false;
@@ -405,7 +509,10 @@ public class PalLinkService extends Service {
             publish();
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
             Log.i(TAG, "GATT disconnected (status " + status + ") — reconnecting");
-            if (gattConnected) directLeft = DIRECT_TRIES;   // a drop: the Round is probably still near
+            if (gattConnected) {   // a drop: the Round is probably still near
+                directLeft = DIRECT_TRIES;
+                scanFastNext = true;
+            }
             // Fresh client every time: some stacks don't re-arm autoConnect after an
             // error status. A pending autoConnect costs nothing (controller filter).
             closeGatt();
