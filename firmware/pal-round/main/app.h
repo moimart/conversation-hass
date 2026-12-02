@@ -214,6 +214,7 @@ void ha_build_pages(cJSON *pages);                // from /api/device/pages
 void ha_on_states(cJSON *states, bool full);      // ha_states / ha_state
 void ha_resend_retain(void);
 int ha_page_count(void);
+void ha_debug_controls(int light_mode);           // console "ui ctl <mode>": sample control pages (no HA)
 
 // ---------------------------------------------------------------------------
 // ui.c

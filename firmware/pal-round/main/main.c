@@ -187,18 +187,30 @@ static void load_orb_ex(bool show)
 
 static void load_orb(void) { load_orb_ex(false); }
 
-static void load_pages(void)
+// What the Round shows right of home: g_settings.dashboard = "-" (nothing),
+// "_default", "@controls" (≤3 device controls set up in the phone app) or a
+// dashboard url_path. The server keeps the choice too (the app can change it);
+// `user` = picked on the Round just now, so ours wins. The answer says which
+// source it used and we adopt it.
+static void load_pages_ex(bool user)
 {
     cJSON *pages = NULL;
-    if (strcmp(g_settings.dashboard, "-") != 0) {
-        char path[160];
-        snprintf(path, sizeof(path), "/api/device/pages?dashboard=%s",
-                 strcmp(g_settings.dashboard, "_default") ? g_settings.dashboard : "");
-        cJSON *r = pal_get_json(path, 20000);
-        if (r) {
-            pages = cJSON_DetachItemFromObject(r, "pages");
-            cJSON_Delete(r);
+    char path[160];
+    snprintf(path, sizeof(path), "/api/device/pages?src=%s&set=%d", g_settings.dashboard, user ? 1 : 0);
+    cJSON *r = pal_get_json(path, 20000);
+    if (r) {
+        pages = cJSON_DetachItemFromObject(r, "pages");
+        const char *src = cJSON_GetStringValue(cJSON_GetObjectItem(r, "source"));
+        if (src && src[0] && strlen(src) < sizeof(g_settings.dashboard) && strcmp(src, g_settings.dashboard)) {
+            ESP_LOGI(TAG, "pages source %s -> %s (set in the app)", g_settings.dashboard, src);
+            strlcpy(g_settings.dashboard, src, sizeof(g_settings.dashboard));
+            settings_save();
+            if (pal_lock()) {
+                ui_settings_refresh();
+                pal_unlock();
+            }
         }
+        cJSON_Delete(r);
     }
     if (pal_lock()) {
         cJSON *empty = cJSON_CreateArray();
@@ -208,6 +220,8 @@ static void load_pages(void)
     }
     cJSON_Delete(pages);
 }
+
+static void load_pages(void) { load_pages_ex(false); }
 
 static void load_choices(void)
 {
@@ -497,6 +511,13 @@ static void on_msg(cJSON *m)
             cJSON_Delete(info);
         }
         load_orb();
+    } else if (!strcmp(type, "device_pages")) {   // the phone app changed what we show
+        const char *src = cJSON_GetStringValue(cJSON_GetObjectItem(m, "source"));
+        if (src && src[0] && strlen(src) < sizeof(g_settings.dashboard)) {
+            strlcpy(g_settings.dashboard, src, sizeof(g_settings.dashboard));
+            settings_save();
+            load_pages();
+        }
     } else if (!strcmp(type, "ble_pair")) {   // a phone asked through PAL (POST /api/satellite/ble_pair)
         ble_pair_begin(cJSON_GetStringValue(cJSON_GetObjectItem(m, "from")));
     } else if (!strcmp(type, "weather_update")) {
@@ -939,10 +960,11 @@ static void app_task(void *arg)
         case EV_SETTINGS_CHANGED:
             settings_save();
             break;
-        case EV_RELOAD:                // str: "orb" | "pages" | "" (both)
+        case EV_RELOAD:                // str: "orb" | "pages" | "upages" (picked in Settings) | "" (both)
             if (g_settings.token[0]) {
-                if (strcmp(e.str, "pages")) load_orb_ex(!strcmp(e.str, "orb"));   // "orb" = picked in Settings
-                if (strcmp(e.str, "orb")) load_pages();
+                bool pages_only = !strcmp(e.str, "pages") || !strcmp(e.str, "upages");
+                if (!pages_only) load_orb_ex(!strcmp(e.str, "orb"));   // "orb" = picked in Settings
+                if (strcmp(e.str, "orb")) load_pages_ex(!strcmp(e.str, "upages"));
             }
             break;
         case EV_ACTION:

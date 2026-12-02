@@ -490,7 +490,7 @@ static const char *nth_line(const char *src, int n, char *buf, size_t len)
 static int picker_count(int kind)
 {
     if (kind == PK_TMO) return 5;
-    if (kind == PK_DASH) return g_choices.dash_n + 1;
+    if (kind == PK_DASH) return g_choices.dash_n + 2;   // None, Device controls, dashboards…
     return g_choices.orb_n ? g_choices.orb_n : 1;
 }
 
@@ -500,7 +500,8 @@ static void picker_show(picker_t *p)
     if (p->kind == PK_TMO) strlcpy(b, TMO_NAMES[p->idx], sizeof(b));
     else if (p->kind == PK_DASH) {
         if (p->idx == 0) strcpy(b, "None");
-        else nth_line(g_choices.dash_opts, p->idx - 1, b, sizeof(b));
+        else if (p->idx == 1) strcpy(b, "Device controls");
+        else nth_line(g_choices.dash_opts, p->idx - 2, b, sizeof(b));
     } else {
         if (g_choices.orb_n) nth_line(g_choices.orb_opts, p->idx, b, sizeof(b));
         else strcpy(b, "Follow PAL");
@@ -652,7 +653,7 @@ static void build_settings(void)
 
     p = set_page(1, "Home Assistant");
     picker_build(p, &s_pk[PK_DASH], PK_DASH, 0);
-    l = mk_label(p, g_fonts.text16, g_theme.text_dim, "Dashboard shown as pages\nright of the home screen");
+    l = mk_label(p, g_fonts.text16, g_theme.text_dim, "Shown as pages right of home.\nPick device controls in\nthe PAL app: Settings → PAL Round");
     lv_obj_align(l, LV_ALIGN_CENTER, 0, 70);
 
     p = set_page(2, "Orb");
@@ -699,9 +700,9 @@ void ui_settings_refresh(void)
     int t = g_settings.screen_timeout_s;
     s_pk[PK_TMO].idx = t == 15 ? 0 : t == 30 ? 1 : t == 60 ? 2 : t == 300 ? 3 : 4;
     if (!lv_obj_has_flag(s_set, LV_OBJ_FLAG_HIDDEN)) goto info;   // open: keep the user's pending picks
-    s_pk[PK_DASH].idx = 0;
+    s_pk[PK_DASH].idx = !strcmp(g_settings.dashboard, "@controls") ? 1 : 0;
     for (int i = 0; i < g_choices.dash_n; i++)
-        if (!strcmp(g_choices.dash_ids[i], g_settings.dashboard)) s_pk[PK_DASH].idx = i + 1;
+        if (!strcmp(g_choices.dash_ids[i], g_settings.dashboard)) s_pk[PK_DASH].idx = i + 2;
     s_pk[PK_ORB].idx = 0;
     for (int i = 0; i < g_choices.orb_n; i++)
         if (!strcmp(g_choices.orb_ids[i], g_settings.orb)) s_pk[PK_ORB].idx = i;
@@ -737,11 +738,12 @@ static void settings_commit(void)
     char dash[64];
     int di = s_pk[PK_DASH].idx;
     if (di == 0) strcpy(dash, "-");
-    else if (di - 1 < g_choices.dash_n) strlcpy(dash, g_choices.dash_ids[di - 1], sizeof(dash));
+    else if (di == 1) strcpy(dash, "@controls");
+    else if (di - 2 < g_choices.dash_n) strlcpy(dash, g_choices.dash_ids[di - 2], sizeof(dash));
     else strlcpy(dash, g_settings.dashboard, sizeof(dash));   // list changed under us: keep
     if (strcmp(dash, g_settings.dashboard)) {
         strlcpy(g_settings.dashboard, dash, sizeof(g_settings.dashboard));
-        app_post_str(EV_RELOAD, "pages");
+        app_post_str(EV_RELOAD, "upages");
         changed = true;
     }
     if (g_choices.orb_n && s_pk[PK_ORB].idx < g_choices.orb_n &&
@@ -1330,6 +1332,10 @@ void ui_debug(const char *what, const char *arg)
         ui_settings_close();
     } else if (!strcmp(what, "lock")) {
         lock_cb(NULL);
+    } else if (!strcmp(what, "ctl")) {   // sample device-control pages (screenshots), shown right of home
+        ha_debug_controls(atoi(arg));
+        lv_tileview_set_tile_by_index(s_tv, 4, 0, LV_ANIM_OFF);
+        lv_obj_send_event(s_tv, LV_EVENT_VALUE_CHANGED, NULL);
     }
     pal_unlock();
 }

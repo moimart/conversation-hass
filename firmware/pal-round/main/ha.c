@@ -6,6 +6,9 @@
 // Kinds: light, toggle, cover, lock, action (scene/script/button), sensor →
 // round tiles, 4 to a page (tap = toggle/run, long-press a light/cover = a
 // brightness/position dial). climate, media, weather → a whole page.
+// Device controls (≤3 entities picked in the phone app instead of a dashboard)
+// add two whole-page kinds: lightpage (on/off, brightness, colour temperature,
+// colour on one dial) and coverpage (position dial + open/stop/close).
 #include <math.h>
 #include <string.h>
 #include "app.h"
@@ -22,7 +25,12 @@ typedef struct {
     char name[44];
     lv_obj_t *tile, *ic, *lname, *lstate;
     lv_obj_t *arc, *big, *sub, *btn_play;   // big widgets
+    lv_obj_t *segs, *pwr, *swatch, *chip[3], *pill;  // lightpage / climate mode
+    uint8_t mode, modes;                    // lightpage: LM_* dial mode, supported (bit per LM_*)
 } widget_t;
+
+enum { LM_BRI, LM_TEMP, LM_COLOR };
+#define N_SEG 27                            // 270° dial track in 10° segments (temperature / colour)
 
 static widget_t s_w[MAX_W];
 static int s_n;
@@ -91,6 +99,14 @@ static const char *display_name(const widget_t *w, cJSON *s)
     return f ? f : w->e;
 }
 
+static bool big_kind(const char *k)
+{
+    return !strcmp(k, "climate") || !strcmp(k, "media") || !strcmp(k, "weather") ||
+           !strcmp(k, "lightpage") || !strcmp(k, "coverpage");
+}
+
+static bool dragging(const widget_t *w) { return w->arc && lv_obj_has_state(w->arc, LV_STATE_PRESSED); }
+
 // --- weather icons -----------------------------------------------------------------
 
 static uint32_t weather_icon(const char *c)
@@ -112,28 +128,46 @@ uint32_t ha_weather_icon(const char *condition) { return weather_icon(condition)
 
 // --- refresh -------------------------------------------------------------------------
 
+static void light_refresh(widget_t *w, cJSON *s);
+static void cover_refresh(widget_t *w, cJSON *s);
+static void climate_mode(lv_event_t *e);
+
 static void refresh(widget_t *w)
 {
     cJSON *s = state_of(w->e);
     char buf[64], ic[6];
     bool on = is_on(w, s);
     if (w->lname) lv_label_set_text(w->lname, display_name(w, s));
+    if (!strcmp(w->kind, "lightpage")) { light_refresh(w, s); return; }
+    if (!strcmp(w->kind, "coverpage")) { cover_refresh(w, s); return; }
     if (!strcmp(w->kind, "climate")) {
         cJSON *cur = attr(s, "current_temperature"), *tgt = attr(s, "temperature");
         cJSON *lo = attr(s, "min_temp"), *hi = attr(s, "max_temp");
-        if (cJSON_IsNumber(lo) && cJSON_IsNumber(hi))
-            lv_arc_set_range(w->arc, (int)(lo->valuedouble * 2), (int)(hi->valuedouble * 2));
-        if (cJSON_IsNumber(tgt)) {
-            lv_arc_set_value(w->arc, (int)lround(tgt->valuedouble * 2));
-            snprintf(buf, sizeof(buf), "%.1f°", tgt->valuedouble);
-            lv_label_set_text(w->big, buf);
-        } else {
-            lv_label_set_text(w->big, "—");
+        if (!dragging(w)) {
+            if (cJSON_IsNumber(lo) && cJSON_IsNumber(hi))
+                lv_arc_set_range(w->arc, (int)(lo->valuedouble * 2), (int)(hi->valuedouble * 2));
+            if (cJSON_IsNumber(tgt)) {
+                lv_arc_set_value(w->arc, (int)lround(tgt->valuedouble * 2));
+                snprintf(buf, sizeof(buf), "%.1f°", tgt->valuedouble);
+                lv_label_set_text(w->big, buf);
+            } else {
+                lv_label_set_text(w->big, "—");
+            }
         }
         const char *mode = st_str(s);
-        snprintf(buf, sizeof(buf), "%s%s%.1f° now", mode ? mode : "", mode ? " · " : "",
-                 cJSON_IsNumber(cur) ? cur->valuedouble : 0.0);
+        if (cJSON_IsNumber(cur)) snprintf(buf, sizeof(buf), "%.1f° now", cur->valuedouble);
+        else buf[0] = 0;
         lv_label_set_text(w->sub, buf);
+        if (w->pill) {   // hvac mode, tap to cycle
+            char m[24];
+            fmt_number(mode ? mode : "—", m, sizeof(m));
+            if (!strcmp(m, "Heat cool")) strcpy(m, "Heat/cool");
+            lv_label_set_text(lv_obj_get_child(w->pill, 0), m);
+            bool off = !mode || !strcmp(mode, "off");
+            lv_obj_set_style_bg_color(w->pill, off ? lv_color_hex(0x26262c) : g_theme.accent, 0);
+            lv_obj_set_style_text_color(lv_obj_get_child(w->pill, 0), off ? g_theme.text : lv_color_hex(0x0a0a0c), 0);
+            lv_obj_set_style_arc_color(w->arc, off ? g_theme.text_dim : g_theme.accent, LV_PART_INDICATOR);
+        }
         return;
     }
     if (!strcmp(w->kind, "media")) {
@@ -144,7 +178,7 @@ static void refresh(widget_t *w)
         lv_label_set_text(lv_obj_get_child(w->btn_play, 0),
                           mdi(st_str(s) && !strcmp(st_str(s), "playing") ? ICON_PAUSE : ICON_PLAY, ic));
         cJSON *vol = attr(s, "volume_level");
-        if (cJSON_IsNumber(vol)) lv_arc_set_value(w->arc, (int)lround(vol->valuedouble * 100));
+        if (cJSON_IsNumber(vol) && !dragging(w)) lv_arc_set_value(w->arc, (int)lround(vol->valuedouble * 100));
         return;
     }
     if (!strcmp(w->kind, "weather")) {
@@ -425,6 +459,16 @@ static void build_big(lv_obj_t *page, widget_t *w)
         lv_obj_set_width(w->lname, 260);
         lv_label_set_long_mode(w->lname, LV_LABEL_LONG_DOT);
         lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, 80);
+        if (!strncmp(w->e, "climate.", 8)) {   // not water_heater: no hvac_modes
+            w->pill = lv_button_create(page);
+            lv_obj_set_size(w->pill, 150, 50);
+            lv_obj_align(w->pill, LV_ALIGN_CENTER, 0, 140);
+            lv_obj_set_style_radius(w->pill, 25, 0);
+            lv_obj_set_style_shadow_width(w->pill, 0, 0);
+            lv_obj_t *pl = label(w->pill, g_fonts.text20, g_theme.text);
+            lv_obj_center(pl);
+            lv_obj_add_event_cb(w->pill, climate_mode, LV_EVENT_CLICKED, w);
+        }
     } else if (!strcmp(w->kind, "media")) {
         w->arc = page_arc(page, 0, 100);
         lv_obj_add_event_cb(w->arc, media_vol, LV_EVENT_RELEASED, w);
@@ -471,6 +515,390 @@ static void build_big(lv_obj_t *page, widget_t *w)
     }
 }
 
+// --- lightpage: one dial for brightness / colour temperature / colour ---------------------
+
+static void domain_of(const widget_t *w, char *out, size_t n)
+{
+    const char *dot = strchr(w->e, '.');
+    size_t l = dot ? (size_t)(dot - w->e) : 0;
+    if (l >= n) l = n - 1;
+    memcpy(out, w->e, l);
+    out[l] = 0;
+}
+
+// bit per LM_*: brightness, colour temperature, colour (from supported_color_modes)
+static uint8_t light_modes(cJSON *s)
+{
+    cJSON *m = attr(s, "supported_color_modes"), *it;
+    if (!cJSON_IsArray(m)) return 1 << LM_BRI;
+    uint8_t r = 0;
+    cJSON_ArrayForEach(it, m) {
+        const char *v = cJSON_GetStringValue(it);
+        if (!v || !strcmp(v, "onoff")) continue;
+        r |= 1 << LM_BRI;
+        if (!strcmp(v, "color_temp")) r |= 1 << LM_TEMP;
+        else if (strcmp(v, "brightness") && strcmp(v, "white")) r |= 1 << LM_COLOR;   // hs, xy, rgb, rgbw, rgbww
+    }
+    return r;
+}
+
+static int num_attr(cJSON *s, const char *k, int def)
+{
+    cJSON *v = attr(s, k);
+    return cJSON_IsNumber(v) ? (int)lround(v->valuedouble) : def;
+}
+
+static void kelvin_range(cJSON *s, int *lo, int *hi)
+{
+    *lo = num_attr(s, "min_color_temp_kelvin", 2000);
+    *hi = num_attr(s, "max_color_temp_kelvin", 6500);
+    if (*hi <= *lo) { *lo = 2000; *hi = 6500; }
+}
+
+// warm → white → cool, for t in 0..1
+static lv_color_t kelvin_color(float t)
+{
+    lv_color_t warm = lv_color_hex(0xff9a3c), white = lv_color_hex(0xfff1dc), cool = lv_color_hex(0xbcd4ff);
+    if (t < 0.5f) return lv_color_mix(white, warm, (uint8_t)(t * 2 * 255));
+    return lv_color_mix(cool, white, (uint8_t)((t - 0.5f) * 2 * 255));
+}
+
+static lv_color_t light_rgb(cJSON *s, lv_color_t def)
+{
+    cJSON *rgb = attr(s, "rgb_color");
+    if (cJSON_GetArraySize(rgb) != 3) return def;
+    return lv_color_make(cJSON_GetArrayItem(rgb, 0)->valueint, cJSON_GetArrayItem(rgb, 1)->valueint,
+                         cJSON_GetArrayItem(rgb, 2)->valueint);
+}
+
+static void light_value_text(widget_t *w, int v, bool on)
+{
+    char b[16];
+    if (w->mode == LM_BRI) {
+        if (on && v > 0) snprintf(b, sizeof(b), "%d%%", v);
+        else strcpy(b, "Off");
+    } else if (w->mode == LM_TEMP) {
+        snprintf(b, sizeof(b), "%dK", v);
+    } else {
+        b[0] = 0;
+        lv_obj_set_style_bg_color(w->swatch, lv_color_hsv_to_rgb(v % 360, 100, 100), 0);
+    }
+    lv_label_set_text(w->big, b);
+}
+
+// dial look + range for the current mode
+static void light_mode_apply(widget_t *w, cJSON *s)
+{
+    static const char *names[3] = {"Brightness", "White", "Colour"};
+    bool segs = w->mode != LM_BRI;
+    if (segs) lv_obj_remove_flag(w->segs, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(w->segs, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_arc_opa(w->arc, segs ? LV_OPA_TRANSP : LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(w->arc, segs ? LV_OPA_TRANSP : LV_OPA_COVER, LV_PART_INDICATOR);
+    for (int i = 0; segs && i < N_SEG; i++) {
+        lv_obj_t *seg = lv_obj_get_child(w->segs, i);
+        float t = (i + 0.5f) / N_SEG;
+        lv_color_t c = w->mode == LM_TEMP ? kelvin_color(t) : lv_color_hsv_to_rgb((uint16_t)(t * 360) % 360, 100, 100);
+        lv_obj_set_style_arc_color(seg, c, LV_PART_MAIN);
+    }
+    if (w->mode == LM_BRI) lv_arc_set_range(w->arc, 0, 100);
+    else if (w->mode == LM_COLOR) lv_arc_set_range(w->arc, 0, 359);
+    else {
+        int lo, hi;
+        kelvin_range(s, &lo, &hi);
+        lv_arc_set_range(w->arc, lo, hi);
+    }
+    if (w->mode == LM_COLOR) lv_obj_remove_flag(w->swatch, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(w->swatch, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(w->sub, names[w->mode]);
+    for (int i = 0; i < 3; i++) {
+        bool act = i == w->mode;
+        lv_obj_set_style_bg_color(w->chip[i], act ? g_theme.accent : lv_color_hex(0x26262c), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(w->chip[i], 0), act ? lv_color_hex(0x0a0a0c) : g_theme.text, 0);
+    }
+}
+
+static void light_refresh(widget_t *w, cJSON *s)
+{
+    const char *st = st_str(s);
+    bool on = st && !strcmp(st, "on");
+    bool avail = st && strcmp(st, "unavailable");
+    uint8_t m = light_modes(s);
+    if (m != w->modes) {   // place the chips for what this light can do
+        w->modes = m;
+        int n = 0, k = 0;
+        for (int i = 0; i < 3; i++) n += (m >> i) & 1;
+        for (int i = 0; i < 3; i++) {
+            if (n > 1 && (m >> i) & 1) {
+                lv_obj_remove_flag(w->chip[i], LV_OBJ_FLAG_HIDDEN);
+                lv_obj_align(w->chip[i], LV_ALIGN_CENTER, (k++ * 2 - (n - 1)) * 38, 148);
+            } else {
+                lv_obj_add_flag(w->chip[i], LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+        if (!(m & (1 << w->mode))) w->mode = LM_BRI;
+        if (m) lv_obj_remove_flag(w->arc, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(w->arc, LV_OBJ_FLAG_HIDDEN);   // on/off only: just the button
+        light_mode_apply(w, s);
+    }
+    if (w->lname) lv_label_set_text(w->lname, display_name(w, s));
+    lv_color_t c = light_rgb(s, g_theme.accent);
+    lv_obj_set_style_bg_color(w->pwr, on ? c : lv_color_hex(0x26262c), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(w->pwr, 0), on ? lv_color_hex(0x0a0a0c) : g_theme.text, 0);
+    if (!avail) {
+        lv_label_set_text(w->big, "—");
+        lv_label_set_text(w->sub, "Unavailable");
+        return;
+    }
+    if (!(w->modes & (1 << LM_BRI))) {
+        lv_label_set_text(w->big, on ? "On" : "Off");
+        lv_label_set_text(w->sub, "");
+        return;
+    }
+    if (dragging(w)) return;
+    if (w->mode == LM_TEMP) {   // the range can differ per light / after it came online
+        int lo, hi;
+        kelvin_range(s, &lo, &hi);
+        lv_arc_set_range(w->arc, lo, hi);
+    }
+    int v;
+    if (w->mode == LM_BRI) {
+        v = on ? (int)lround(num_attr(s, "brightness", 0) * 100.0 / 255) : 0;
+    } else if (w->mode == LM_TEMP) {
+        int lo, hi;
+        kelvin_range(s, &lo, &hi);
+        v = num_attr(s, "color_temp_kelvin", (lo + hi) / 2);
+    } else {
+        cJSON *hs = attr(s, "hs_color");
+        v = cJSON_GetArraySize(hs) == 2 && cJSON_IsNumber(cJSON_GetArrayItem(hs, 0))
+                ? (int)lround(cJSON_GetArrayItem(hs, 0)->valuedouble) % 360 : 0;
+    }
+    lv_arc_set_value(w->arc, v);
+    light_value_text(w, v, on);
+}
+
+static void light_changed(lv_event_t *e)
+{
+    widget_t *w = lv_event_get_user_data(e);
+    light_value_text(w, lv_arc_get_value(w->arc), true);
+    ui_activity();
+}
+
+static void light_release(lv_event_t *e)
+{
+    widget_t *w = lv_event_get_user_data(e);
+    int v = lv_arc_get_value(w->arc);
+    cJSON *d = cJSON_CreateObject();
+    if (w->mode == LM_BRI && v <= 0) {
+        cJSON_Delete(d);
+        pal_call_service("light", "turn_off", w->e, NULL);
+        return;
+    }
+    if (w->mode == LM_BRI) cJSON_AddNumberToObject(d, "brightness_pct", v);
+    else if (w->mode == LM_TEMP) cJSON_AddNumberToObject(d, "color_temp_kelvin", v);
+    else {
+        cJSON *hs = cJSON_AddArrayToObject(d, "hs_color");
+        cJSON_AddItemToArray(hs, cJSON_CreateNumber(v));
+        cJSON_AddItemToArray(hs, cJSON_CreateNumber(100));
+    }
+    pal_call_service("light", "turn_on", w->e, d);
+}
+
+static void light_power(lv_event_t *e)
+{
+    widget_t *w = lv_event_get_user_data(e);
+    ui_activity();
+    char dom[24];
+    domain_of(w, dom, sizeof(dom));
+    pal_call_service(dom, "toggle", w->e, NULL);
+    cJSON *s = state_of(w->e);
+    cJSON *st = s ? cJSON_GetObjectItem(s, "state") : NULL;
+    if (cJSON_IsString(st)) {   // optimistic until HA reports back
+        cJSON_SetValuestring(st, !strcmp(st->valuestring, "on") ? "off" : "on");
+        light_refresh(w, s);
+    }
+}
+
+static void light_chip(lv_event_t *e)
+{
+    widget_t *w = lv_event_get_user_data(e);
+    int m = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_target(e));
+    ui_activity();
+    if (m == w->mode) return;
+    w->mode = m;
+    cJSON *s = state_of(w->e);
+    light_mode_apply(w, s);
+    light_refresh(w, s);
+}
+
+static lv_obj_t *circle_btn(lv_obj_t *page, uint32_t icon, int size, const lv_font_t *f)
+{
+    char ic[6];
+    lv_obj_t *b = lv_button_create(page);
+    lv_obj_set_size(b, size, size);
+    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(0x26262c), 0);
+    lv_obj_t *l = label(b, f, g_theme.text);
+    lv_label_set_text(l, mdi(icon, ic));
+    lv_obj_center(l);
+    return b;
+}
+
+static void build_lightpage(lv_obj_t *page, widget_t *w)
+{
+    // the coloured track behind the dial (temperature / colour modes)
+    w->segs = lv_obj_create(page);
+    lv_obj_remove_style_all(w->segs);
+    lv_obj_set_size(w->segs, 430, 430);
+    lv_obj_center(w->segs);
+    lv_obj_remove_flag(w->segs, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    for (int i = 0; i < N_SEG; i++) {
+        lv_obj_t *a = lv_arc_create(w->segs);
+        lv_obj_set_size(a, 430, 430);
+        lv_obj_center(a);
+        lv_arc_set_rotation(a, 135);
+        lv_arc_set_bg_angles(a, i * 10, i * 10 + 11);   // 1° overlap: no hairline gaps
+        lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_arc_width(a, 18, LV_PART_MAIN);
+        lv_obj_set_style_arc_rounded(a, i == 0 || i == N_SEG - 1, LV_PART_MAIN);
+        lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(a, LV_OPA_TRANSP, LV_PART_KNOB);
+        lv_obj_set_style_pad_all(a, 0, LV_PART_KNOB);
+    }
+    lv_obj_add_flag(w->segs, LV_OBJ_FLAG_HIDDEN);
+    w->arc = page_arc(page, 0, 100);
+    lv_obj_add_event_cb(w->arc, light_changed, LV_EVENT_VALUE_CHANGED, w);
+    lv_obj_add_event_cb(w->arc, light_release, LV_EVENT_RELEASED, w);
+    w->pwr = circle_btn(page, w->icon, 84, g_fonts.icon34);
+    lv_obj_align(w->pwr, LV_ALIGN_CENTER, 0, -100);
+    lv_obj_add_event_cb(w->pwr, light_power, LV_EVENT_CLICKED, w);
+    w->big = label(page, g_fonts.clock, g_theme.text);
+    lv_obj_align(w->big, LV_ALIGN_CENTER, 0, -8);
+    w->swatch = lv_obj_create(page);
+    lv_obj_remove_style_all(w->swatch);
+    lv_obj_set_size(w->swatch, 76, 76);
+    lv_obj_align(w->swatch, LV_ALIGN_CENTER, 0, -8);
+    lv_obj_set_style_radius(w->swatch, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(w->swatch, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(w->swatch, 3, 0);
+    lv_obj_set_style_border_color(w->swatch, lv_color_white(), 0);
+    lv_obj_add_flag(w->swatch, LV_OBJ_FLAG_HIDDEN);
+    w->sub = label(page, g_fonts.text16, g_theme.text_dim);
+    lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, 48);
+    w->lname = label(page, g_fonts.text20, g_theme.text);
+    lv_obj_set_width(w->lname, 280);
+    lv_label_set_long_mode(w->lname, LV_LABEL_LONG_DOT);
+    lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, 82);
+    static const uint32_t icons[3] = {ICON_BRIGHTNESS_6, ICON_WHITE_BALANCE_SUNNY, ICON_PALETTE};
+    for (int i = 0; i < 3; i++) {
+        w->chip[i] = circle_btn(page, icons[i], 60, g_fonts.icon22);
+        lv_obj_set_user_data(w->chip[i], (void *)(intptr_t)i);
+        lv_obj_add_event_cb(w->chip[i], light_chip, LV_EVENT_CLICKED, w);
+        lv_obj_add_flag(w->chip[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    w->mode = LM_BRI;
+    w->modes = 0xff;   // force the first layout in light_refresh
+}
+
+// --- coverpage: position dial + open / stop / close ----------------------------------------
+
+static void cover_refresh(widget_t *w, cJSON *s)
+{
+    char buf[32];
+    if (w->lname) lv_label_set_text(w->lname, display_name(w, s));
+    cJSON *pos = attr(s, "current_position");
+    if (cJSON_IsNumber(pos)) {
+        lv_obj_remove_flag(w->arc, LV_OBJ_FLAG_HIDDEN);
+        if (!dragging(w)) {
+            lv_arc_set_value(w->arc, pos->valueint);
+            snprintf(buf, sizeof(buf), "%d%%", pos->valueint);
+            lv_label_set_text(w->big, buf);
+        }
+    } else {
+        lv_obj_add_flag(w->arc, LV_OBJ_FLAG_HIDDEN);
+        state_text(w, s, buf, sizeof(buf));
+        lv_label_set_text(w->big, buf);
+    }
+    state_text(w, s, buf, sizeof(buf));
+    lv_label_set_text(w->sub, cJSON_IsNumber(pos) ? buf : "");
+}
+
+static void cover_changed(lv_event_t *e)
+{
+    widget_t *w = lv_event_get_user_data(e);
+    lv_label_set_text_fmt(w->big, "%d%%", (int)lv_arc_get_value(w->arc));
+    ui_activity();
+}
+
+static void cover_release(lv_event_t *e)
+{
+    widget_t *w = lv_event_get_user_data(e);
+    cJSON *d = cJSON_CreateObject();
+    cJSON_AddNumberToObject(d, "position", lv_arc_get_value(w->arc));
+    pal_call_service("cover", "set_cover_position", w->e, d);
+}
+
+static void cover_btn(lv_event_t *e)
+{
+    widget_t *w = lv_event_get_user_data(e);
+    ui_activity();
+    pal_call_service("cover", lv_obj_get_user_data(lv_event_get_target(e)), w->e, NULL);
+}
+
+static void build_coverpage(lv_obj_t *page, widget_t *w)
+{
+    w->arc = page_arc(page, 0, 100);
+    lv_obj_add_event_cb(w->arc, cover_changed, LV_EVENT_VALUE_CHANGED, w);
+    lv_obj_add_event_cb(w->arc, cover_release, LV_EVENT_RELEASED, w);
+    w->ic = label(page, g_fonts.icon34, g_theme.accent);
+    char ic[6];
+    lv_label_set_text(w->ic, mdi(w->icon, ic));
+    lv_obj_align(w->ic, LV_ALIGN_CENTER, 0, -120);
+    w->big = label(page, g_fonts.clock, g_theme.text);
+    lv_obj_align(w->big, LV_ALIGN_CENTER, 0, -50);
+    w->lname = label(page, g_fonts.text20, g_theme.text);
+    lv_obj_set_width(w->lname, 280);
+    lv_label_set_long_mode(w->lname, LV_LABEL_LONG_DOT);
+    lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, 4);
+    static const char *svc[3] = {"open_cover", "stop_cover", "close_cover"};
+    static const uint32_t icons[3] = {ICON_CHEVRON_UP, ICON_STOP, ICON_CHEVRON_DOWN};
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *b = circle_btn(page, icons[i], 72, g_fonts.icon34);
+        lv_obj_align(b, LV_ALIGN_CENTER, (i - 1) * 96, 76);
+        lv_obj_set_user_data(b, (void *)svc[i]);
+        lv_obj_add_event_cb(b, cover_btn, LV_EVENT_CLICKED, w);
+    }
+    w->sub = label(page, g_fonts.text16, g_theme.text_dim);
+    lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, 140);
+}
+
+// --- climate mode pill ------------------------------------------------------------------------
+
+static void climate_mode(lv_event_t *e)
+{
+    widget_t *w = lv_event_get_user_data(e);
+    ui_activity();
+    cJSON *s = state_of(w->e);
+    cJSON *modes = attr(s, "hvac_modes");
+    const char *cur = st_str(s);
+    int n = cJSON_GetArraySize(modes);
+    if (n < 2 || !cur) return;
+    int at = -1;
+    for (int i = 0; i < n; i++)
+        if (!strcmp(cJSON_GetStringValue(cJSON_GetArrayItem(modes, i)) ?: "", cur)) at = i;
+    const char *next = cJSON_GetStringValue(cJSON_GetArrayItem(modes, (at + 1) % n));
+    if (!next) return;
+    cJSON *d = cJSON_CreateObject();
+    cJSON_AddStringToObject(d, "hvac_mode", next);
+    pal_call_service("climate", "set_hvac_mode", w->e, d);
+    cJSON *st = cJSON_GetObjectItem(s, "state");
+    if (cJSON_IsString(st)) {   // optimistic
+        cJSON_SetValuestring(st, next);
+        refresh(w);
+    }
+}
+
 void ha_build_pages(cJSON *pages)
 {
     ui_clear_pages();
@@ -484,9 +912,12 @@ void ha_build_pages(cJSON *pages)
         if (!cnt || s_n + cnt > MAX_W) continue;
         lv_obj_t *page = ui_add_page();
         s_pages++;
-        lv_obj_t *t = label(page, g_fonts.text16, g_theme.text_dim);
-        lv_label_set_text(t, cJSON_GetStringValue(cJSON_GetObjectItem(p, "title")) ?: "");
-        lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 26);
+        const char *k0 = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(ws, 0), "k"));
+        if (!(cnt == 1 && k0 && big_kind(k0))) {   // whole-page controls show their own name
+            lv_obj_t *t = label(page, g_fonts.text16, g_theme.text_dim);
+            lv_label_set_text(t, cJSON_GetStringValue(cJSON_GetObjectItem(p, "title")) ?: "");
+            lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 26);
+        }
         int idx = 0;
         cJSON *wj;
         cJSON_ArrayForEach(wj, ws) {
@@ -497,8 +928,11 @@ void ha_build_pages(cJSON *pages)
             strlcpy(w->name, cJSON_GetStringValue(cJSON_GetObjectItem(wj, "n")) ?: "", sizeof(w->name));
             cJSON *i = cJSON_GetObjectItem(wj, "i");
             w->icon = cJSON_IsNumber(i) ? (uint32_t)i->valuedouble : ICON_CIRCLE_OUTLINE;
-            bool big = !strcmp(w->kind, "climate") || !strcmp(w->kind, "media") || !strcmp(w->kind, "weather");
-            if (big) {
+            if (!strcmp(w->kind, "lightpage")) {
+                build_lightpage(page, w);
+            } else if (!strcmp(w->kind, "coverpage")) {
+                build_coverpage(page, w);
+            } else if (big_kind(w->kind)) {
                 build_big(page, w);
             } else {
                 // 1 → one big tile; 2 → side by side; 3 → 2 + 1; 4 → 2×2
@@ -552,4 +986,32 @@ void ha_on_states(cJSON *states, bool full)
         it = next;
     }
     if (full) refresh_all();
+}
+
+// Console "ui ctl <n>": the three device-control pages with made-up states, so
+// their layout can be screenshotted without Home Assistant. n = light dial mode.
+void ha_debug_controls(int light_mode)
+{
+    static const char *pages =
+        "[{\"title\":\"Desk\",\"widgets\":[{\"e\":\"light.dbg\",\"k\":\"lightpage\",\"i\":983861,\"n\":\"Desk lamp\"}]},"
+        "{\"title\":\"Hall\",\"widgets\":[{\"e\":\"climate.dbg\",\"k\":\"climate\",\"i\":983955}]},"
+        "{\"title\":\"Blind\",\"widgets\":[{\"e\":\"cover.dbg\",\"k\":\"coverpage\",\"i\":983212}]}]";
+    static const char *states =
+        "{\"light.dbg\":{\"state\":\"on\",\"attributes\":{\"friendly_name\":\"Desk lamp\",\"brightness\":180,"
+        "\"supported_color_modes\":[\"color_temp\",\"hs\"],\"color_temp_kelvin\":3200,\"min_color_temp_kelvin\":2200,"
+        "\"max_color_temp_kelvin\":6500,\"hs_color\":[200,80],\"rgb_color\":[255,190,120]}},"
+        "\"climate.dbg\":{\"state\":\"heat\",\"attributes\":{\"friendly_name\":\"Hall\",\"temperature\":21.5,"
+        "\"current_temperature\":20.1,\"min_temp\":7,\"max_temp\":30,\"hvac_modes\":[\"off\",\"heat\",\"auto\"]}},"
+        "\"cover.dbg\":{\"state\":\"open\",\"attributes\":{\"friendly_name\":\"Living room blind\",\"current_position\":65}}}";
+    cJSON *p = cJSON_Parse(pages), *st = cJSON_Parse(states);
+    ha_build_pages(p);
+    ha_on_states(st, true);
+    widget_t *w = find("light.dbg");
+    if (w && light_mode >= 0 && light_mode < 3) {
+        w->mode = light_mode;
+        light_mode_apply(w, state_of(w->e));
+        refresh(w);
+    }
+    cJSON_Delete(p);
+    cJSON_Delete(st);
 }

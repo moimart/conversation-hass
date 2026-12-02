@@ -8,6 +8,7 @@ import { clearWidget, refreshWidget } from "../platform/widget";
 import { getLayout, resetLayout } from "../layout/layout";
 import { startLayoutEditor } from "../layout/editor";
 import { mountOrbSection, ORB_SECTION_HTML } from "./orbs";
+import { mountRoundPages, ROUND_PAGES_HTML } from "./round-pages";
 import { sendCommand } from "./command";
 import { startListening, stopListening, isListening } from "./mic";
 import { sttMode, setSttMode, startCapture, stopCaptureAndTranscribe, isCapturing } from "./stt";
@@ -352,23 +353,57 @@ function showSettings(cfg: HalConfig): void {
   back.className = "hal-sheet-backdrop";
   back.innerHTML = `
     <div class="hal-sheet">
-      <div class="hal-sheet-title">This device</div>
+      <div class="hal-sheet-page" data-page="main">
+        <div class="hal-sheet-head"><div class="hal-sheet-h1">Settings</div></div>
+        <button class="hal-nav-row" data-go="device">
+          <span class="hal-nav-ic">${navIcon("device")}</span>
+          <span class="hal-nav-text"><span class="hal-nav-label">This device</span>
+            <span class="hal-nav-sub" id="hal-nav-device-sub">Name and voice</span></span>
+          <span class="hal-nav-chev">›</span>
+        </button>
+        <button class="hal-nav-row" data-go="look">
+          <span class="hal-nav-ic">${navIcon("look")}</span>
+          <span class="hal-nav-text"><span class="hal-nav-label">Look</span>
+            <span class="hal-nav-sub">Theme, orb, photo frame, layout</span></span>
+          <span class="hal-nav-chev">›</span>
+        </button>
+        <button class="hal-nav-row" data-go="round" id="hal-nav-round" hidden>
+          <span class="hal-nav-ic">${navIcon("round")}</span>
+          <span class="hal-nav-text"><span class="hal-nav-label">PAL Round</span>
+            <span class="hal-nav-sub" id="hal-nav-round-sub">Screens and Bluetooth</span></span>
+          <span class="hal-nav-chev">›</span>
+        </button>
+        <button class="hal-nav-row" data-go="pal">
+          <span class="hal-nav-ic">${navIcon("pal")}</span>
+          <span class="hal-nav-text"><span class="hal-nav-label">Connection</span>
+            <span class="hal-nav-sub">${esc(cfg.serverName || cfg.serverBaseUrl)}</span></span>
+          <span class="hal-nav-chev">›</span>
+        </button>
+        <button class="hal-sheet-btn" id="hal-cancel">Close</button>
+      </div>
+      <div class="hal-sheet-page" data-page="device" hidden>
+        ${subHead("This device")}
+      <div class="hal-sheet-title">Name</div>
       <div class="hal-sheet-namerow">
         <input class="hal-name-input" id="hal-name-input" type="text" maxlength="64"
                placeholder="Device name (e.g. Kitchen)" autocomplete="off" autocapitalize="words" />
         <button class="hal-sheet-btn hal-name-save" id="hal-name-save">Save</button>
       </div>
       <div class="hal-sheet-row-sub" id="hal-name-hint">Used when someone calls this device.</div>
-      <div class="hal-sheet-title" style="margin-top:14px">Connection</div>
-      <div class="hal-sheet-sub">${cfg.serverName ? cfg.serverName + " · " : ""}${cfg.serverBaseUrl}</div>
-      <div class="hal-sheet-row" id="hal-cloud-row" hidden>
-        <div class="hal-sheet-row-text">
-          <div class="hal-sheet-row-label">Cloud LLM</div>
-          <div class="hal-sheet-row-sub" id="hal-cloud-model"></div>
+      <div id="hal-voice-row" hidden>
+        <div class="hal-sheet-title" style="margin-top:14px">Voice</div>
+        <div class="hal-sheet-row">
+          <div class="hal-sheet-row-text">
+            <div class="hal-sheet-row-label">PAL's voice here</div>
+            <div class="hal-sheet-row-sub" id="hal-voice-sub">Replies and announcements on this device.</div>
+          </div>
+          <select class="hal-sheet-select" id="hal-voice"></select>
         </div>
-        <button class="hal-switch" id="hal-cloud-toggle" role="switch" aria-checked="false" aria-label="Cloud LLM"></button>
       </div>
-      <div class="hal-sheet-title" style="margin-top:14px">Theme</div>
+      </div>
+      <div class="hal-sheet-page" data-page="look" hidden>
+        ${subHead("Look")}
+      <div class="hal-sheet-title">Theme</div>
       <div class="hal-sheet-row">
         <div class="hal-sheet-row-text">
           <div class="hal-sheet-row-label">Follow hub theme</div>
@@ -391,16 +426,6 @@ function showSettings(cfg: HalConfig): void {
             <div class="hal-sheet-row-sub">Switch day/night with the OS. Off = always day.</div>
           </div>
           <button class="hal-switch" id="hal-theme-os" role="switch" aria-checked="false" aria-label="Follow system dark mode"></button>
-        </div>
-      </div>
-      <div id="hal-voice-row" hidden>
-        <div class="hal-sheet-title" style="margin-top:14px">Voice</div>
-        <div class="hal-sheet-row">
-          <div class="hal-sheet-row-text">
-            <div class="hal-sheet-row-label">PAL's voice here</div>
-            <div class="hal-sheet-row-sub" id="hal-voice-sub">Replies and announcements on this device.</div>
-          </div>
-          <select class="hal-sheet-select" id="hal-voice"></select>
         </div>
       </div>
 ${ORB_SECTION_HTML}
@@ -427,8 +452,21 @@ ${ORB_SECTION_HTML}
           <input class="hal-sheet-select hal-time" id="hal-pf-quiet-end" type="time" />
         </div>
       </div>
+      <div class="hal-sheet-title" style="margin-top:14px">Layout</div>
+      <div class="hal-sheet-row">
+        <div class="hal-sheet-row-text">
+          <div class="hal-sheet-row-label">Home Assistant cards &amp; orb</div>
+          <div class="hal-sheet-row-sub">Place cards and move the orb. Portrait and landscape are separate.</div>
+        </div>
+        <button class="hal-sheet-select" id="hal-layout-edit">Edit</button>
+      </div>
+      <button class="hal-sheet-btn" id="hal-layout-reset" hidden>Reset layout</button>
+      </div>
+      <div class="hal-sheet-page" data-page="round" hidden>
+        ${subHead("PAL Round")}
+${ROUND_PAGES_HTML}
       <div id="hal-round-box" hidden>
-        <div class="hal-sheet-title" style="margin-top:14px">PAL Round</div>
+        <div class="hal-sheet-title" style="margin-top:14px">Internet over Bluetooth</div>
         <div class="hal-sheet-row">
           <div class="hal-sheet-row-text">
             <div class="hal-sheet-row-label">Share internet with PAL Round</div>
@@ -440,22 +478,26 @@ ${ORB_SECTION_HTML}
         <button class="hal-sheet-btn" id="hal-round-pair">Pair a PAL Round</button>
         <button class="hal-sheet-btn danger" id="hal-round-forget" hidden>Forget PAL Round</button>
       </div>
-      <div class="hal-sheet-title" style="margin-top:14px">Layout</div>
-      <div class="hal-sheet-row">
-        <div class="hal-sheet-row-text">
-          <div class="hal-sheet-row-label">Home Assistant cards &amp; orb</div>
-          <div class="hal-sheet-row-sub">Place cards and move the orb. Portrait and landscape are separate.</div>
-        </div>
-        <button class="hal-sheet-select" id="hal-layout-edit">Edit</button>
       </div>
-      <button class="hal-sheet-btn" id="hal-layout-reset" hidden>Reset layout</button>
+      <div class="hal-sheet-page" data-page="pal" hidden>
+        ${subHead("Connection")}
+      <div class="hal-sheet-title">PAL</div>
+      <div class="hal-sheet-sub">${cfg.serverName ? cfg.serverName + " · " : ""}${cfg.serverBaseUrl}</div>
+      <div class="hal-sheet-row" id="hal-cloud-row" hidden>
+        <div class="hal-sheet-row-text">
+          <div class="hal-sheet-row-label">Cloud LLM</div>
+          <div class="hal-sheet-row-sub" id="hal-cloud-model"></div>
+        </div>
+        <button class="hal-switch" id="hal-cloud-toggle" role="switch" aria-checked="false" aria-label="Cloud LLM"></button>
+      </div>
       <button class="hal-sheet-btn danger" id="hal-repair">Re-pair / change server</button>
-      <button class="hal-sheet-btn" id="hal-cancel">Cancel</button>
+      </div>
     </div>`;
   root.appendChild(back);
   const close = () => back.remove();
   back.addEventListener("click", (e) => { if (e.target === back) close(); });
   back.querySelector("#hal-cancel")!.addEventListener("click", close);
+  back.querySelectorAll(".hal-sheet-x").forEach((x) => x.addEventListener("click", close));
   back.querySelector("#hal-repair")!.addEventListener("click", async () => {
     await clearConfig();
     clearWidget();
@@ -468,7 +510,47 @@ ${ORB_SECTION_HTML}
   mountPhotoFrameToggle(back);
   mountLayoutControls(back, close);
   mountOrbSection(cfg, back);
+  const navRound = back.querySelector<HTMLElement>("#hal-nav-round")!;
+  if (isBleLinkSupported()) navRound.hidden = false;
   void mountRoundLink(cfg, back);
+  void mountRoundPages(cfg, back).then((n) => {
+    if (n > 0) navRound.hidden = false;
+    else back.querySelector<HTMLElement>("#hal-rp-box")?.setAttribute("hidden", "");
+    if (n > 0 || isBleLinkSupported()) {
+      const sub = back.querySelector<HTMLElement>("#hal-nav-round-sub");
+      if (sub) sub.textContent = n > 0 && isBleLinkSupported() ? "Screens and Bluetooth"
+        : n > 0 ? "What each Round shows" : "Share this phone's internet";
+    }
+  });
+  // Menu → sub-page navigation (back chevron returns to the menu).
+  const sheet = back.querySelector<HTMLElement>(".hal-sheet")!;
+  const go = (page: string) => {
+    back.querySelectorAll<HTMLElement>(".hal-sheet-page").forEach((p) => { p.hidden = p.dataset.page !== page; });
+    sheet.scrollTop = 0;
+  };
+  back.querySelectorAll<HTMLElement>("[data-go]").forEach((b) =>
+    b.addEventListener("click", () => go(b.dataset.go!)));
+  back.querySelectorAll<HTMLElement>(".hal-sheet-back").forEach((b) =>
+    b.addEventListener("click", () => go("main")));
+}
+
+function subHead(title: string): string {
+  return `<div class="hal-sheet-head"><button class="hal-sheet-back" aria-label="Back">‹</button>
+    <div class="hal-sheet-h1">${title}</div><button class="hal-sheet-x" aria-label="Close">✕</button></div>`;
+}
+
+function esc(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function navIcon(kind: string): string {
+  const paths: Record<string, string> = {
+    device: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="11" y1="18" x2="13" y2="18"/>',
+    look: '<circle cx="13.5" cy="6.5" r="1.2"/><circle cx="17.5" cy="10.5" r="1.2"/><circle cx="8.5" cy="7.5" r="1.2"/><circle cx="6.5" cy="12.5" r="1.2"/><path d="M12 2a10 10 0 0 0 0 20c.9 0 1.7-.8 1.7-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.8-1.7 1.7-1.7h2A5.5 5.5 0 0 0 22 11c0-5-4.5-9-10-9z"/>',
+    round: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>',
+    pal: '<path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/><path d="M1.5 9a15 15 0 0 1 21 0"/>',
+  };
+  return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${paths[kind] || ""}</svg>`;
 }
 
 // PAL Round BLE link (Android only, like the HA launcher): share this phone's
@@ -720,7 +802,11 @@ async function mountDeviceRename(cfg: HalConfig, back: HTMLElement): Promise<voi
     const res = await fetch(`${cfg.serverBaseUrl}/api/pair/status`, { headers });
     if (res.ok) {
       const s = await res.json();
-      if (s.device_name) input.value = s.device_name;
+      if (s.device_name) {
+        input.value = s.device_name;
+        const sub = back.querySelector<HTMLElement>("#hal-nav-device-sub");
+        if (sub) sub.textContent = s.device_name;
+      }
     }
   } catch { /* offline — leave blank */ }
   save.addEventListener("click", async () => {

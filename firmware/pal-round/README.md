@@ -9,7 +9,7 @@ AXP2101 PMU with battery, BOOT + PWR buttons).
 | Screen | |
 |---|---|
 | **Home** | The orb (~96% of the screen) with what you said and PAL's reply in a box over it. Talking is buttons-only: touching the orb never listens; holding it opens Settings |
-| **Swipe left** | Clock, date and weather, then Home Assistant pages: the dashboard you pick in Settings, as native round tiles (tap = toggle / run; long-press a light or cover = brightness / position dial) and full-page climate, media and weather controls |
+| **Swipe left** | Clock, date and weather, then Home Assistant pages. Either a **dashboard** (picked on the Round or in the phone app) as native round tiles (tap = toggle / run; long-press a light or cover = brightness / position dial) with full-page climate, media and weather controls, or **device controls**: up to 3 entities picked in the phone app (Settings → PAL Round), each a full page: a light (power button, one dial for brightness, warmth or colour, chosen by the chips under it), a thermostat (target temperature dial + mode button), a media player (volume dial, play/pause, skip) or a cover (position dial, open / stop / close). The choice is stored on PAL too, so the app and the Round stay in sync; console `ui ctl [0-2]` shows sample control pages for screenshots |
 | **Swipe right** (from the orb) | Status page: **Online / Reaching PAL… / Offline**, the connection in use (Wi-Fi network + signal, or the phone over Bluetooth), whether PAL is reached at home or over the internet, the paired phone, the firmware version, the battery level, and the **lock**: while locked, BOOT and PWR do nothing (no talk, no notes, no power-off) except the top-button double press (screen on / off) and touch is limited to the orb, this page and the fidget page — no Settings, no clock/HA pages — so PAL can't listen at all and nothing can be changed. A lock icon shows under the orb; swipe back here to unlock. Saved across reboots |
 | **Swipe right twice** (from the orb) | Fidget: a round pop-it of rainbow bubbles — press to pop (soft pop sound), they all spring back once every one is popped. Reachable and usable while locked |
 | **Hold the orb** | Settings: volume, brightness, screen timeout, HA dashboard, orb, firmware update, Wi-Fi setup, phone (Bluetooth), re-pair. The dashboard and orb you pick apply when Settings closes; the orb then loads in the background ("Changing orb…" on the home screen) while everything else keeps working |
@@ -46,7 +46,7 @@ accent colour.
 
 ## Server side
 
-`server/app/device_api.py` + `routes_device.py` (`/api/device/{info,orb,pages,firmware}`),
+`server/app/device_api.py` + `routes_device.py` (`/api/device/{info,orb,pages,firmware}`, and `/api/satellite/rounds` where the app sets what each Round shows),
 all gateway-allowlisted, so the device also works away from home via the
 gateway URL it received at pairing.
 
