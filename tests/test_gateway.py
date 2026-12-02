@@ -190,6 +190,18 @@ async def test_satellite_voice_allowed_with_token(client):
 
 
 @pytest.mark.asyncio
+async def test_round_pages_setup_allowed_with_token(client):
+    """The app reads/sets what each PAL Round shows (token-gated, strict id)."""
+    cl, state = client
+    assert (await cl.get("/api/satellite/rounds")).status == 401
+    assert (await cl.get("/api/satellite/rounds", headers=_auth())).status == 200
+    assert (await cl.put("/api/satellite/rounds/0123456789abcdef", headers=_auth())).status == 200
+    assert (await cl.put("/api/satellite/rounds/../pair", headers=_auth())).status == 404
+    assert (await cl.delete("/api/satellite/rounds/0123456789abcdef", headers=_auth())).status == 404
+    assert ("PUT", "/api/satellite/rounds/0123456789abcdef") in state["proxied"]
+
+
+@pytest.mark.asyncio
 async def test_native_device_routes_token_gated(client):
     """PAL Round (ESP32 firmware) reaches its device routes through the gateway."""
     cl, state = client

@@ -5,8 +5,10 @@ scope grants `device` (full tokens; watch → 403).
     GET /api/device/info                 colours, time zone, orb, firmware
     GET /api/device/orb?orb=&size=&fps=  orb manifest (renders .palm clips)
     GET /api/device/orb/{key}.palm       a rendered clip
-    GET /api/device/pages?dashboard=     an HA dashboard as device pages
+    GET /api/device/pages?src=[&set=1]   an HA dashboard or device controls as pages
     GET /api/device/firmware/{model}.bin OTA image
+    GET /api/satellite/rounds            (phone app, `ha` scope) paired Rounds +
+    PUT /api/satellite/rounds/{id}       what each shows (dashboard / ≤3 controls)
     POST /api/satellite/ble_pair         a phone asks online PAL Rounds to open
                                          Bluetooth pairing (see BLE_LINK.md)
 """
@@ -95,6 +97,7 @@ async def device_info(request: Request):
             pass
     tz = tz or os.environ.get("TZ", "") or "Europe/Berlin"
     model = request.query_params.get("model") or "pal-round"
+    _mark_round(state, token)
     return {
         "server_name": os.environ.get("HAL_DEVICE_NAME", "PAL"),
         "device_name": state.pairing.device_name(token) if state.pairing else None,
@@ -186,28 +189,155 @@ async def device_orb_clip(request: Request, key: str):
                         headers={"Cache-Control": "max-age=31536000, immutable"})
 
 
+def _pages_setting(state, token) -> dict:
+    p = getattr(state, "pairing", None)
+    v = p.device_setting(token, "round_pages") if p is not None and hasattr(p, "device_setting") else None
+    return v if isinstance(v, dict) else {}
+
+
+def _mark_round(state, token, **flags) -> None:
+    p = getattr(state, "pairing", None)
+    if p is None or not hasattr(p, "set_device_setting"):
+        return
+    for k, v in {"round": True, **flags}.items():
+        if p.device_setting(token, k) != v:
+            p.set_device_setting(token, k, v)
+
+
 @router.get("/api/device/pages")
 async def device_pages(request: Request):
-    """The chosen HA dashboard as device pages (see device_api.lovelace_to_pages)."""
+    """What the Round shows right of its home screen, as device pages.
+
+    Old firmware: ?dashboard=<url_path> → that dashboard.
+    Firmware ≥ 0.2.21: ?src=<source>[&set=1] where source is "-", "_default",
+    "@controls" or a dashboard url_path (device_api). The Round's choice is kept
+    on its pairing entry so the phone app can see and change it: set=1 (picked
+    on the Round) or no stored choice yet → store src; otherwise the stored one
+    wins (the app changed it while the Round was away). The answer's `source`
+    is what was used, so the Round can update its own setting."""
     auth = _auth(request)
     if isinstance(auth, Response):
         return auth
-    state, _token = auth
+    state, token = auth
     from .ha_bridge import HAError
+    q = request.query_params
+    v2 = "src" in q
+    if v2:
+        src = q.get("src") or ""
+        cfg = _pages_setting(state, token)
+        stored = cfg.get("source")
+        if valid := device_api.valid_source(src):
+            if q.get("set") == "1" or not device_api.valid_source(stored):
+                cfg = {**cfg, "source": src}
+                state.pairing.set_device_setting(token, "round_pages", cfg)
+        source = cfg.get("source") if device_api.valid_source(cfg.get("source")) else (src if valid else "-")
+        _mark_round(state, token, round_controls=True)
+    else:
+        source = q.get("dashboard") or device_api.SOURCE_DEFAULT
+    if source == device_api.SOURCE_NONE:
+        return {"source": source, "dashboard": "", "pages": []}
     bridge = getattr(state, "ha_bridge", None)
     if bridge is None:
         return JSONResponse({"error": "Home Assistant is not configured"}, status_code=503)
-    dashboard = request.query_params.get("dashboard") or None
+    states = getattr(bridge, "states", {}) or {}
     try:
-        cfg = await bridge.send({"type": "lovelace/config", "url_path": dashboard})
         boot = await bridge.bootstrap()
+        reg_icons = {e.get("ei"): e.get("ic") for e in (boot.get("registry") or {}).get("entities", [])
+                     if isinstance(e, dict) and e.get("ic")}
+        if source == device_api.SOURCE_CONTROLS:
+            pages = device_api.controls_to_pages(_pages_setting(state, token).get("controls") or [],
+                                                 states, reg_icons)
+            return {"source": source, "dashboard": "", "pages": pages}
+        dashboard = None if source == device_api.SOURCE_DEFAULT else source
+        lcfg = await bridge.send({"type": "lovelace/config", "url_path": dashboard})
     except HAError as e:
         return JSONResponse({"error": str(e)}, status_code=getattr(e, "status", 502))
-    reg_icons = {e.get("ei"): e.get("ic") for e in (boot.get("registry") or {}).get("entities", [])
-                 if isinstance(e, dict) and e.get("ic")}
-    states = getattr(bridge, "states", {}) or {}
-    pages = device_api.lovelace_to_pages(cfg if isinstance(cfg, dict) else {}, states, reg_icons)
-    return {"dashboard": dashboard or "", "pages": pages}
+    pages = device_api.lovelace_to_pages(lcfg if isinstance(lcfg, dict) else {}, states, reg_icons)
+    return {"source": source, "dashboard": dashboard or "", "pages": pages}
+
+
+# --- the phone app sets up each PAL Round's pages ----------------------------------------
+
+def _is_round(pairing, token) -> bool:
+    return bool(pairing.device_setting(token, "round")) or \
+        (pairing.device_name(token) or "").startswith(ROUND_NAME_PREFIX)
+
+
+def _round_info(state, token) -> dict:
+    pairing = state.pairing
+    cfg = _pages_setting(state, token)
+    return {
+        "id": pairing.public_id(token),
+        "name": pairing.device_name(token) or "PAL Round",
+        "online": token in (getattr(state, "satellite_ws", None) or {}),
+        "source": cfg.get("source") or "",
+        "controls": cfg.get("controls") or [],
+        "supports_controls": bool(pairing.device_setting(token, "round_controls")),
+    }
+
+
+@router.get("/api/satellite/rounds")
+async def rounds_list(request: Request):
+    """The paired PAL Rounds and what each shows, plus the HA dashboards and
+    the entities that can be device controls (for the app's editor)."""
+    from .routes_ha import _authorize
+    auth = _authorize(request, "ha")
+    if isinstance(auth, Response):
+        return auth
+    state, _token = auth
+    rounds = [_round_info(state, t) for t in state.pairing.tokens() if _is_round(state.pairing, t)]
+    bridge = getattr(state, "ha_bridge", None)
+    dashboards, entities = [], []
+    if bridge is not None:
+        try:
+            dashboards = await asyncio.wait_for(bridge.dashboards(), 8)
+        except Exception:
+            dashboards = []
+        entities = device_api.controllable_entities(getattr(bridge, "states", {}) or {})
+    return {"rounds": rounds, "dashboards": dashboards, "entities": entities,
+            "max_controls": device_api.MAX_CONTROLS}
+
+
+@router.put("/api/satellite/rounds/{rid}")
+async def rounds_set(request: Request, rid: str):
+    """Set what a PAL Round shows: {"source": "-"|"_default"|"@controls"|<url_path>,
+    "controls": [{entity, name?}]} (either may be omitted). An online Round is
+    told right away and reloads its pages."""
+    from .routes_ha import _authorize
+    auth = _authorize(request, "ha")
+    if isinstance(auth, Response):
+        return auth
+    state, _token = auth
+    pairing = state.pairing
+    token = pairing.token_for_public_id(rid) if re.match(r"^[0-9a-f]{16}$", rid or "") else None
+    if not token or not _is_round(pairing, token):
+        return JSONResponse({"error": "no such PAL Round"}, status_code=404)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "body must be an object"}, status_code=400)
+    cfg = dict(_pages_setting(state, token))
+    if "controls" in body:
+        try:
+            cfg["controls"] = device_api.clean_controls(body["controls"])
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+    if "source" in body:
+        if not device_api.valid_source(body["source"]):
+            return JSONResponse({"error": "bad source"}, status_code=400)
+        cfg["source"] = body["source"]
+    pairing.set_device_setting(token, "round_pages", cfg)
+    ws = (getattr(state, "satellite_ws", None) or {}).get(token)
+    if ws is not None and cfg.get("source"):
+        try:
+            await ws.send_json({"type": "device_pages", "source": cfg["source"]})
+        except Exception:
+            pass
+    log.info(f"{pairing.device_name(token)!r} pages → {cfg.get('source')} "
+             f"({len(cfg.get('controls') or [])} controls)")
+    return _round_info(state, token)
 
 
 @router.get("/api/device/firmware/{model}.bin")

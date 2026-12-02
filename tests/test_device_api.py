@@ -363,3 +363,151 @@ async def test_ble_pair_reaches_online_rounds_only(monkeypatch):
     assert tab_ws.sent == [] and me_ws.sent == []
     assert (await r.ble_pair(_req("watch"))).status_code == 403
     assert (await r.ble_pair(_req("nope"))).status_code == 401
+
+
+# --- device controls -------------------------------------------------------------------
+
+def test_clean_controls():
+    assert d.clean_controls([{"entity": "light.desk", "name": " Desk "}, "climate.hall",
+                             {"entity": "light.desk"}]) == [
+        {"entity": "light.desk", "name": "Desk"}, {"entity": "climate.hall"}]
+    for bad in ([{"entity": "switch.fan"}], [{"entity": "light.x"}] * 2 + [{"entity": "cover.a"}, {"entity": "cover.b"}],
+                [{"entity": "LIGHT.x"}], "light.x", [{"entity": None}]):
+        with pytest.raises(ValueError):
+            d.clean_controls(bad)
+
+
+def test_controls_to_pages_and_entities():
+    states = {
+        "light.desk": {"state": "on", "attributes": {"friendly_name": "Desk lamp"}},
+        "media_player.tv": {"state": "off", "attributes": {"friendly_name": "TV"}},
+        "climate.hall": {"state": "heat", "attributes": {"friendly_name": "Hall"}},
+        "switch.fan": {"state": "on", "attributes": {"friendly_name": "Fan"}},
+        "cover.blind": {"state": "open", "attributes": {"friendly_name": "Blind"}},
+    }
+    pages = d.controls_to_pages([{"entity": "light.desk"}, {"entity": "media_player.tv", "name": "Telly"},
+                                 {"entity": "cover.blind"}, {"entity": "climate.hall"}], states)
+    assert [(p["title"], p["widgets"][0]["k"]) for p in pages] == [
+        ("Desk lamp", "lightpage"), ("Telly", "media"), ("Blind", "coverpage")]
+    assert pages[1]["widgets"][0]["n"] == "Telly"
+    ents = d.controllable_entities(states)
+    assert [e["id"] for e in ents] == ["light.desk", "climate.hall", "media_player.tv", "cover.blind"]
+    assert d.valid_source("@controls") and d.valid_source("dashboard-pal") and d.valid_source("-")
+    assert not d.valid_source("../x") and not d.valid_source("") and not d.valid_source(None)
+
+
+class _Pairing:
+    """A small in-memory PairingManager stand-in with per-device settings."""
+
+    def __init__(self, entries):
+        self.e = entries
+
+    def is_valid_token(self, t):
+        return t in self.e
+
+    def scope_allows(self, t, p):
+        return self.e.get(t, {}).get("scope", "full") == "full"
+
+    def device_name(self, t):
+        return self.e.get(t, {}).get("device_name")
+
+    def device_setting(self, t, k, default=None):
+        return self.e.get(t, {}).get(k, default)
+
+    def set_device_setting(self, t, k, v):
+        if v is None:
+            self.e[t].pop(k, None)
+        else:
+            self.e[t][k] = v
+        return True
+
+    def tokens(self):
+        return list(self.e)
+
+    @staticmethod
+    def public_id(t):
+        import hashlib
+        return hashlib.sha256(t.encode()).hexdigest()[:16]
+
+    def token_for_public_id(self, pid):
+        return next((t for t in self.e if self.public_id(t) == pid), None)
+
+
+class _Req:
+    def __init__(self, token, body=None, query=None):
+        self.app = SimpleNamespace()
+        self.headers = {"authorization": f"Bearer {token}"} if token else {}
+        self.query_params = dict(query or {})
+        self.url = SimpleNamespace(path="/api/satellite/rounds")
+        self._body = body
+
+    async def json(self):
+        return self._body
+
+
+@pytest.fixture
+def rounds_state(dev_state):
+    dev_state.pairing = _Pairing({
+        "phone": {"device_name": "Pixel"},
+        "rnd": {"device_name": "PAL Round 0274"},
+        "watch": {"device_name": "Watch", "scope": "watch"},
+    })
+    dev_state.ha_bridge.states = {
+        "light.desk": {"state": "on", "attributes": {"friendly_name": "Desk lamp"}},
+        "switch.fan": {"state": "on", "attributes": {}},
+    }
+
+    async def dashboards():
+        return [{"url_path": "", "title": "Overview (default)"}, {"url_path": "pal-round", "title": "Round"}]
+    dev_state.ha_bridge.dashboards = dashboards
+
+    class WS:
+        sent = []
+
+        async def send_json(self, m):
+            self.sent.append(m)
+    dev_state.satellite_ws = {"rnd": WS()}
+    return dev_state
+
+
+@pytest.mark.asyncio
+async def test_device_pages_v2_source_sync(rounds_state):
+    from server.app import routes_device as r
+    st = rounds_state
+    # first fetch stores the Round's own choice
+    out = await r.device_pages(_req("rnd", {"src": "pal-round"}))
+    assert out["source"] == "pal-round" and out["pages"][0]["widgets"][0]["e"] == "switch.fan"
+    assert st.pairing.device_setting("rnd", "round_controls") is True
+    # the app switches it to controls → a later plain fetch gets the controls
+    rid = _Pairing.public_id("rnd")
+    info = await r.rounds_set(_Req("phone", {"source": "@controls", "controls": [{"entity": "light.desk"}]}), rid)
+    assert info["source"] == "@controls" and info["online"] and info["supports_controls"]
+    assert st.satellite_ws["rnd"].sent[-1] == {"type": "device_pages", "source": "@controls"}
+    out = await r.device_pages(_req("rnd", {"src": "pal-round"}))
+    assert out["source"] == "@controls"
+    assert out["pages"] == [{"title": "Desk lamp", "widgets": [{"e": "light.desk", "k": "lightpage", "i": MDI["lightbulb"]}]}]
+    # picked on the Round (set=1) wins again
+    out = await r.device_pages(_req("rnd", {"src": "-", "set": "1"}))
+    assert out == {"source": "-", "dashboard": "", "pages": []}
+    # old firmware: ?dashboard= only, stored choice untouched
+    out = await r.device_pages(_req("rnd", {"dashboard": "pal-round"}))
+    assert out["source"] == "pal-round"
+    assert st.pairing.device_setting("rnd", "round_pages")["source"] == "-"
+
+
+@pytest.mark.asyncio
+async def test_rounds_list_and_set_validation(rounds_state):
+    from server.app import routes_device as r
+    out = await r.rounds_list(_Req("phone"))
+    assert [x["name"] for x in out["rounds"]] == ["PAL Round 0274"]
+    assert out["entities"] == [{"id": "light.desk", "name": "Desk lamp", "domain": "light"}]
+    assert out["max_controls"] == 3 and out["dashboards"][1]["url_path"] == "pal-round"
+    assert (await r.rounds_list(_Req("watch"))).status_code == 403
+    assert (await r.rounds_list(_Req(None))).status_code == 401
+    rid = _Pairing.public_id("rnd")
+    bad = await r.rounds_set(_Req("phone", {"controls": [{"entity": "switch.fan"}]}), rid)
+    assert bad.status_code == 400
+    assert (await r.rounds_set(_Req("phone", {"source": "../x"}), rid)).status_code == 400
+    assert (await r.rounds_set(_Req("phone", {"source": "-"}), _Pairing.public_id("phone"))).status_code == 404
+    assert (await r.rounds_set(_Req("phone", {"source": "-"}), "nothex")).status_code == 404
+    assert (await r.rounds_set(_Req("phone", ["x"]), rid)).status_code == 400

@@ -341,6 +341,31 @@ class PairingManager:
         log.info(f"device {entry.get('device_name')!r} voice → {voice or '(hub)'}")
         return True
 
+    def device_setting(self, token: str | None, key: str, default=None):
+        """A per-device setting stored on its pairing entry (e.g. a PAL Round's
+        `round_pages`), or `default`."""
+        entry = self._tokens.get(token) if token else None
+        return (entry or {}).get(key, default)
+
+    def set_device_setting(self, token: str | None, key: str, value) -> bool:
+        """Store (value=None: drop) a per-device setting. False if the token is
+        unknown. Saves only when the value actually changes."""
+        entry = self._tokens.get(token) if token else None
+        if entry is None:
+            return False
+        if entry.get(key) == value and (value is not None or key not in entry):
+            return True
+        if value is None:
+            entry.pop(key, None)
+        else:
+            entry[key] = value
+        self._save()
+        return True
+
+    def tokens(self) -> list[str]:
+        """Every paired token (server-side iteration only; never returned to clients)."""
+        return list(self._tokens)
+
     def revoke_by_device_name(self, device_name: str) -> int:
         """Revoke every token whose device_name matches (case-insensitive).
         Returns the count removed. Lets an admin deauthorize a phone by its

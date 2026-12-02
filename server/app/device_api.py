@@ -365,6 +365,85 @@ def lovelace_to_pages(cfg: dict, states: dict | None = None,
     return pages[:MAX_PAGES]
 
 
+# --- device controls (instead of a dashboard) ------------------------------------------
+#
+# A PAL Round can show up to MAX_CONTROLS hand-picked entities instead of a whole
+# dashboard, each as a full page with a native control (set from the phone app:
+# routes_device.py /api/satellite/rounds). The Round's choice of what to show is
+# its `source`: "-" (nothing), "_default" (HA's default dashboard), "@controls",
+# or a dashboard url_path.
+
+MAX_CONTROLS = 3
+CONTROL_DOMAINS = ("light", "climate", "media_player", "cover")
+_CONTROL_KIND = {"light": "lightpage", "climate": "climate", "media_player": "media",
+                 "cover": "coverpage"}
+SOURCE_NONE, SOURCE_DEFAULT, SOURCE_CONTROLS = "-", "_default", "@controls"
+_SOURCE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+
+
+def valid_source(src) -> bool:
+    return isinstance(src, str) and (src in (SOURCE_NONE, SOURCE_DEFAULT, SOURCE_CONTROLS)
+                                     or bool(_SOURCE_RE.match(src)))
+
+
+def clean_controls(raw) -> list[dict]:
+    """Validate a controls list from the app: [{entity, name?}], ≤ MAX_CONTROLS,
+    only CONTROL_DOMAINS, no duplicates. Raises ValueError with a message."""
+    if not isinstance(raw, list):
+        raise ValueError("controls must be a list")
+    if len(raw) > MAX_CONTROLS:
+        raise ValueError(f"at most {MAX_CONTROLS} controls")
+    out, seen = [], set()
+    for c in raw:
+        e = c.get("entity") if isinstance(c, dict) else c
+        if not isinstance(e, str) or not _ENTITY_RE.match(e):
+            raise ValueError(f"bad entity: {e!r}")
+        if e.split(".", 1)[0] not in CONTROL_DOMAINS:
+            raise ValueError(f"{e} can't be a control (use a light, climate, media player or cover)")
+        if e in seen:
+            continue
+        seen.add(e)
+        item = {"entity": e}
+        name = c.get("name") if isinstance(c, dict) else None
+        if isinstance(name, str) and name.strip():
+            item["name"] = name.strip()[:40]
+        out.append(item)
+    return out
+
+
+def controls_to_pages(controls: list[dict], states: dict | None = None,
+                      registry_icons: dict | None = None) -> list[dict]:
+    """One full page per control, titled with its name."""
+    pages = []
+    for c in controls[:MAX_CONTROLS]:
+        e = c.get("entity", "")
+        if not _ENTITY_RE.match(e or "") or e.split(".", 1)[0] not in CONTROL_DOMAINS:
+            continue
+        w = _widget(e, c.get("name"), None, states, registry_icons)
+        w["k"] = _CONTROL_KIND[e.split(".", 1)[0]]
+        attrs = ((states or {}).get(e) or {}).get("attributes") or {}
+        title = c.get("name") or attrs.get("friendly_name") or e
+        pages.append({"title": str(title)[:32], "widgets": [w]})
+    return pages
+
+
+def controllable_entities(states: dict | None) -> list[dict]:
+    """Entities the app can offer as controls: [{id, name, domain}], grouped by
+    domain (CONTROL_DOMAINS order) and sorted by name."""
+    out = []
+    for eid, s in (states or {}).items():
+        dom = eid.split(".", 1)[0]
+        if dom not in CONTROL_DOMAINS or not _ENTITY_RE.match(eid):
+            continue
+        st = (s or {}).get("state")
+        if st == "unavailable" and not (s or {}).get("attributes", {}).get("friendly_name"):
+            continue
+        name = ((s or {}).get("attributes") or {}).get("friendly_name") or eid
+        out.append({"id": eid, "name": str(name), "domain": dom})
+    order = {d: i for i, d in enumerate(CONTROL_DOMAINS)}
+    return sorted(out, key=lambda x: (order[x["domain"]], x["name"].lower(), x["id"]))
+
+
 # --- TTS ------------------------------------------------------------------------------
 
 def resample_wav(data: bytes, rate: int) -> bytes:
