@@ -19,6 +19,7 @@ import hashlib
 import logging
 import os
 import re
+import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -196,12 +197,17 @@ def _pages_setting(state, token) -> dict:
 
 
 def _mark_round(state, token, **flags) -> None:
+    """Remember that this token is a PAL Round that actually connects (and
+    when, at most hourly, so the file isn't rewritten on every request)."""
     p = getattr(state, "pairing", None)
     if p is None or not hasattr(p, "set_device_setting"):
         return
     for k, v in {"round": True, **flags}.items():
         if p.device_setting(token, k) != v:
             p.set_device_setting(token, k, v)
+    now = int(time.time())
+    if now - int(p.device_setting(token, "round_seen") or 0) > 3600:
+        p.set_device_setting(token, "round_seen", now)
 
 
 @router.get("/api/device/pages")
@@ -263,6 +269,25 @@ def _is_round(pairing, token) -> bool:
         (pairing.device_name(token) or "").startswith(ROUND_NAME_PREFIX)
 
 
+def _listed_rounds(state) -> list[str]:
+    """The Rounds to offer in the app, one per name (a re-paired Round leaves
+    its old, never-used tokens behind): the online token, else one that has
+    connected since this was added (most recently seen), else the newest."""
+    pairing = state.pairing
+    online = getattr(state, "satellite_ws", None) or {}
+    best: dict[str, tuple] = {}
+    for t in pairing.tokens():
+        if not _is_round(pairing, t):
+            continue
+        name = pairing.device_name(t) or "PAL Round"
+        rank = (t in online, bool(pairing.device_setting(t, "round")),
+                int(pairing.device_setting(t, "round_seen") or 0),
+                float(pairing.device_setting(t, "created_at") or 0))
+        if name not in best or rank > best[name][0]:
+            best[name] = (rank, t)
+    return [best[n][1] for n in sorted(best)]
+
+
 def _round_info(state, token) -> dict:
     pairing = state.pairing
     cfg = _pages_setting(state, token)
@@ -285,7 +310,7 @@ async def rounds_list(request: Request):
     if isinstance(auth, Response):
         return auth
     state, _token = auth
-    rounds = [_round_info(state, t) for t in state.pairing.tokens() if _is_round(state.pairing, t)]
+    rounds = [_round_info(state, t) for t in _listed_rounds(state)]
     bridge = getattr(state, "ha_bridge", None)
     dashboards, entities = [], []
     if bridge is not None:

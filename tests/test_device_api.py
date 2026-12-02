@@ -496,6 +496,29 @@ async def test_device_pages_v2_source_sync(rounds_state):
 
 
 @pytest.mark.asyncio
+async def test_rounds_list_one_per_repaired_round(rounds_state):
+    """A Round paired three times shows once: the online token wins, else the
+    most recently seen; tokens that never connected aren't listed."""
+    from server.app import routes_device as r
+    p = rounds_state.pairing
+    p.e.update({"old1": {"device_name": "PAL Round 0274", "round": True, "round_seen": 100},
+                "old2": {"device_name": "PAL Round 0274"},
+                "other": {"device_name": "PAL Round 9999", "round": True, "round_seen": 50}})
+    p.e["rnd"].update(round=True, round_seen=10)
+    out = await r.rounds_list(_Req("phone"))
+    assert [(x["name"], x["online"]) for x in out["rounds"]] == [("PAL Round 0274", True), ("PAL Round 9999", False)]
+    rounds_state.satellite_ws = {}
+    out = await r.rounds_list(_Req("phone"))
+    assert out["rounds"][0]["id"] == p.public_id("old1")   # seen most recently
+    # nothing connected since the upgrade: the newest pairing, still only once
+    for t in ("rnd", "old1"):
+        p.e[t].pop("round"); p.e[t].pop("round_seen")
+    p.e["rnd"]["created_at"], p.e["old2"]["created_at"] = 5.0, 9.0
+    out = await r.rounds_list(_Req("phone"))
+    assert [x["id"] for x in out["rounds"] if x["name"] == "PAL Round 0274"] == [p.public_id("old2")]
+
+
+@pytest.mark.asyncio
 async def test_rounds_list_and_set_validation(rounds_state):
     from server.app import routes_device as r
     out = await r.rounds_list(_Req("phone"))
