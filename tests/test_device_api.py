@@ -236,6 +236,7 @@ def dev_state(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "server.app.main", SimpleNamespace(_get_state=lambda app: st))
     monkeypatch.setenv("DEVICE_ORB_CACHE", str(tmp_path / "cache"))
     monkeypatch.setenv("DEVICE_FIRMWARE_DIR", str(tmp_path / "fw"))
+    monkeypatch.setenv("ROUND_COLLECTIONS_FILE", str(tmp_path / "round_collections.json"))
     return st
 
 
@@ -534,3 +535,84 @@ async def test_rounds_list_and_set_validation(rounds_state):
     assert (await r.rounds_set(_Req("phone", {"source": "-"}), _Pairing.public_id("phone"))).status_code == 404
     assert (await r.rounds_set(_Req("phone", {"source": "-"}), "nothex")).status_code == 404
     assert (await r.rounds_set(_Req("phone", ["x"]), rid)).status_code == 400
+
+
+def test_collection_store(tmp_path):
+    from server.app.round_collections import CollectionStore
+    path = str(tmp_path / "rc.json")
+    st = CollectionStore(path)
+    assert not st.existed and st.list() == []
+    gym = st.create("  Gym  ", [{"entity": "light.desk"}])
+    assert gym["name"] == "Gym" and len(gym["id"]) == 8
+    with pytest.raises(ValueError):
+        st.create("gym", [])                      # names are unique, any case
+    with pytest.raises(ValueError):
+        st.create("", [])
+    with pytest.raises(ValueError):
+        st.create("Bad", [{"entity": "switch.fan"}])
+    home = st.create("Home", [])
+    assert st.find("GYM")["id"] == gym["id"] and st.find("ho")["id"] == home["id"]
+    assert st.find(home["id"])["name"] == "Home" and st.find("x") is None
+    with pytest.raises(ValueError):
+        st.update(home["id"], name="gym")
+    st.update(home["id"], name="On the go", controls=[{"entity": "climate.hall"}])
+    again = CollectionStore(path)                 # persisted
+    assert [c["name"] for c in again.list()] == ["Gym", "On the go"]
+    assert again.get(home["id"])["controls"] == [{"entity": "climate.hall"}]
+    assert again.delete(gym["id"]) and not again.delete(gym["id"])
+
+
+@pytest.mark.asyncio
+async def test_round_collections_flow(rounds_state):
+    """Old per-Round controls become 'Home'; the app manages named collections;
+    the agent switches a Round between them and the Round's pages follow."""
+    from server.app import routes_device as r
+    st = rounds_state
+    st.pairing.e["rnd"]["round_pages"] = {"source": "@controls", "controls": [{"entity": "light.desk"}]}
+    st.ha_bridge.states["climate.hall"] = {"state": "heat", "attributes": {"friendly_name": "Hall"}}
+    out = await r.rounds_list(_Req("phone"))
+    assert [c["name"] for c in out["collections"]] == ["Home"]
+    home = out["collections"][0]["id"]
+    assert out["rounds"][0]["collection"] == home
+    assert out["rounds"][0]["controls"] == [{"entity": "light.desk"}]
+
+    gym = await r.collection_create(_Req("phone", {"name": "Gym", "controls": [{"entity": "climate.hall"}]}))
+    assert gym["name"] == "Gym"
+    assert (await r.collection_create(_Req("phone", {"name": "gym", "controls": []}))).status_code == 400
+    assert (await r.collection_create(_Req("watch", {"name": "X"}))).status_code == 403
+
+    # the agent: by name, every Round
+    msg = await r.show_collection(st, "gym")
+    assert "Gym" in msg and "PAL Round 0274" in msg
+    assert st.satellite_ws["rnd"].sent[-1] == {"type": "device_pages", "source": "@controls"}
+    pages = await r.device_pages(_req("rnd", {"src": "@controls"}))
+    assert [p["widgets"][0]["e"] for p in pages["pages"]] == ["climate.hall"]
+    assert "No collection" in await r.show_collection(st, "beach")
+    assert "No PAL Round" in await r.show_collection(st, "home", "kitchen")
+    text = r.describe_rounds(st)
+    assert "shows collection 'Gym'" in text and "- Home: Desk lamp" in text
+
+    # editing the shown collection reloads the Round
+    st.satellite_ws["rnd"].sent.clear()
+    await r.collection_update(_Req("phone", {"controls": [{"entity": "light.desk"}]}), gym["id"])
+    assert st.satellite_ws["rnd"].sent == [{"type": "device_pages", "source": "@controls"}]
+    assert (await r.collection_update(_Req("phone", {"name": "Home"}), gym["id"])).status_code == 400
+    assert (await r.collection_update(_Req("phone", {}), "nothex")).status_code == 404
+
+    # the app picks a collection for the Round
+    rid = _Pairing.public_id("rnd")
+    info = await r.rounds_set(_Req("phone", {"source": "@controls", "collection": home}), rid)
+    assert info["collection"] == home
+    assert (await r.rounds_set(_Req("phone", {"collection": "deadbeef"}), rid)).status_code == 400
+
+    # deleting the shown collection moves the Round to the first one left
+    out = await r.collection_delete(_Req("phone"), home)
+    assert [c["name"] for c in out["collections"]] == ["Gym"]
+    assert st.pairing.device_setting("rnd", "round_pages")["collection"] == gym["id"]
+    assert (await r.collection_delete(_Req("phone"), home)).status_code == 404
+
+
+def test_round_collection_tools_registered():
+    from server.app.oauth_mcp import TIER_TOOLS
+    assert "list_round_collections" in TIER_TOOLS["read"]
+    assert "show_round_collection" in TIER_TOOLS["control"]

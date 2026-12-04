@@ -242,6 +242,15 @@ def build_mcp_server(state: "AppState", *, allow: set[str] | None = None,
             await apply_orb(state, DEFAULT_ID)
         return f"Deleted orb {name}"
 
+    # --- PAL Round control collections ---------------------------------------
+    @mcp.tool(name="list_round_collections", description="List the PAL Rounds, what each shows, and the user's named collections of device controls (made in the PAL app).")
+    async def list_round_collections() -> str:
+        return await _call("list_round_collections", {})
+
+    @mcp.tool(name="show_round_collection", description="Switch PAL Round(s) to one of the user's named control collections (e.g. 'Gym'). Optional `round` = part of a Round's name; omit for every Round.")
+    async def show_round_collection(collection: str, round: str = "") -> str:
+        return await _call("show_round_collection", {"collection": collection, "round": round})
+
     log.info(f"MCP server built with {len(mcp._tool_manager._tools)} tools")
     if allow is not None:
         for t in [t.name for t in mcp._tool_manager.list_tools()]:

@@ -63,6 +63,7 @@ SCOPES = {"pal.read": "read", "pal.control": "control"}
 TIER_TOOLS = {
     "read": {
         "get_theme", "list_timers", "list_notes", "get_note", "list_orbs", "get_sun_times",
+        "list_round_collections",
     },
 }
 TIER_TOOLS["control"] = TIER_TOOLS["read"] | {
@@ -70,7 +71,7 @@ TIER_TOOLS["control"] = TIER_TOOLS["read"] | {
     "show_calendar", "hide_calendar", "show_conversation_log", "hide_conversation_log",
     "show_notes", "hide_notes", "start_timer", "cancel_timer",
     "show_photo_frame", "hide_photo_frame", "set_display_power", "set_photo_frame_idle_minutes",
-    "select_orb", "delete_note", "speak_verbatim", "show_camera", "stop_streaming",
+    "select_orb", "show_round_collection", "delete_note", "speak_verbatim", "show_camera", "stop_streaming",
 }
 # Never remote, whatever the tier (documented here so a future tier can't add
 # them by accident: tests assert they're absent).

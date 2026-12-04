@@ -46,7 +46,7 @@ accent colour.
 
 ## Server side
 
-`server/app/device_api.py` + `routes_device.py` (`/api/device/{info,orb,pages,firmware}`, and `/api/satellite/rounds` where the app sets what each Round shows),
+`server/app/device_api.py` + `routes_device.py` (`/api/device/{info,orb,pages,firmware}`, `/api/satellite/rounds` where the app sets what each Round shows, and `/api/satellite/round-collections`: the user's named sets of up to 3 controls, e.g. Home / Gym, that the agent can switch with `show_round_collection`),
 all gateway-allowlisted, so the device also works away from home via the
 gateway URL it received at pairing.
 

@@ -139,6 +139,9 @@ _ALLOWLIST = [
     # The phone app sets up what each PAL Round shows (`ha` scope server-side).
     ("GET",    r"^/api/satellite/rounds$",              True,  False),
     ("PUT",    r"^/api/satellite/rounds/[0-9a-f]{16}$", True,  False),
+    ("POST",   r"^/api/satellite/round-collections$",   True,  False),
+    ("PUT",    r"^/api/satellite/round-collections/[0-9a-f]{8}$", True, False),
+    ("DELETE", r"^/api/satellite/round-collections/[0-9a-f]{8}$", True, False),
 ]
 if ALLOW_PAIR_REDEEM:
     # Pre-auth: the redeem body's (demo) code is the gate, so no token here.

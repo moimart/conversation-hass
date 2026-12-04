@@ -199,6 +199,12 @@ async def test_round_pages_setup_allowed_with_token(client):
     assert (await cl.put("/api/satellite/rounds/../pair", headers=_auth())).status == 404
     assert (await cl.delete("/api/satellite/rounds/0123456789abcdef", headers=_auth())).status == 404
     assert ("PUT", "/api/satellite/rounds/0123456789abcdef") in state["proxied"]
+    assert (await cl.post("/api/satellite/round-collections")).status == 401
+    assert (await cl.post("/api/satellite/round-collections", headers=_auth())).status == 200
+    assert (await cl.put("/api/satellite/round-collections/0123abcd", headers=_auth())).status == 200
+    assert (await cl.delete("/api/satellite/round-collections/0123abcd", headers=_auth())).status == 200
+    assert (await cl.get("/api/satellite/round-collections/0123abcd", headers=_auth())).status == 404
+    assert (await cl.delete("/api/satellite/round-collections/x", headers=_auth())).status == 404
 
 
 @pytest.mark.asyncio

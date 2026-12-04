@@ -484,3 +484,30 @@ body.intercom-in-call .hal-toast { display: none; }
 .hal-rp-status { flex: 1; font-size: 13px; opacity: 0.7; }
 .hal-rp-save { flex: 0 0 auto; height: 42px; padding: 0 22px; background: #2f6fed; border-color: #2f6fed; }
 .hal-rp-save:disabled { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.16); opacity: 0.6; }
+
+/* PAL Round → collections (round-pages.ts) */
+#hal-rc-box { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+#hal-rc-box[hidden], .hal-rp-chips[hidden] { display: none; }
+#hal-rc-list { display: flex; flex-direction: column; gap: 10px; }
+.hal-rp-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.hal-rp-chip {
+    height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid rgba(255, 255, 255, 0.2);
+    background: transparent; color: rgba(255, 255, 255, 0.85); font-size: 15px; cursor: pointer;
+}
+.hal-rp-chip.on { background: #2f6fed; border-color: #2f6fed; color: #fff; }
+.hal-rc-item:not(.open) { padding: 0; }
+.hal-rc-head {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px; border: none;
+    background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit;
+}
+.hal-rc-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.hal-rc-sum { font-size: 13px; opacity: 0.6; overflow-wrap: anywhere; }
+.hal-rc-on { font-size: 12px; color: #4cd07d; }
+.hal-sheet-input {
+    width: 100%; box-sizing: border-box; height: 44px; padding: 0 12px; border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06);
+    color: #fff; font-size: 16px;
+}
+.hal-rc-del { flex: 0 0 auto; height: 42px; padding: 0 16px; color: #ff8a80; }
+.hal-rc-close { flex: 0 0 auto; height: 42px; padding: 0 16px; }
+.hal-rc-close[hidden] { display: none; }

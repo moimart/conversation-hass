@@ -8,7 +8,9 @@ scope grants `device` (full tokens; watch → 403).
     GET /api/device/pages?src=[&set=1]   an HA dashboard or device controls as pages
     GET /api/device/firmware/{model}.bin OTA image
     GET /api/satellite/rounds            (phone app, `ha` scope) paired Rounds +
-    PUT /api/satellite/rounds/{id}       what each shows (dashboard / ≤3 controls)
+    PUT /api/satellite/rounds/{id}       what each shows (dashboard / a collection)
+    POST/PUT/DELETE /api/satellite/round-collections[/{id}]  named sets of ≤3
+                                         controls (round_collections.py)
     POST /api/satellite/ble_pair         a phone asks online PAL Rounds to open
                                          Bluetooth pairing (see BLE_LINK.md)
 """
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -251,7 +254,8 @@ async def device_pages(request: Request):
         reg_icons = {e.get("ei"): e.get("ic") for e in (boot.get("registry") or {}).get("entities", [])
                      if isinstance(e, dict) and e.get("ic")}
         if source == device_api.SOURCE_CONTROLS:
-            pages = device_api.controls_to_pages(_pages_setting(state, token).get("controls") or [],
+            _store(state)
+            pages = device_api.controls_to_pages(_round_controls(state, _pages_setting(state, token)),
                                                  states, reg_icons)
             return {"source": source, "dashboard": "", "pages": pages}
         dashboard = None if source == device_api.SOURCE_DEFAULT else source
@@ -288,23 +292,74 @@ def _listed_rounds(state) -> list[str]:
     return [best[n][1] for n in sorted(best)]
 
 
+def _store(state):
+    """The shared collection library (round_collections). The first time it is
+    created, each Round's own controls from before collections existed become
+    a collection ("Home") that the Round then shows."""
+    from .round_collections import CollectionStore
+    store = getattr(state, "round_collections", None)
+    if store is not None:
+        return store
+    store = CollectionStore()
+    if not store.existed:
+        pairing = getattr(state, "pairing", None)
+        made: dict[str, str] = {}
+        for t in (pairing.tokens() if pairing is not None and hasattr(pairing, "tokens") else []):
+            cfg = _pages_setting(state, t)
+            ctl = cfg.get("controls")
+            if not ctl or cfg.get("collection"):
+                continue
+            key = json.dumps(ctl, sort_keys=True)
+            try:
+                if key not in made:
+                    name = "Home" if not made else f"Home {len(made) + 1}"
+                    made[key] = store.create(name, ctl)["id"]
+            except ValueError:
+                continue
+            pairing.set_device_setting(t, "round_pages", {**cfg, "collection": made[key]})
+        if not store.existed:
+            store._save()
+    state.round_collections = store
+    return store
+
+
+def _round_controls(state, cfg: dict) -> list[dict]:
+    c = _store(state).get(cfg.get("collection"))
+    return c["controls"] if c else (cfg.get("controls") or [])
+
+
+async def _push_pages(state, token, cfg: dict) -> None:
+    """Tell an online Round to reload its pages (it always refetches)."""
+    ws = (getattr(state, "satellite_ws", None) or {}).get(token)
+    if ws is not None and cfg.get("source"):
+        try:
+            await ws.send_json({"type": "device_pages", "source": cfg["source"]})
+        except Exception:
+            pass
+
+
 def _round_info(state, token) -> dict:
     pairing = state.pairing
+    store = _store(state)          # first: it may migrate this Round's settings
     cfg = _pages_setting(state, token)
+    coll = store.get(cfg.get("collection"))
     return {
         "id": pairing.public_id(token),
         "name": pairing.device_name(token) or "PAL Round",
         "online": token in (getattr(state, "satellite_ws", None) or {}),
         "source": cfg.get("source") or "",
-        "controls": cfg.get("controls") or [],
+        "collection": coll["id"] if coll else "",
+        "controls": _round_controls(state, cfg),
         "supports_controls": bool(pairing.device_setting(token, "round_controls")),
     }
 
 
 @router.get("/api/satellite/rounds")
 async def rounds_list(request: Request):
-    """The paired PAL Rounds and what each shows, plus the HA dashboards and
-    the entities that can be device controls (for the app's editor)."""
+    """The paired PAL Rounds and what each shows, the collection library, plus
+    the HA dashboards and the entities that can be device controls (for the
+    app's editor)."""
+    from .round_collections import MAX_COLLECTIONS
     from .routes_ha import _authorize
     auth = _authorize(request, "ha")
     if isinstance(auth, Response):
@@ -319,15 +374,26 @@ async def rounds_list(request: Request):
         except Exception:
             dashboards = []
         entities = device_api.controllable_entities(getattr(bridge, "states", {}) or {})
-    return {"rounds": rounds, "dashboards": dashboards, "entities": entities,
-            "max_controls": device_api.MAX_CONTROLS}
+    return {"rounds": rounds, "collections": _store(state).list(),
+            "dashboards": dashboards, "entities": entities,
+            "max_controls": device_api.MAX_CONTROLS, "max_collections": MAX_COLLECTIONS}
+
+
+async def _body_dict(request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    return body if isinstance(body, dict) else None
 
 
 @router.put("/api/satellite/rounds/{rid}")
 async def rounds_set(request: Request, rid: str):
     """Set what a PAL Round shows: {"source": "-"|"_default"|"@controls"|<url_path>,
-    "controls": [{entity, name?}]} (either may be omitted). An online Round is
-    told right away and reloads its pages."""
+    "collection": <collection id>} (either may be omitted). An online Round is
+    told right away and reloads its pages. App 1.7 sends "controls" instead of
+    a collection: they replace the Round's current collection's controls (or
+    become a new collection when it has none)."""
     from .routes_ha import _authorize
     auth = _authorize(request, "ha")
     if isinstance(auth, Response):
@@ -337,32 +403,169 @@ async def rounds_set(request: Request, rid: str):
     token = pairing.token_for_public_id(rid) if re.match(r"^[0-9a-f]{16}$", rid or "") else None
     if not token or not _is_round(pairing, token):
         return JSONResponse({"error": "no such PAL Round"}, status_code=404)
-    try:
-        body = await request.json()
-    except Exception:
-        body = None
-    if not isinstance(body, dict):
+    body = await _body_dict(request)
+    if body is None:
         return JSONResponse({"error": "body must be an object"}, status_code=400)
+    store = _store(state)
     cfg = dict(_pages_setting(state, token))
-    if "controls" in body:
+    if "source" in body and not device_api.valid_source(body["source"]):
+        return JSONResponse({"error": "bad source"}, status_code=400)
+    if body.get("collection"):
+        if store.get(body["collection"]) is None:
+            return JSONResponse({"error": "no such collection"}, status_code=400)
+        cfg["collection"] = body["collection"]
+    elif "controls" in body:
         try:
-            cfg["controls"] = device_api.clean_controls(body["controls"])
+            if store.get(cfg.get("collection")):
+                store.update(cfg["collection"], controls=body["controls"])
+            else:
+                names = {c["name"].lower() for c in store.list()}
+                name = next(n for n in ["Home"] + [f"Home {i}" for i in range(2, 99)]
+                            if n.lower() not in names)
+                cfg["collection"] = store.create(name, body["controls"])["id"]
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
+        cfg.pop("controls", None)
     if "source" in body:
-        if not device_api.valid_source(body["source"]):
-            return JSONResponse({"error": "bad source"}, status_code=400)
         cfg["source"] = body["source"]
     pairing.set_device_setting(token, "round_pages", cfg)
-    ws = (getattr(state, "satellite_ws", None) or {}).get(token)
-    if ws is not None and cfg.get("source"):
-        try:
-            await ws.send_json({"type": "device_pages", "source": cfg["source"]})
-        except Exception:
-            pass
+    await _push_pages(state, token, cfg)
     log.info(f"{pairing.device_name(token)!r} pages → {cfg.get('source')} "
-             f"({len(cfg.get('controls') or [])} controls)")
+             f"(collection {cfg.get('collection') or '-'})")
     return _round_info(state, token)
+
+
+async def _reload_showing(state, cid: str, fallback: str | None = None) -> None:
+    """Rounds showing collection `cid`: reload (it changed), or move them to
+    `fallback` when it was deleted."""
+    pairing = state.pairing
+    for t in pairing.tokens():
+        cfg = _pages_setting(state, t)
+        if cfg.get("collection") != cid:
+            continue
+        if fallback is not None:
+            cfg = {**cfg, "collection": fallback or None}
+            if not cfg["collection"]:
+                cfg.pop("collection")
+            pairing.set_device_setting(t, "round_pages", cfg)
+        if cfg.get("source") == device_api.SOURCE_CONTROLS:
+            await _push_pages(state, t, cfg)
+
+
+@router.post("/api/satellite/round-collections")
+async def collection_create(request: Request):
+    """New collection: {"name", "controls": [{entity, name?}]}."""
+    from .routes_ha import _authorize
+    auth = _authorize(request, "ha")
+    if isinstance(auth, Response):
+        return auth
+    state, _token = auth
+    body = await _body_dict(request)
+    if body is None:
+        return JSONResponse({"error": "body must be an object"}, status_code=400)
+    try:
+        return _store(state).create(body.get("name"), body.get("controls") or [])
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@router.put("/api/satellite/round-collections/{cid}")
+async def collection_update(request: Request, cid: str):
+    """Rename and/or change a collection's controls: {"name"?, "controls"?}.
+    Online Rounds showing it reload."""
+    from .round_collections import ID_RE
+    from .routes_ha import _authorize
+    auth = _authorize(request, "ha")
+    if isinstance(auth, Response):
+        return auth
+    state, _token = auth
+    store = _store(state)
+    if not ID_RE.match(cid or "") or store.get(cid) is None:
+        return JSONResponse({"error": "no such collection"}, status_code=404)
+    body = await _body_dict(request)
+    if body is None:
+        return JSONResponse({"error": "body must be an object"}, status_code=400)
+    try:
+        out = store.update(cid, name=body.get("name"), controls=body.get("controls"))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    if "controls" in body:
+        await _reload_showing(state, cid)
+    return out
+
+
+@router.delete("/api/satellite/round-collections/{cid}")
+async def collection_delete(request: Request, cid: str):
+    """Delete a collection; Rounds that showed it move to the first one left."""
+    from .round_collections import ID_RE
+    from .routes_ha import _authorize
+    auth = _authorize(request, "ha")
+    if isinstance(auth, Response):
+        return auth
+    state, _token = auth
+    store = _store(state)
+    if not ID_RE.match(cid or "") or not store.delete(cid):
+        return JSONResponse({"error": "no such collection"}, status_code=404)
+    left = store.list()
+    await _reload_showing(state, cid, fallback=left[0]["id"] if left else "")
+    return {"ok": True, "collections": left}
+
+
+# --- the agent switches collections (local tools + MCP) ------------------------------------
+
+def describe_rounds(state) -> str:
+    """Text for the list_round_collections tool."""
+    store = _store(state)
+    names = {}
+    for e in device_api.controllable_entities(getattr(getattr(state, "ha_bridge", None), "states", {}) or {}):
+        names[e["id"]] = e["name"]
+    lines = []
+    for t in _listed_rounds(state):
+        info = _round_info(state, t)
+        src = info["source"]
+        coll = store.get(info["collection"])
+        what = (f"collection '{coll['name']}'" if src == device_api.SOURCE_CONTROLS and coll
+                else "device controls" if src == device_api.SOURCE_CONTROLS
+                else "nothing" if src in ("", device_api.SOURCE_NONE)
+                else "the default dashboard" if src == device_api.SOURCE_DEFAULT
+                else f"dashboard {src}")
+        lines.append(f"- {info['name']} ({'online' if info['online'] else 'offline'}) shows {what}")
+    out = ["PAL Rounds:"] + (lines or ["(none paired)"]) + ["Collections:"]
+    for c in store.list():
+        ctl = ", ".join(c2.get("name") or names.get(c2["entity"], c2["entity"]) for c2 in c["controls"])
+        out.append(f"- {c['name']}: {ctl or '(empty)'}")
+    if not store.list():
+        out.append("(none; they are made in the PAL app: Settings → PAL Round)")
+    return "\n".join(out)
+
+
+async def show_collection(state, collection: str, round_name: str = "") -> str:
+    """Make Round(s) show a collection's controls. round_name empty = every Round."""
+    store = _store(state)
+    coll = store.find(collection)
+    if coll is None:
+        have = ", ".join(c["name"] for c in store.list()) or "none"
+        return f"No collection called '{collection}'. Collections: {have}"
+    tokens = _listed_rounds(state)
+    q = " ".join((round_name or "").split()).lower()
+    if q:
+        tokens = [t for t in tokens if q in (state.pairing.device_name(t) or "").lower()]
+        if not tokens:
+            return f"No PAL Round matches '{round_name}'"
+    if not tokens:
+        return "No PAL Round is paired"
+    done = []
+    for t in tokens:
+        cfg = {**_pages_setting(state, t), "source": device_api.SOURCE_CONTROLS,
+               "collection": coll["id"]}
+        cfg.pop("controls", None)
+        state.pairing.set_device_setting(t, "round_pages", cfg)
+        await _push_pages(state, t, cfg)
+        online = t in (getattr(state, "satellite_ws", None) or {})
+        done.append(f"{state.pairing.device_name(t) or 'PAL Round'}"
+                    + ("" if online else " (offline; it switches when it reconnects)"))
+    log.info(f"collection {coll['name']!r} → {done}")
+    return f"Showing the {coll['name']} controls on " + ", ".join(done)
 
 
 @router.get("/api/device/firmware/{model}.bin")

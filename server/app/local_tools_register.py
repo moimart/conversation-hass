@@ -1108,4 +1108,46 @@ def build_local_tools(state) -> LocalToolsClient:
         set_photo_frame_idle_minutes_tool,
     )
 
+    # --- PAL Round control collections (made in the phone app) -------------
+    async def list_round_collections_tool(_args: dict) -> str:
+        from .routes_device import describe_rounds
+        return describe_rounds(state)
+
+    tools.register(
+        "list_round_collections",
+        (
+            "List the PAL Rounds (small round touch screens) and what each shows, plus "
+            "the user's named collections of device controls (e.g. 'Home', 'Gym'), each "
+            "up to 3 lights / thermostats / media players / covers. Collections are made "
+            "by the user in the PAL app; use their names as given."
+        ),
+        {"type": "object", "properties": {}},
+        list_round_collections_tool,
+    )
+
+    async def show_round_collection_tool(args: dict) -> str:
+        from .routes_device import show_collection
+        return await show_collection(state, args.get("collection") or "",
+                                     args.get("round") or "")
+
+    tools.register(
+        "show_round_collection",
+        (
+            "Switch PAL Round(s) to show one of the user's named control collections "
+            "as its pages (e.g. 'put the gym controls on the Round', 'Round to home "
+            "mode'). Pass the collection's name; optionally `round` (part of a Round's "
+            "name) to change just that one, otherwise every Round switches. Call "
+            "list_round_collections first if unsure of the names."
+        ),
+        {
+            "type": "object",
+            "properties": {
+                "collection": {"type": "string", "description": "Collection name, as the user named it."},
+                "round": {"type": "string", "description": "Optional: which Round (part of its name). Omit for all."},
+            },
+            "required": ["collection"],
+        },
+        show_round_collection_tool,
+    )
+
     return tools
