@@ -74,6 +74,7 @@ typedef struct {
 } app_event_t;
 
 void app_post(app_event_type_t type);
+void app_ptt_press(void);   // bottom button press (stamps the press time)
 void app_post_json(cJSON *json);
 void app_post_str(app_event_type_t type, const char *s);
 

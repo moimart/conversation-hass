@@ -716,7 +716,10 @@ static void buttons_task(void *arg)
         int lvl = gpio_get_level(BOOT_BTN);
         if (lvl == prev && lvl != stable) {   // two equal samples = debounced
             stable = lvl;
-            if (!g_settings.btn_lock) app_post(lvl == 0 ? EV_PTT_PRESS : EV_PTT_RELEASE);
+            if (!g_settings.btn_lock) {
+                if (lvl == 0) app_ptt_press();
+                else app_post(EV_PTT_RELEASE);
+            }
             else if (lvl == 0) app_post(EV_BTN_LOCKED);
         }
         prev = lvl;
@@ -894,14 +897,42 @@ static void note_done(void)
 
 // Button roles (one press starts, the next press stops; touch never records):
 //   bottom = BOOT → voice command,  top = PWR → voice note.
+//
+// The mic also stops by itself after a pause, and the turn is sent while this
+// task is busy, so a "send" press can land just after that auto-stop. It's
+// queued and would otherwise run once the turn is done, opening the mic again
+// and cutting off the reply. A press made before the turn finished sending, or
+// within SEND_GRACE_US of an auto-stop, counts as the send it meant to be.
+#define SEND_GRACE_US (2500 * 1000LL)
+static volatile int64_t s_ptt_at;      // when the bottom button was last pressed
+static int64_t s_rec_end_at;           // when the last command recording ended
+static int64_t s_turn_end_at;          // when that turn finished sending
+static bool s_rec_by_press;            // ...and whether a press ended it
+
+void app_ptt_press(void)
+{
+    s_ptt_at = esp_timer_get_time();
+    app_post(EV_PTT_PRESS);
+}
+
 static void command_press(void)
 {
     if (s_note_on) {               // a note is running: that's the top button's job
         toast("Recording a note - press the top button to save");
         return;
     }
-    if (audio_recording()) audio_record_stop();   // second press: send it
-    else begin_listening();
+    if (audio_recording()) {       // second press: send it
+        s_rec_by_press = true;
+        audio_record_stop();
+        return;
+    }
+    int64_t at = s_ptt_at;
+    if (s_rec_end_at && (at < s_turn_end_at || (!s_rec_by_press && at - s_rec_end_at < SEND_GRACE_US))) {
+        ESP_LOGI(TAG, "press right after the mic stopped by itself: already sent");
+        return;
+    }
+    s_rec_by_press = false;
+    begin_listening();
 }
 
 static void note_press(void)
@@ -943,12 +974,16 @@ static void app_task(void *arg)
         case EV_PTT_RELEASE:           // (no hold-to-talk: press again to send)
             break;
         case EV_REC_DONE:
+            s_rec_end_at = esp_timer_get_time();
+            s_turn_end_at = INT64_MAX;     // presses until the turn is sent are "send"
             if (s_turn_aborted) {          // the command turn became a voice note (top button)
                 s_turn_aborted = false;
+                s_turn_end_at = s_rec_end_at;
                 break;
             }
             audio_beep(1);
             finish_listening();
+            s_turn_end_at = esp_timer_get_time();
             break;
         case EV_LINK:
             on_link(e.str);
