@@ -97,6 +97,31 @@ static void setup_screen(const char *title, const char *body, const char *qr)
 
 // --- loading ---------------------------------------------------------------------------
 
+// The collection list + the one shown, from /api/device/info, the
+// device_pages / device_collections pushes and /api/device/collection.
+static void apply_collections(cJSON *m)
+{
+    cJSON *list = cJSON_GetObjectItem(m, "collections");
+    if (!cJSON_IsArray(list)) return;   // older PAL: no switch
+    g_choices.coll_n = 0;
+    cJSON *it;
+    cJSON_ArrayForEach(it, list) {
+        if (g_choices.coll_n >= 12) break;
+        const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(it, "id"));
+        const char *n = cJSON_GetStringValue(cJSON_GetObjectItem(it, "name"));
+        if (!id || !n || strlen(id) >= sizeof(g_choices.coll_ids[0])) continue;
+        strlcpy(g_choices.coll_ids[g_choices.coll_n], id, sizeof(g_choices.coll_ids[0]));
+        strlcpy(g_choices.coll_names[g_choices.coll_n], n, sizeof(g_choices.coll_names[0]));
+        g_choices.coll_n++;
+    }
+    const char *cur = cJSON_GetStringValue(cJSON_GetObjectItem(m, "collection"));
+    strlcpy(g_choices.coll_cur, cur ? cur : "", sizeof(g_choices.coll_cur));
+    if (pal_lock()) {
+        ui_collections_refresh();
+        pal_unlock();
+    }
+}
+
 static void apply_info(cJSON *info)
 {
     net_set_tz(cJSON_GetStringValue(cJSON_GetObjectItem(info, "tz_posix")));
@@ -113,6 +138,7 @@ static void apply_info(cJSON *info)
         g_choices.cloud_turns = ct->valueint;
         g_choices.cloud_known = true;
     }
+    apply_collections(info);
     cJSON *fw = cJSON_GetObjectItem(info, "firmware");
     const char *ver = cJSON_GetStringValue(cJSON_GetObjectItem(fw, "version"));
     g_choices.update[0] = 0;
@@ -532,8 +558,11 @@ static void on_msg(cJSON *m)
         if (src && src[0] && strlen(src) < sizeof(g_settings.dashboard)) {
             strlcpy(g_settings.dashboard, src, sizeof(g_settings.dashboard));
             settings_save();
+            apply_collections(m);
             load_pages();
         }
+    } else if (!strcmp(type, "device_collections")) {   // added / renamed / deleted in the app
+        apply_collections(m);
     } else if (!strcmp(type, "ble_pair")) {   // a phone asked through PAL (POST /api/satellite/ble_pair)
         ble_pair_begin(cJSON_GetStringValue(cJSON_GetObjectItem(m, "from")));
     } else if (!strcmp(type, "weather_update")) {
@@ -644,6 +673,26 @@ static void do_action(const char *a)
         if (pal_lock()) {
             ui_settings_refresh();
             pal_unlock();
+        }
+    } else if (!strncmp(a, "coll:", 5)) {   // the collection switch on the status page
+        char body[48];
+        snprintf(body, sizeof(body), "{\"collection\":\"%.16s\"}", a + 5);
+        pal_resp_t r = {0};
+        esp_err_t err = pal_post_json("/api/device/collection", body, &r, 8000);
+        cJSON *j = err == ESP_OK && r.status == 200 ? cJSON_Parse(r.body) : NULL;
+        if (err == ESP_OK) pal_resp_free(&r);
+        if (j) {
+            strcpy(g_settings.dashboard, "@controls");
+            settings_save();
+            apply_collections(j);
+            cJSON_Delete(j);
+            load_pages();
+        } else {
+            toast("Couldn't switch the controls");
+            if (pal_lock()) {
+                ui_collections_refresh();
+                pal_unlock();
+            }
         }
     } else if (!strcmp(a, "blepair")) {
         ble_pair_begin(NULL);

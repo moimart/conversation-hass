@@ -137,6 +137,7 @@ _ALLOWLIST = [
     ("GET",    r"^/api/device/orb/[0-9a-f]{20}\.palm$", True,  False),
     ("GET",    r"^/api/device/firmware/[a-z0-9-]+\.bin$", True, False),
     ("POST",   r"^/api/device/cloud$",                  True,  False),
+    ("POST",   r"^/api/device/collection$",             True,  False),
     # The phone app sets up what each PAL Round shows (`ha` scope server-side).
     ("GET",    r"^/api/satellite/rounds$",              True,  False),
     ("PUT",    r"^/api/satellite/rounds/[0-9a-f]{16}$", True,  False),

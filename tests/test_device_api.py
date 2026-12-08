@@ -486,7 +486,7 @@ async def test_device_pages_v2_source_sync(rounds_state):
     rid = _Pairing.public_id("rnd")
     info = await r.rounds_set(_Req("phone", {"source": "@controls", "controls": [{"entity": "light.desk"}]}), rid)
     assert info["source"] == "@controls" and info["online"] and info["supports_controls"]
-    assert st.satellite_ws["rnd"].sent[-1] == {"type": "device_pages", "source": "@controls"}
+    assert st.satellite_ws["rnd"].sent[-1]["source"] == "@controls"
     out = await r.device_pages(_req("rnd", {"src": "pal-round"}))
     assert out["source"] == "@controls"
     assert out["pages"] == [{"title": "Desk lamp", "widgets": [{"e": "light.desk", "k": "lightpage", "i": MDI["lightbulb"]}]}]
@@ -587,7 +587,7 @@ async def test_round_collections_flow(rounds_state):
     # the agent: by name, every Round
     msg = await r.show_collection(st, "gym")
     assert "Gym" in msg and "PAL Round 0274" in msg
-    assert st.satellite_ws["rnd"].sent[-1] == {"type": "device_pages", "source": "@controls"}
+    assert st.satellite_ws["rnd"].sent[-1]["source"] == "@controls"
     pages = await r.device_pages(_req("rnd", {"src": "@controls"}))
     assert [p["widgets"][0]["e"] for p in pages["pages"]] == ["climate.hall"]
     assert "No collection" in await r.show_collection(st, "beach")
@@ -598,7 +598,7 @@ async def test_round_collections_flow(rounds_state):
     # editing the shown collection reloads the Round
     st.satellite_ws["rnd"].sent.clear()
     await r.collection_update(_Req("phone", {"controls": [{"entity": "light.desk"}]}), gym["id"])
-    assert st.satellite_ws["rnd"].sent == [{"type": "device_pages", "source": "@controls"}]
+    assert st.satellite_ws["rnd"].sent[0]["type"] == "device_pages" and st.satellite_ws["rnd"].sent[0]["source"] == "@controls"
     assert (await r.collection_update(_Req("phone", {"name": "Home"}), gym["id"])).status_code == 400
     assert (await r.collection_update(_Req("phone", {}), "nothex")).status_code == 404
 
@@ -643,3 +643,39 @@ async def test_round_sets_its_own_cloud_turns(rounds_state):
     assert (await r.device_cloud(_req("rnd", body={"cloud_turns": 99}))).status_code == 400
     assert (await r.device_cloud(_req("rnd", body=None))).status_code == 400
     assert (await r.device_cloud(_req(None, body={"cloud_turns": 1}))).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_round_picks_its_own_collection(rounds_state):
+    """The switch on the Round's status page: device_info lists the collections,
+    POST /api/device/collection shows one (as device controls), and the app's
+    library changes reach online Rounds."""
+    from server.app import routes_device as r
+    st = rounds_state
+    await r.device_info(_req("rnd"))                       # marks it a Round
+    home = await r.collection_create(_Req("phone", {"name": "Home", "controls": [{"entity": "light.desk"}]}))
+    assert st.satellite_ws["rnd"].sent[-1] == {"type": "device_collections", "collection": "",
+                                               "collections": [{"id": home["id"], "name": "Home"}]}
+    gym = await r.collection_create(_Req("phone", {"name": "Gym", "controls": [{"entity": "light.desk", "name": "Gym lamp"}]}))
+    info = await r.device_info(_req("rnd"))
+    assert [c["name"] for c in info["collections"]] == ["Home", "Gym"] and info["collection"] == ""
+
+    out = await r.device_collection(_req("rnd", body={"collection": gym["id"]}))
+    assert out["source"] == "@controls" and out["collection"] == gym["id"]
+    cfg = st.pairing.device_setting("rnd", "round_pages")
+    assert cfg["source"] == "@controls" and cfg["collection"] == gym["id"]
+    pages = await r.device_pages(_req("rnd", {"src": "@controls"}))
+    assert pages["pages"][0]["title"] == "Gym lamp"
+    assert (await r.device_info(_req("rnd")))["collection"] == gym["id"]
+
+    assert (await r.device_collection(_req("rnd", body={"collection": "nope"}))).status_code == 400
+    assert (await r.device_collection(_req("rnd", body=None))).status_code == 400
+    assert (await r.device_collection(_req(None, body={"collection": gym["id"]}))).status_code == 401
+
+    # renamed / deleted in the app → the Round's switch follows
+    await r.collection_update(_Req("phone", {"name": "Gym bag"}), gym["id"])
+    assert st.satellite_ws["rnd"].sent[-1]["collections"][1]["name"] == "Gym bag"
+    await r.collection_delete(_Req("phone"), gym["id"])
+    msg = st.satellite_ws["rnd"].sent[-1]
+    assert msg["type"] == "device_collections" and msg["collection"] == home["id"]
+    assert [c["name"] for c in msg["collections"]] == ["Home"]

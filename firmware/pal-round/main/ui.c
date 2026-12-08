@@ -27,6 +27,9 @@ static lv_obj_t *s_tv, *s_home, *s_box, *s_clockpage, *s_weather_lbl;
 static void box_sync(void);
 static void box_style(void);
 static lv_obj_t *s_batt_ic[2], *s_batt_t[2], *s_fidgetpage, *s_helppage, *s_help_title, *s_lock_btn;
+static lv_obj_t *s_coll_btn;      // the collection switch beside the lock
+static int s_coll_pick = -1;      // collection tapped to but not sent yet (-1 = none)
+static lv_timer_t *s_coll_timer;
 static int s_batt_shown = -2;
 static lv_obj_t *s_clock, *s_date, *s_weather_ic, *s_weather_t, *s_said, *s_reply, *s_status, *s_hint, *s_st_state;
 static lv_obj_t *s_pair_digits, *s_pair_msg, *s_toast, *s_timer_lbl, *s_shield;
@@ -365,6 +368,75 @@ static void status_sync(void)
     if (strcmp(lv_label_get_text(s_hint), b)) lv_label_set_text(s_hint, b);
 }
 
+// The collection switch: which set of device controls shows right of the orb.
+// Each tap steps to the next collection (the first tap, when the Round isn't
+// showing controls, picks the current one); a moment after the last tap the
+// choice goes to PAL and the pages reload. Hidden while there are none.
+static bool coll_showing(void) { return !strcmp(g_settings.dashboard, "@controls"); }
+
+static int coll_cur_idx(void)
+{
+    for (int i = 0; i < g_choices.coll_n; i++)
+        if (!strcmp(g_choices.coll_ids[i], g_choices.coll_cur)) return i;
+    return -1;
+}
+
+static void coll_sync(void)
+{
+    if (!s_coll_btn) return;
+    int n = g_choices.coll_n;
+    if (!n) {
+        lv_obj_add_flag(s_coll_btn, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_align(s_lock_btn, LV_ALIGN_CENTER, 0, 150);
+        return;
+    }
+    lv_obj_remove_flag(s_coll_btn, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_align(s_lock_btn, LV_ALIGN_CENTER, -58, 145);
+    lv_obj_align(s_coll_btn, LV_ALIGN_CENTER, 58, 145);
+    int i = s_coll_pick >= 0 ? s_coll_pick : coll_showing() ? coll_cur_idx() : -1;
+    bool on = i >= 0;
+    lv_label_set_text(lv_obj_get_child(s_coll_btn, 1), on ? g_choices.coll_names[i] : "Controls");
+    lv_obj_set_style_bg_color(s_coll_btn, on ? g_theme.accent_deep : lv_color_hex(0x26262c), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(s_coll_btn, 0), on ? lv_color_white() : g_theme.text, 0);
+}
+
+static void coll_commit(lv_timer_t *t)
+{
+    s_coll_timer = NULL;
+    if (s_coll_pick < 0 || s_coll_pick >= g_choices.coll_n) return;
+    char a[16];
+    snprintf(a, sizeof(a), "coll:%s", g_choices.coll_ids[s_coll_pick]);
+    app_post_str(EV_ACTION, a);      // main answers with ui_collections_refresh()
+}
+
+static void coll_cb(lv_event_t *e)
+{
+    ui_activity();
+    int n = g_choices.coll_n;
+    if (!n) return;
+    if (g_settings.btn_lock) {       // locked = nothing can be changed
+        ui_toast("Locked");
+        return;
+    }
+    int i = s_coll_pick >= 0 ? s_coll_pick : coll_showing() ? coll_cur_idx() : -1;
+    if (i < 0 && !coll_showing()) i = coll_cur_idx() >= 0 ? coll_cur_idx() : 0;   // first tap: show controls
+    else i = (i + 1) % n;
+    s_coll_pick = i;
+    coll_sync();
+    if (s_coll_timer) lv_timer_reset(s_coll_timer);
+    else {
+        s_coll_timer = lv_timer_create(coll_commit, 1200, NULL);
+        lv_timer_set_repeat_count(s_coll_timer, 1);
+    }
+}
+
+void ui_collections_refresh(void)
+{
+    if (!s_coll_timer) s_coll_pick = -1;   // still tapping: keep the pending pick
+    if (s_coll_pick >= g_choices.coll_n) s_coll_pick = -1;
+    coll_sync();
+}
+
 // The page left of home: how to use it, and the button lock (touch keeps
 // working while locked, so this page is always reachable to unlock).
 static void build_help_page(void)
@@ -387,6 +459,15 @@ static void build_help_page(void)
     lv_obj_align(t, LV_ALIGN_CENTER, 0, 22);
     lv_obj_add_event_cb(s_lock_btn, lock_cb, LV_EVENT_CLICKED, NULL);
     lock_sync();
+    s_coll_btn = round_btn(s_helppage, ICON_LIGHTBULB_GROUP, 88);
+    lv_obj_align(lv_obj_get_child(s_coll_btn, 0), LV_ALIGN_CENTER, 0, -10);
+    t = mk_label(s_coll_btn, g_fonts.text16, g_theme.text_dim, "");
+    lv_obj_set_width(t, 76);
+    lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(t, LV_ALIGN_CENTER, 0, 22);
+    lv_obj_add_event_cb(s_coll_btn, coll_cb, LV_EVENT_CLICKED, NULL);
+    coll_sync();
 }
 
 // The page right of home: clock, date and the weather (the orb has the home
@@ -1324,6 +1405,7 @@ void ui_apply_theme(void)
     lv_obj_set_style_text_color(s_hint, g_theme.text, 0);
     lv_obj_set_style_text_color(s_help_title, g_theme.text_dim, 0);
     lock_sync();
+    coll_sync();
     box_style();
     orb_apply_theme();
 }

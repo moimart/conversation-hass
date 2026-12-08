@@ -114,7 +114,29 @@ async def device_info(request: Request):
         "orb": getattr(state, "current_orb", "default"),
         "firmware": firmware_info(model),
         "cloud_turns": turns_setting(state.pairing, token),
+        **_collections_payload(state, token),
     }
+
+
+@router.post("/api/device/collection")
+async def device_collection(request: Request):
+    """The Round picks the collection it shows (the switch on its status page):
+    {"collection": <id>}. It also switches the Round to device controls."""
+    auth = _auth(request)
+    if isinstance(auth, Response):
+        return auth
+    state, token = auth
+    body = await _body_dict(request) or {}
+    store = _store(state)
+    coll = store.get(body.get("collection"))
+    if coll is None:
+        return JSONResponse({"error": "no such collection"}, status_code=400)
+    cfg = {**_pages_setting(state, token), "source": device_api.SOURCE_CONTROLS,
+           "collection": coll["id"]}
+    cfg.pop("controls", None)
+    state.pairing.set_device_setting(token, "round_pages", cfg)
+    log.info(f"{state.pairing.device_name(token)!r} shows collection {coll['name']!r} (picked on the Round)")
+    return {"source": cfg["source"], **_collections_payload(state, token)}
 
 
 @router.post("/api/device/cloud")
@@ -349,12 +371,35 @@ def _round_controls(state, cfg: dict) -> list[dict]:
     return c["controls"] if c else (cfg.get("controls") or [])
 
 
+def _collections_payload(state, token) -> dict:
+    """The collection library (ids + names) and the one this Round shows, for
+    the switch on the Round's status page."""
+    store = _store(state)
+    coll = store.get(_pages_setting(state, token).get("collection"))
+    return {"collections": [{"id": c["id"], "name": c["name"]} for c in store.list()],
+            "collection": coll["id"] if coll else ""}
+
+
 async def _push_pages(state, token, cfg: dict) -> None:
     """Tell an online Round to reload its pages (it always refetches)."""
     ws = (getattr(state, "satellite_ws", None) or {}).get(token)
     if ws is not None and cfg.get("source"):
         try:
-            await ws.send_json({"type": "device_pages", "source": cfg["source"]})
+            await ws.send_json({"type": "device_pages", "source": cfg["source"],
+                                **_collections_payload(state, token)})
+        except Exception:
+            pass
+
+
+async def _push_collections(state) -> None:
+    """The library changed (added, renamed, deleted): online Rounds update
+    their collection switch."""
+    pairing = getattr(state, "pairing", None)
+    for t, ws in list((getattr(state, "satellite_ws", None) or {}).items()):
+        if pairing is None or not _is_round(pairing, t):
+            continue
+        try:
+            await ws.send_json({"type": "device_collections", **_collections_payload(state, t)})
         except Exception:
             pass
 
@@ -506,9 +551,11 @@ async def collection_create(request: Request):
     if body is None:
         return JSONResponse({"error": "body must be an object"}, status_code=400)
     try:
-        return _store(state).create(body.get("name"), body.get("controls") or [])
+        out = _store(state).create(body.get("name"), body.get("controls") or [])
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
+    await _push_collections(state)
+    return out
 
 
 @router.put("/api/satellite/round-collections/{cid}")
@@ -533,6 +580,8 @@ async def collection_update(request: Request, cid: str):
         return JSONResponse({"error": str(e)}, status_code=400)
     if "controls" in body:
         await _reload_showing(state, cid)
+    if "name" in body:
+        await _push_collections(state)
     return out
 
 
@@ -550,6 +599,7 @@ async def collection_delete(request: Request, cid: str):
         return JSONResponse({"error": "no such collection"}, status_code=404)
     left = store.list()
     await _reload_showing(state, cid, fallback=left[0]["id"] if left else "")
+    await _push_collections(state)
     return {"ok": True, "collections": left}
 
 

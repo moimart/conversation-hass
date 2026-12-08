@@ -201,6 +201,8 @@ async def test_round_pages_setup_allowed_with_token(client):
     assert ("PUT", "/api/satellite/rounds/0123456789abcdef") in state["proxied"]
     assert (await cl.post("/api/device/cloud")).status == 401
     assert (await cl.post("/api/device/cloud", headers=_auth())).status == 200
+    assert (await cl.post("/api/device/collection")).status == 401
+    assert (await cl.post("/api/device/collection", headers=_auth())).status == 200
     assert (await cl.post("/api/satellite/round-collections")).status == 401
     assert (await cl.post("/api/satellite/round-collections", headers=_auth())).status == 200
     assert (await cl.put("/api/satellite/round-collections/0123abcd", headers=_auth())).status == 200

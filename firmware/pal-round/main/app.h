@@ -60,7 +60,7 @@ typedef enum {
     EV_SETTINGS_CHANGED,
     EV_RELOAD,          // str: "orb" | "pages" | "" — re-fetch them
     EV_TICK,            // 1 Hz housekeeping
-    EV_ACTION,          // str: "repair" | "portal" | "ota" | "restart" | "reset" | "cloud:<n>"
+    EV_ACTION,          // str: "repair" | "portal" | "ota" | "restart" | "reset" | "cloud:<n>" | "coll:<id>"
     EV_NOTE_DONE,       // voice note upload finished (result via note_result())
     EV_PWR_SINGLE,      // top button: a single press (no second press within the double-press window)
     EV_BTN_LOCKED,      // a physical button was pressed while the buttons are locked
@@ -244,6 +244,7 @@ void ui_debug(const char *what, const char *arg);   // console "ui …" (tests /
 bool ui_screen_on(void);
 void ui_activity(void);                            // reset the screen timeout
 void ui_settings_refresh(void);
+void ui_collections_refresh(void);               // the collection switch on the status page
 void ui_settings_open(void);
 void ui_no_swipe(lv_obj_t *obj);
 void ui_settings_close(void);
@@ -263,6 +264,10 @@ typedef struct {
     char update[32];              // available firmware version or ""
     int cloud_turns;              // cloud AI turns per conversation: -1 always, 0 off, N (kept on PAL)
     bool cloud_known;             // PAL told us cloud_turns (older PAL doesn't)
+    char coll_ids[12][9];         // device-control collections (made in the phone app)
+    char coll_names[12][33];
+    int coll_n;
+    char coll_cur[9];             // the one this Round shows ("" = none yet)
 } ui_choices_t;
 extern ui_choices_t g_choices;
 uint32_t ha_weather_icon(const char *condition);
