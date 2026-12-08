@@ -60,7 +60,7 @@ typedef enum {
     EV_SETTINGS_CHANGED,
     EV_RELOAD,          // str: "orb" | "pages" | "" — re-fetch them
     EV_TICK,            // 1 Hz housekeeping
-    EV_ACTION,          // str: "repair" | "portal" | "ota" | "restart" | "reset"
+    EV_ACTION,          // str: "repair" | "portal" | "ota" | "restart" | "reset" | "cloud:<n>"
     EV_NOTE_DONE,       // voice note upload finished (result via note_result())
     EV_PWR_SINGLE,      // top button: a single press (no second press within the double-press window)
     EV_BTN_LOCKED,      // a physical button was pressed while the buttons are locked
@@ -260,6 +260,8 @@ typedef struct {
     char orb_ids[24][64];         // "follow", ids…
     int orb_n;
     char update[32];              // available firmware version or ""
+    int cloud_turns;              // cloud AI turns per conversation: -1 always, 0 off, N (kept on PAL)
+    bool cloud_known;             // PAL told us cloud_turns (older PAL doesn't)
 } ui_choices_t;
 extern ui_choices_t g_choices;
 uint32_t ha_weather_icon(const char *condition);

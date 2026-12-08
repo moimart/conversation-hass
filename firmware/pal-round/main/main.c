@@ -5,6 +5,7 @@
 // press BOOT (or PWR) → record (VAD) → /api/satellite/stt → /api/command
 // → the server answers on the socket (state, response, tts_play) → play.
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "app.h"
 #include "freertos/FreeRTOS.h"
@@ -107,6 +108,11 @@ static void apply_info(cJSON *info)
     // dark text would vanish), so only take a theme's text colour if it's light.
     lv_color_t txt = pal_color_hex(cJSON_GetStringValue(cJSON_GetObjectItem(c, "text")), lv_color_hex(0xf2f2f5));
     if (lv_color_luminance(txt) > 140) g_theme.text = txt;
+    cJSON *ct = cJSON_GetObjectItem(info, "cloud_turns");
+    if (cJSON_IsNumber(ct)) {
+        g_choices.cloud_turns = ct->valueint;
+        g_choices.cloud_known = true;
+    }
     cJSON *fw = cJSON_GetObjectItem(info, "firmware");
     const char *ver = cJSON_GetStringValue(cJSON_GetObjectItem(fw, "version"));
     g_choices.update[0] = 0;
@@ -511,6 +517,16 @@ static void on_msg(cJSON *m)
             cJSON_Delete(info);
         }
         load_orb();
+    } else if (!strcmp(type, "device_cloud")) {   // the phone app changed our cloud AI turns
+        cJSON *ct = cJSON_GetObjectItem(m, "cloud_turns");
+        if (cJSON_IsNumber(ct)) {
+            g_choices.cloud_turns = ct->valueint;
+            g_choices.cloud_known = true;
+            if (pal_lock()) {
+                ui_settings_refresh();
+                pal_unlock();
+            }
+        }
     } else if (!strcmp(type, "device_pages")) {   // the phone app changed what we show
         const char *src = cJSON_GetStringValue(cJSON_GetObjectItem(m, "source"));
         if (src && src[0] && strlen(src) < sizeof(g_settings.dashboard)) {
@@ -615,7 +631,21 @@ static bool ble_pair_cancel(void)
 
 static void do_action(const char *a)
 {
-    if (!strcmp(a, "blepair")) {
+    if (!strncmp(a, "cloud:", 6)) {   // Settings → AI (the setting lives on PAL)
+        int n = atoi(a + 6);
+        char body[40];
+        snprintf(body, sizeof(body), "{\"cloud_turns\":%d}", n);
+        pal_resp_t r = {0};
+        esp_err_t err = pal_post_json("/api/device/cloud", body, &r, 8000);
+        bool ok = err == ESP_OK && r.status == 200;
+        if (err == ESP_OK) pal_resp_free(&r);
+        if (ok) g_choices.cloud_turns = n;
+        else toast("Couldn't save the cloud AI setting");
+        if (pal_lock()) {
+            ui_settings_refresh();
+            pal_unlock();
+        }
+    } else if (!strcmp(a, "blepair")) {
         ble_pair_begin(NULL);
     } else if (!strcmp(a, "bleoff")) {
         net_leave_ble(0);

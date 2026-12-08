@@ -195,10 +195,13 @@ def test_resample_wav():
 
 # --- routes ---------------------------------------------------------------------------
 
-def _req(token=None, query=None):
+def _req(token=None, query=None, body=None):
     headers = {"authorization": f"Bearer {token}"} if token else {}
+
+    async def json():
+        return body
     return SimpleNamespace(app=SimpleNamespace(), headers=headers, query_params=dict(query or {}),
-                           url=SimpleNamespace(path="/api/device"))
+                           url=SimpleNamespace(path="/api/device"), json=json)
 
 
 class _Bridge:
@@ -627,6 +630,16 @@ async def test_round_cloud_turns_setting(rounds_state):
     info = await r.rounds_set(_Req("phone", {"cloud_turns": -1}), rid)
     assert info["cloud_turns"] == -1
     assert rounds_state.pairing.device_setting("rnd", "cloud_turns") == -1
-    assert rounds_state.satellite_ws["rnd"].sent == []     # no page reload for this
+    assert rounds_state.satellite_ws["rnd"].sent == [{"type": "device_cloud", "cloud_turns": -1}]
     assert (await r.rounds_set(_Req("phone", {"cloud_turns": "lots"}), rid)).status_code == 400
     assert (await r.rounds_set(_Req("phone", {"cloud_turns": 0}), rid))["cloud_turns"] == 0
+
+
+@pytest.mark.asyncio
+async def test_round_sets_its_own_cloud_turns(rounds_state):
+    from server.app import routes_device as r
+    assert (await r.device_cloud(_req("rnd", body={"cloud_turns": 3})))["cloud_turns"] == 3
+    assert rounds_state.pairing.device_setting("rnd", "cloud_turns") == 3
+    assert (await r.device_cloud(_req("rnd", body={"cloud_turns": 99}))).status_code == 400
+    assert (await r.device_cloud(_req("rnd", body=None))).status_code == 400
+    assert (await r.device_cloud(_req(None, body={"cloud_turns": 1}))).status_code == 401

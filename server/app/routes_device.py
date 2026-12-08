@@ -7,6 +7,7 @@ scope grants `device` (full tokens; watch → 403).
     GET /api/device/orb/{key}.palm       a rendered clip
     GET /api/device/pages?src=[&set=1]   an HA dashboard or device controls as pages
     GET /api/device/firmware/{model}.bin OTA image
+    POST /api/device/cloud               the Round sets its cloud AI turns (round_cloud.py)
     GET /api/satellite/rounds            (phone app, `ha` scope) paired Rounds +
     PUT /api/satellite/rounds/{id}       what each shows (dashboard / a collection)
     POST/PUT/DELETE /api/satellite/round-collections[/{id}]  named sets of ≤3
@@ -112,7 +113,26 @@ async def device_info(request: Request):
                   "kind": getattr(theme, "kind", "dark"), "colors": colors},
         "orb": getattr(state, "current_orb", "default"),
         "firmware": firmware_info(model),
+        "cloud_turns": turns_setting(state.pairing, token),
     }
+
+
+@router.post("/api/device/cloud")
+async def device_cloud(request: Request):
+    """The Round sets its own cloud AI turns (Settings → AI on the Round):
+    {"cloud_turns": -1 | 0 | 1..MAX_TURNS} — same setting the phone app edits."""
+    auth = _auth(request)
+    if isinstance(auth, Response):
+        return auth
+    state, token = auth
+    body = await _body_dict(request)
+    try:
+        n = clean_turns((body or {}).get("cloud_turns"))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    state.pairing.set_device_setting(token, "cloud_turns", n)
+    log.info(f"{state.pairing.device_name(token)!r} cloud turns → {n} (set on the Round)")
+    return {"cloud_turns": n}
 
 
 async def _render_cached(src: str, kind: str, size: int, fps: int) -> str:
@@ -424,6 +444,12 @@ async def rounds_set(request: Request, rid: str):
             pairing.set_device_setting(token, "cloud_turns", clean_turns(body["cloud_turns"]))
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
+        ws = (getattr(state, "satellite_ws", None) or {}).get(token)
+        if ws is not None:
+            try:
+                await ws.send_json({"type": "device_cloud", "cloud_turns": turns_setting(pairing, token)})
+            except Exception:
+                pass
         if set(body) == {"cloud_turns"}:
             return _round_info(state, token)
     if body.get("collection"):

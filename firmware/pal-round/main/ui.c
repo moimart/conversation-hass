@@ -465,11 +465,36 @@ static void batt_sync(void)
 // opened by long-pressing the orb, closed with the ✕ on every page.
 
 typedef struct { lv_obj_t *val; int idx; int kind; } picker_t;
-enum { PK_TMO, PK_DASH, PK_ORB };
-static lv_obj_t *s_dots[5];
-static picker_t s_pk[3];
+enum { PK_TMO, PK_DASH, PK_ORB, PK_CLOUD, PK_N };
+#define SET_PAGES 6
+static lv_obj_t *s_dots[SET_PAGES];
+static picker_t s_pk[PK_N];
+static lv_obj_t *s_cloud_hint;
+static int s_cloud_shown = -1;   // picker index when Settings opened (only a change is sent)
 static const char *TMO_NAMES[] = {"15 seconds", "30 seconds", "1 minute", "5 minutes", "Never"};
 static const uint16_t TMO_VALS[] = {15, 30, 60, 300, 0};
+// cloud AI turns per conversation (round_cloud.py on PAL): 0 off, -1 always
+static const int CLOUD_VALS[] = {0, 1, 2, 3, 5, 10, 20, -1};
+#define CLOUD_N ((int)(sizeof(CLOUD_VALS) / sizeof(CLOUD_VALS[0])))
+
+static int cloud_idx(int turns)
+{
+    int best = 0;
+    for (int i = 0; i < CLOUD_N; i++) {
+        if (CLOUD_VALS[i] == turns) return i;
+        if (turns > 0 && CLOUD_VALS[i] > 0 && CLOUD_VALS[i] <= turns) best = i;   // nearest below
+    }
+    return best;
+}
+
+static void cloud_hint_show(int turns)
+{
+    if (!s_cloud_hint) return;
+    if (!g_choices.cloud_known) lv_label_set_text(s_cloud_hint, "Needs a newer PAL");
+    else if (turns == 0) lv_label_set_text(s_cloud_hint, "Local AI only\n(unless Cloud Override is on)");
+    else if (turns < 0) lv_label_set_text(s_cloud_hint, "Every question uses\nthe cloud model");
+    else lv_label_set_text(s_cloud_hint, "Cloud model first,\nthen local AI. Starts again\nafter 5 quiet minutes");
+}
 
 static const char *nth_line(const char *src, int n, char *buf, size_t len)
 {
@@ -491,6 +516,7 @@ static int picker_count(int kind)
 {
     if (kind == PK_TMO) return 5;
     if (kind == PK_DASH) return g_choices.dash_n + 2;   // None, Device controls, dashboards…
+    if (kind == PK_CLOUD) return g_choices.cloud_known ? CLOUD_N : 1;
     return g_choices.orb_n ? g_choices.orb_n : 1;
 }
 
@@ -498,6 +524,15 @@ static void picker_show(picker_t *p)
 {
     char b[64];
     if (p->kind == PK_TMO) strlcpy(b, TMO_NAMES[p->idx], sizeof(b));
+    else if (p->kind == PK_CLOUD) {
+        int v = CLOUD_VALS[p->idx];
+        if (!g_choices.cloud_known) strcpy(b, "-");
+        else if (v == 0) strcpy(b, "Off");
+        else if (v < 0) strcpy(b, "Always");
+        else if (v == 1) strcpy(b, "First question");
+        else snprintf(b, sizeof(b), "First %d questions", v);
+        cloud_hint_show(v);
+    }
     else if (p->kind == PK_DASH) {
         if (p->idx == 0) strcpy(b, "None");
         else if (p->idx == 1) strcpy(b, "Device controls");
@@ -618,7 +653,7 @@ static void close_cb(lv_event_t *e) { ui_settings_close(); }
 static void dots_cb(lv_event_t *e)
 {
     int idx = col_of(s_set_tv);
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < SET_PAGES; i++)
         lv_obj_set_style_bg_color(s_dots[i], i == idx ? g_theme.accent : lv_color_hex(0x3a3a42), 0);
 }
 
@@ -661,14 +696,20 @@ static void build_settings(void)
     l = mk_label(p, g_fonts.text16, g_theme.text_dim, "\"Follow PAL\" shows the hub's orb");
     lv_obj_align(l, LV_ALIGN_CENTER, 0, 70);
 
-    p = set_page(3, "Device");
+    p = set_page(3, "Cloud AI");
+    picker_build(p, &s_pk[PK_CLOUD], PK_CLOUD, -20);
+    s_cloud_hint = mk_label(p, g_fonts.text16, g_theme.text_dim, "");
+    lv_obj_set_style_text_align(s_cloud_hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_cloud_hint, LV_ALIGN_CENTER, 0, 56);
+
+    p = set_page(4, "Device");
     s_update_btn = action_btn(p, ICON_DOWNLOAD, "Update", "ota", -112, -56);
     action_btn(p, ICON_WIFI, "Wi-Fi", "portal", 0, -56);
     action_btn(p, ICON_CELLPHONE, "Phone", "blepair", 112, -56);
     action_btn(p, ICON_LINK_VARIANT, "Pair", "repair", -60, 60);
     action_btn(p, ICON_REFRESH, "Restart", "restart", 60, 60);
 
-    p = set_page(4, "About");
+    p = set_page(5, "About");
     s_info = mk_label(p, g_fonts.text16, g_theme.text_dim, "");
     lv_obj_set_width(s_info, 320);
     lv_label_set_long_mode(s_info, LV_LABEL_LONG_WRAP);
@@ -682,13 +723,13 @@ static void build_settings(void)
     lv_obj_center(rl);
     lv_obj_add_event_cb(rst, action_cb, LV_EVENT_LONG_PRESSED, (void *)"reset");
 
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < SET_PAGES; i++) {
         s_dots[i] = lv_obj_create(s_set);
         lv_obj_remove_style_all(s_dots[i]);
         lv_obj_set_size(s_dots[i], 8, 8);
         lv_obj_set_style_radius(s_dots[i], LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(s_dots[i], LV_OPA_COVER, 0);
-        lv_obj_align(s_dots[i], LV_ALIGN_TOP_MID, (i - 2) * 16, 82);
+        lv_obj_align(s_dots[i], LV_ALIGN_TOP_MID, i * 16 - (SET_PAGES - 1) * 8, 82);
     }
 }
 
@@ -706,7 +747,8 @@ void ui_settings_refresh(void)
     s_pk[PK_ORB].idx = 0;
     for (int i = 0; i < g_choices.orb_n; i++)
         if (!strcmp(g_choices.orb_ids[i], g_settings.orb)) s_pk[PK_ORB].idx = i;
-    for (int i = 0; i < 3; i++) picker_show(&s_pk[i]);
+    s_pk[PK_CLOUD].idx = s_cloud_shown = g_choices.cloud_known ? cloud_idx(g_choices.cloud_turns) : 0;
+    for (int i = 0; i < PK_N; i++) picker_show(&s_pk[i]);
 info:;
     lv_obj_t *ul = lv_obj_get_child(s_update_btn, 1);
     lv_label_set_text(ul, g_choices.update[0] ? g_choices.update : "Update");
@@ -753,6 +795,12 @@ static void settings_commit(void)
         changed = true;
     }
     if (changed) app_post(EV_SETTINGS_CHANGED);
+    if (g_choices.cloud_known && s_pk[PK_CLOUD].idx != s_cloud_shown) {
+        s_cloud_shown = s_pk[PK_CLOUD].idx;
+        char a[16];
+        snprintf(a, sizeof(a), "cloud:%d", CLOUD_VALS[s_pk[PK_CLOUD].idx]);
+        app_post_str(EV_ACTION, a);
+    }
 }
 
 void ui_settings_close(void)

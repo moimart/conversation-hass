@@ -38,7 +38,8 @@ def clean_turns(raw) -> int:
 
 
 def turns_setting(pairing, token) -> int:
-    v = pairing.device_setting(token, SETTING) if pairing is not None else None
+    get = getattr(pairing, "device_setting", None)
+    v = get(token, SETTING) if get is not None else None
     try:
         return clean_turns(v)
     except ValueError:
