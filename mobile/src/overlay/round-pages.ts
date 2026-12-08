@@ -12,7 +12,7 @@ interface Control { entity: string; name?: string }
 interface Collection { id: string; name: string; controls: Control[] }
 interface RoundInfo {
   id: string; name: string; online: boolean; source: string; collection?: string;
-  controls: Control[]; supports_controls: boolean;
+  controls: Control[]; supports_controls: boolean; cloud_turns?: number;
 }
 interface Entity { id: string; name: string; domain: string }
 interface RoundsResponse {
@@ -22,6 +22,7 @@ interface RoundsResponse {
   entities: Entity[];
   max_controls: number;
   max_collections?: number;
+  cloud?: { available: boolean; model: string; max_turns: number };
 }
 
 const DOMAIN_LABEL: Record<string, string> = {
@@ -159,7 +160,16 @@ function roundCard(ctx: Ctx, r: RoundInfo): HTMLElement {
     <div class="hal-rp-foot">
       <span class="hal-rp-status"></span>
       <button class="hal-sheet-btn hal-rp-save" disabled>Save</button>
+    </div>
+    <div class="hal-rp-cloud" hidden>
+      <div class="hal-rp-cloudrow">
+        <span class="hal-rp-cloudlabel">Cloud AI</span>
+        <select class="hal-sheet-select hal-rp-cloudsel" aria-label="Cloud AI turns"></select>
+      </div>
+      <div class="hal-rp-explain hal-rp-cloudhint"></div>
     </div>`;
+
+  mountCloud(ctx, r, card);
 
   const segBtns = Array.from(card.querySelectorAll<HTMLButtonElement>(".hal-rp-seg button"));
   const explain = card.querySelector<HTMLElement>(".hal-rp-explain")!;
@@ -251,6 +261,52 @@ function roundCard(ctx: Ctx, r: RoundInfo): HTMLElement {
   render();
   if (!r.supports_controls && mode() !== "controls") setStatus("");
   return card;
+}
+
+// --- cloud AI turns: the Round's first turns of a conversation use the cloud model
+
+const CLOUD_STEPS = [1, 2, 3, 5, 10, 20];
+
+function mountCloud(ctx: Ctx, r: RoundInfo, card: HTMLElement): void {
+  const box = card.querySelector<HTMLElement>(".hal-rp-cloud")!;
+  const sel = card.querySelector<HTMLSelectElement>(".hal-rp-cloudsel")!;
+  const hint = card.querySelector<HTMLElement>(".hal-rp-cloudhint")!;
+  const cloud = ctx.data.cloud;
+  if (!cloud || r.cloud_turns === undefined) return;   // older PAL
+  box.hidden = false;
+  const cur = r.cloud_turns;
+  const steps = [...new Set([...CLOUD_STEPS, cur > 0 ? cur : 1])].sort((a, b) => a - b);
+  sel.replaceChildren(
+    new Option("Off", "0"),
+    ...steps.map((n) => new Option(n === 1 ? "First turn" : `First ${n} turns`, String(n))),
+    new Option("Always", "-1"),
+  );
+  sel.value = String(cur);
+  const explain = (n: number, note = "") => {
+    const model = cloud.model || "the cloud model";
+    hint.textContent = note || (
+      !cloud.available ? "No cloud provider is set up on PAL, so the Round stays local."
+      : !cloud.model ? "Choose a Cloud Model in Home Assistant first; until then the Round stays local."
+      : n === 0 ? "Local AI, unless Cloud Override is on for everything."
+      : n === -1 ? `Every turn uses ${model}.`
+      : `The first ${n === 1 ? "turn" : `${n} turns`} of each conversation use ${model}, then local AI. `
+        + "The count restarts after 5 quiet minutes.");
+  };
+  explain(cur);
+  sel.addEventListener("change", async () => {
+    const n = Number(sel.value);
+    sel.disabled = true;
+    explain(n, "Saving…");
+    const { ok, out } = await api(ctx, "PUT", `/api/satellite/rounds/${r.id}`, { cloud_turns: n });
+    sel.disabled = false;
+    if (!ok) {
+      sel.value = String(r.cloud_turns);
+      explain(r.cloud_turns ?? 0, out.error);
+      return;
+    }
+    r.cloud_turns = out.cloud_turns;
+    explain(n);
+  });
 }
 
 // --- the collection library -------------------------------------------------------

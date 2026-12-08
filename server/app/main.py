@@ -764,6 +764,9 @@ async def lifespan(app: FastAPI):
     state.conversation.intercom_directory = lambda: _intercom_directory(state)
     # Per-device voice for satellite-origin turns.
     state.conversation.voice_resolver = lambda tok: device_voice(state, tok)
+    # PAL Round: its first turns of a conversation go to the cloud model.
+    from .round_cloud import cloud_for_turn as _round_cloud
+    state.conversation.turn_cloud_resolver = lambda tok: _round_cloud(state, tok)
 
     # Apply tts_voice from runtime config (overrides whatever the engine
     # was initialized with from env).

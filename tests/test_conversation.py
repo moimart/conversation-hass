@@ -381,6 +381,51 @@ class TestCloudOverride:
         assert args[0][0] == "tool done, Master"
 
 
+class TestRoundCloudTurns:
+    """A PAL Round's turn can go to the cloud while the global switch is OFF
+    (round_cloud.py decides; the conversation asks once per turn)."""
+
+    @pytest.mark.asyncio
+    async def test_resolver_sends_round_turn_to_cloud(self, conversation):
+        cloud = MagicMock()
+        cloud.chat = AsyncMock(return_value={"message": {"content": "cloud says hi"}})
+        asked = []
+
+        def resolver(tok):
+            asked.append(tok)
+            return (cloud, "openai/gpt-test") if tok == "round-token" else None
+        conversation.turn_cloud_resolver = resolver
+        conversation.openclaw_client = MagicMock()
+        conversation._run_openclaw = AsyncMock(return_value="openclaw says hi")
+        conversation._command_buffer.append("hello")
+        conversation._pending_origin = "round-token"
+        conversation._wake_detected = True
+        await conversation.on_silence()
+        assert conversation.on_response.call_args[0][0] == "cloud says hi"
+        conversation._run_openclaw.assert_not_awaited()
+        assert conversation._turn_cloud is None          # only for that turn
+        # a phone turn: the resolver says no → the normal engine
+        conversation._command_buffer.append("hello")
+        conversation._pending_origin = "phone-token"
+        conversation._wake_detected = True
+        await conversation.on_silence()
+        conversation._run_openclaw.assert_awaited_once()
+        assert asked == ["round-token", "phone-token"]
+
+    @pytest.mark.asyncio
+    async def test_global_switch_on_skips_resolver(self, conversation):
+        conversation.cloud_llm = MagicMock()
+        conversation.cloud_llm.chat = AsyncMock(return_value={"message": {"content": "global"}})
+        conversation.cloud_llm_model = "openai/gpt-test"
+        conversation.turn_cloud_resolver = MagicMock()
+        conversation._command_buffer.append("hello")
+        conversation._pending_origin = "round-token"
+        conversation._wake_detected = True
+        await conversation.on_silence()
+        conversation.turn_cloud_resolver.assert_not_called()
+        assert conversation.on_response.call_args[0][0] == "global"
+
+
 class TestSystemPrompt:
     def test_returns_system_prompt(self, conversation):
         prompt = conversation._build_system_prompt()

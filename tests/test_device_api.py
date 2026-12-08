@@ -616,3 +616,17 @@ def test_round_collection_tools_registered():
     from server.app.oauth_mcp import TIER_TOOLS
     assert "list_round_collections" in TIER_TOOLS["read"]
     assert "show_round_collection" in TIER_TOOLS["control"]
+
+
+@pytest.mark.asyncio
+async def test_round_cloud_turns_setting(rounds_state):
+    from server.app import routes_device as r
+    rid = _Pairing.public_id("rnd")
+    out = await r.rounds_list(_Req("phone"))
+    assert out["rounds"][0]["cloud_turns"] == 5 and out["cloud"]["max_turns"] == 50
+    info = await r.rounds_set(_Req("phone", {"cloud_turns": -1}), rid)
+    assert info["cloud_turns"] == -1
+    assert rounds_state.pairing.device_setting("rnd", "cloud_turns") == -1
+    assert rounds_state.satellite_ws["rnd"].sent == []     # no page reload for this
+    assert (await r.rounds_set(_Req("phone", {"cloud_turns": "lots"}), rid)).status_code == 400
+    assert (await r.rounds_set(_Req("phone", {"cloud_turns": 0}), rid))["cloud_turns"] == 0

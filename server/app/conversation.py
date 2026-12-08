@@ -380,6 +380,11 @@ class ConversationManager:
         self.cloud_llm = None
         self.cloud_llm_model: str = ""
         self._force_local_turn = False
+        # PAL Round cloud turns (round_cloud.py): resolver(origin_token) →
+        # (client, model) | None, asked once per turn while the global switch
+        # is OFF; the answer holds for the whole turn.
+        self.turn_cloud_resolver: Callable[[str | None], tuple | None] | None = None
+        self._turn_cloud: tuple | None = None
 
         # Local backend for the tool loop: "ollama" (default) or "vllm" (set by
         # vllm_backend.LLMBackendManager once pal-llm-control reports vLLM ready;
@@ -400,6 +405,13 @@ class ConversationManager:
         self._last_ollama_metrics: dict = {}
 
         self._http = httpx.AsyncClient(timeout=120.0)
+
+    def _cloud(self) -> tuple | None:
+        """(client, model) when this turn runs on the cloud: the global
+        override, else this turn's PAL Round cloud budget."""
+        if self.cloud_llm is not None and self.cloud_llm_model:
+            return self.cloud_llm, self.cloud_llm_model
+        return self._turn_cloud
 
     def _turn_voice(self) -> str | None:
         """The TTS voice for this turn: the origin device's own voice, or None
@@ -501,6 +513,12 @@ class ConversationManager:
         self._command_buffer.clear()
         self._turn_origin = self._pending_origin
         self._pending_origin = None
+        self._turn_cloud = None
+        if self._cloud() is None and self.turn_cloud_resolver is not None and self._turn_origin:
+            try:
+                self._turn_cloud = self.turn_cloud_resolver(self._turn_origin)
+            except Exception as e:
+                log.warning(f"turn_cloud_resolver failed: {e}")
         self._wake_detected = False
         self._awaiting_followup = False
 
@@ -546,12 +564,12 @@ class ConversationManager:
             if intent is not None:
                 log.info(f"[intent] hinting {intent.tool} "
                          f"(guard={'armed' if intent.guard_args is not None else 'off'})")
-            if self.cloud_llm is not None and self.cloud_llm_model:
+            if self._cloud() is not None:
                 cloud_handled = True
                 try:
                     response_text = await self._run_llm_with_tools(full_text, intent=intent)
                 except Exception as e:
-                    log.error(f"[cloud] {self.cloud_llm_model} failed ({e}); "
+                    log.error(f"[cloud] {self._cloud()[1]} failed ({e}); "
                               f"falling back to local Ollama for this turn")
                     # The failed attempt already appended the user msg to
                     # history — pop it so the local retry doesn't double-append.
@@ -705,6 +723,7 @@ class ConversationManager:
         # after, so the idle state-change still reaches the right device.
         await self._set_state("idle")
         self._turn_origin = None
+        self._turn_cloud = None
 
         # Auto-compact the rolling thread once it grows too long (off the
         # response critical path — the user already heard the reply).
@@ -1048,11 +1067,12 @@ class ConversationManager:
         # `_force_local_turn` routes the per-turn failure fallback locally.
         # Exceptions propagate (no fake-response swallow like the Ollama path)
         # so on_silence can retry the turn on Ollama.
-        if (self.cloud_llm is not None and self.cloud_llm_model
-                and with_tools and not self._force_local_turn):
+        cloud = self._cloud()
+        if cloud is not None and with_tools and not self._force_local_turn:
+            cloud_client, cloud_model = cloud
             t0 = time.monotonic()
-            response = await self.cloud_llm.chat(
-                self.cloud_llm_model,
+            response = await cloud_client.chat(
+                cloud_model,
                 messages,
                 None if demo_mode() else (self.mcp.tools_for_llm or None),
                 temperature=0.7,
@@ -1064,10 +1084,10 @@ class ConversationManager:
             )
             wall = time.monotonic() - t0
             self._last_ollama_metrics = {
-                "model": self.cloud_llm_model,
+                "model": cloud_model,
                 "gen_n": 0, "gen_tps": 0.0, "prompt_tps": 0.0,
             }
-            log.info(f"[cloud] {self.cloud_llm_model} wall={wall:.2f}s msgs={len(messages)}")
+            log.info(f"[cloud] {cloud_model} wall={wall:.2f}s msgs={len(messages)}")
             return response
 
         # vLLM backend (local, OpenAI-compatible). model_override is an Ollama

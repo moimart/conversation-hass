@@ -28,6 +28,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from . import device_api
+from .round_cloud import MAX_TURNS, clean_turns, turns_setting
 
 log = logging.getLogger("hal.device")
 router = APIRouter()
@@ -351,6 +352,7 @@ def _round_info(state, token) -> dict:
         "collection": coll["id"] if coll else "",
         "controls": _round_controls(state, cfg),
         "supports_controls": bool(pairing.device_setting(token, "round_controls")),
+        "cloud_turns": turns_setting(pairing, token),
     }
 
 
@@ -374,7 +376,14 @@ async def rounds_list(request: Request):
         except Exception:
             dashboards = []
         entities = device_api.controllable_entities(getattr(bridge, "states", {}) or {})
+    from .routes_http import _cloud_llm_available
+    try:
+        cloud_ok = _cloud_llm_available(state)
+    except Exception:
+        cloud_ok = False
     return {"rounds": rounds, "collections": _store(state).list(),
+            "cloud": {"available": cloud_ok, "model": getattr(state, "cloud_llm_model", "") or "",
+                      "max_turns": MAX_TURNS},
             "dashboards": dashboards, "entities": entities,
             "max_controls": device_api.MAX_CONTROLS, "max_collections": MAX_COLLECTIONS}
 
@@ -410,6 +419,13 @@ async def rounds_set(request: Request, rid: str):
     cfg = dict(_pages_setting(state, token))
     if "source" in body and not device_api.valid_source(body["source"]):
         return JSONResponse({"error": "bad source"}, status_code=400)
+    if "cloud_turns" in body:
+        try:
+            pairing.set_device_setting(token, "cloud_turns", clean_turns(body["cloud_turns"]))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        if set(body) == {"cloud_turns"}:
+            return _round_info(state, token)
     if body.get("collection"):
         if store.get(body["collection"]) is None:
             return JSONResponse({"error": "no such collection"}, status_code=400)

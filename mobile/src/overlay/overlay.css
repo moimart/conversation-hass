@@ -511,3 +511,10 @@ body.intercom-in-call .hal-toast { display: none; }
 .hal-rc-del { flex: 0 0 auto; height: 42px; padding: 0 16px; color: #ff8a80; }
 .hal-rc-close { flex: 0 0 auto; height: 42px; padding: 0 16px; }
 .hal-rc-close[hidden] { display: none; }
+
+/* PAL Round → cloud AI turns */
+.hal-rp-cloud { display: flex; flex-direction: column; gap: 6px; padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.hal-rp-cloud[hidden] { display: none; }
+.hal-rp-cloudrow { display: flex; align-items: center; gap: 10px; }
+.hal-rp-cloudlabel { flex: 1; font-size: 15px; }
