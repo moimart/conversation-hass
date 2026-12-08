@@ -180,6 +180,8 @@ services:
       - OLLAMA_URL=${OLLAMA_HOST:-http://host.docker.internal:11434}
       - VLLM_URL=http://host.docker.internal:8000
       - OLLAMA_COMPOSE_DIR=${LLM_OLLAMA_COMPOSE_DIR:+/srv/ai_storage}
+      # 0 = no Ollama on this host: vLLM only (a switch to "ollama" is refused)
+      - LLM_ALLOW_OLLAMA=${LLM_ALLOW_OLLAMA:-1}
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - ./llm:/srv/llm

@@ -175,3 +175,58 @@ async def test_collapse_fallback_model_stays_on_ollama():
     conv._http = SimpleNamespace(post=AsyncMock(return_value=ollama))
     out = await conv._chat_completion([{"role": "user", "content": "x"}], model_override="gemma")
     assert out["message"]["content"] == "fb"
+
+
+# --- a host without Ollama ---------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_router_asks_vllm_when_on_vllm():
+    """On vLLM there is no small Ollama router model: the served model routes."""
+    conv = _conversation()
+    conv.llm_backend = "vllm"
+    conv.router_model = ""                       # none configured: vLLM still routes
+    conv.vllm = SimpleNamespace(model="qwen3.8-27b", chat=AsyncMock(return_value=(
+        {"message": {"role": "assistant", "content": "ollama"}}, {})))
+    conv._http = SimpleNamespace(post=AsyncMock(side_effect=AssertionError("ollama called")))
+    assert await conv._route_decision("turn on the desk lamp") == "ollama"
+    args, kwargs = conv.vllm.chat.call_args
+    assert args[1] is None and kwargs["max_tokens"] == 16 and kwargs["temperature"] == 0
+    assert conv._router_name() == "vllm/qwen3.8-27b"
+    conv.vllm.chat = AsyncMock(side_effect=httpx.ConnectError("down"))
+    assert await conv._route_decision("what's up") == "openclaw"   # errors → the agent
+
+
+@pytest.mark.asyncio
+async def test_router_still_uses_ollama_model_on_ollama():
+    conv = _conversation()
+    conv.router_model = "tiny"
+    r = MagicMock()
+    r.json.return_value = {"message": {"content": "simple"}}
+    r.raise_for_status = MagicMock()
+    conv._http = SimpleNamespace(post=AsyncMock(return_value=r))
+    assert await conv._route_decision("lights on") == "ollama"
+    assert conv._http.post.call_args.kwargs["json"]["model"] == "tiny"
+
+
+@pytest.mark.asyncio
+async def test_collapse_on_vllm_does_not_retry_on_ollama():
+    """A collapsed vLLM answer is not retried with the Ollama fallback model."""
+    conv = _conversation()
+    conv.llm_backend = "vllm"
+    conv.fallback_ollama_model = "gemma"
+    conv.vllm = SimpleNamespace(model="q", chat=AsyncMock(return_value=(
+        {"message": {"role": "assistant", "content": ""}}, {"completion_tokens": 512})))
+    conv._http = SimpleNamespace(post=AsyncMock(side_effect=AssertionError("ollama called")))
+    conv.mcp = SimpleNamespace(tools_for_llm=[], call_tool=AsyncMock())
+    await conv._run_llm_with_tools("turn it on")
+    assert conv.vllm.chat.await_count == 1
+    conv._http.post.assert_not_awaited()
+
+
+def test_activate_now_answers_on_vllm_without_controller(monkeypatch):
+    monkeypatch.setenv("VLLM_SERVED_NAME", "qwen-x")
+    st = _state("vllm")
+    m = LLMBackendManager(st, "", "http://vllm:8000")
+    m.activate_now()
+    assert st.conversation.llm_backend == "vllm"
+    assert st.conversation.vllm.model == "qwen-x" and st.conversation.vllm.base_url == "http://vllm:8000"

@@ -973,13 +973,15 @@ async def lifespan(app: FastAPI):
         log.info(f"OpenClaw client created → {state.openclaw_gateway_url}")
 
     # LLM backend: re-assert the persisted choice with the controller (it is a
-    # no-op when already in that state). PAL answers on Ollama until the
-    # controller reports vLLM ready.
+    # no-op when already in that state). On vLLM, PAL answers there right away
+    # (no Ollama needed in between).
     from .vllm_backend import manager_from_env
     state.llm_backend_manager = manager_from_env(state)
+    backend = str(cfg.get("llm_backend", "ollama") or "ollama")
+    if backend == "vllm":
+        state.llm_backend_manager.activate_now()
     if state.llm_backend_manager.enabled and not demo_mode():
-        asyncio.create_task(state.llm_backend_manager.apply(
-            str(cfg.get("llm_backend", "ollama") or "ollama")))
+        asyncio.create_task(state.llm_backend_manager.apply(backend))
 
     log.info("HAL voice server ready.")
 

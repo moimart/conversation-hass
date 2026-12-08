@@ -27,6 +27,8 @@ DEFAULT_KEYS: dict[str, tuple[str, Any]] = {
     "ollama_model": ("OLLAMA_MODEL", "llama3.2"),
     "fallback_ollama_model": ("FALLBACK_OLLAMA_MODEL", ""),
     "num_ctx":      ("OLLAMA_NUM_CTX", 32768),
+    # "ollama" | "vllm" (the HA "LLM Backend" select; LLM_BACKEND seeds it).
+    "llm_backend":  ("LLM_BACKEND", "ollama"),
     "auto_theme":   ("AUTO_THEME", True),
     "calendar_dismiss_seconds":  ("CALENDAR_DISMISS_SECONDS", 30),
     "calendar_default_source":   ("CALENDAR_DEFAULT_SOURCE", ""),

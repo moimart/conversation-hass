@@ -586,12 +586,12 @@ class ConversationManager:
                 # covers configured-but-disabled. The router only runs when there's
                 # genuinely a choice to make (OpenClaw live) and it's turned on.
                 use_openclaw = self.openclaw_client is not None
-                if use_openclaw and self.router_enabled and self.router_model:
+                if use_openclaw and self.router_enabled and (self.router_model or self._on_vllm()):
                     t_route = time.monotonic()
                     decision = await self._route_decision(full_text)
                     route_s = time.monotonic() - t_route
                     use_openclaw = (decision != "ollama")
-                    log.info(f"[router] {self.router_model} → {decision} in {route_s:.2f}s")
+                    log.info(f"[router] {self._router_name()} → {decision} in {route_s:.2f}s")
 
             if cloud_handled:
                 pass  # response_text already produced above
@@ -810,7 +810,7 @@ class ConversationManager:
             # — next turn starts fresh on the primary.
             if self._is_model_collapsed(response):
                 gen_n = (self._last_ollama_metrics or {}).get("gen_n", 0)
-                if self.fallback_ollama_model:
+                if self.fallback_ollama_model and not self._on_vllm():
                     log.warning(
                         f"[llm] primary model {self.ollama_model!r} collapsed "
                         f"(empty text, no tool calls, gen={gen_n}/{self.num_predict}); "
@@ -831,7 +831,7 @@ class ConversationManager:
                     log.warning(
                         f"[llm] primary model {self.ollama_model!r} collapsed "
                         f"(empty text, no tool calls, gen={gen_n}/{self.num_predict}); "
-                        f"no fallback_ollama_model configured — returning empty"
+                        f"no fallback model (none configured, or on vLLM) — returning empty"
                     )
 
             # Check if the LLM wants to call a tool
@@ -1013,6 +1013,12 @@ class ConversationManager:
             log.warning(f"[compact] summarize failed: {e}")
             return ""
 
+    def _on_vllm(self) -> bool:
+        return self.llm_backend == "vllm" and self.vllm is not None
+
+    def _router_name(self) -> str:
+        return f"vllm/{self.vllm.model}" if self._on_vllm() else self.router_model
+
     async def _route_decision(self, user_text: str) -> str:
         """Ask the small router model which engine should handle this command.
 
@@ -1036,12 +1042,19 @@ class ConversationManager:
             "options": {"temperature": 0, "num_predict": 16, "num_ctx": 2048},
         }
         try:
-            resp = await self._http.post(
-                f"{self.ollama_host}/api/chat",
-                json=payload,
-            )
-            resp.raise_for_status()
-            out = (resp.json().get("message", {}).get("content") or "").strip().lower()
+            if self._on_vllm():
+                # On vLLM there is no small router model: the served model
+                # decides (thinking off, a handful of tokens).
+                resp, _usage = await self.vllm.chat(
+                    payload["messages"], None, max_tokens=16, temperature=0)
+                out = (resp.get("message", {}).get("content") or "").strip().lower()
+            else:
+                resp = await self._http.post(
+                    f"{self.ollama_host}/api/chat",
+                    json=payload,
+                )
+                resp.raise_for_status()
+                out = (resp.json().get("message", {}).get("content") or "").strip().lower()
         except Exception as e:
             log.warning(f"[router] decision failed ({e}) → openclaw")
             return "openclaw"

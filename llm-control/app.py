@@ -36,6 +36,9 @@ log = logging.getLogger("pal.llm-control")
 LLM_COMPOSE = os.environ.get("LLM_COMPOSE_FILE", "/home/moimart/conversation-hass/llm/docker-compose.llm.yml")
 LLM_ENV = os.environ.get("LLM_ENV_FILE", "/home/moimart/conversation-hass/llm/llm.env")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://host.docker.internal:11434").rstrip("/")
+# 0 = this host has no Ollama: vLLM is the only backend (switching to
+# "ollama" is refused, and there is nothing to unload before vLLM starts).
+ALLOW_OLLAMA = os.environ.get("LLM_ALLOW_OLLAMA", "1").strip().lower() not in ("0", "false", "no", "off")
 VLLM_URL = os.environ.get("VLLM_URL", "http://host.docker.internal:8000").rstrip("/")
 OPENCLAW_CONFIG = os.environ.get("OPENCLAW_CONFIG", "/home/moimart/.openclaw/openclaw.json")
 OLLAMA_COMPOSE_DIR = os.environ.get("OLLAMA_COMPOSE_DIR", "")   # e.g. /home/moimart/ai_storage
@@ -337,7 +340,7 @@ class Controller:
             self._set("starting", "vLLM already running")
         else:
             self._set("starting", "unloading Ollama models")
-            unloaded = await ollama_unload_all(self._http)
+            unloaded = await ollama_unload_all(self._http) if ALLOW_OLLAMA else []
             self._set("starting", f"starting vLLM (unloaded {', '.join(unloaded) or 'nothing'})")
             rc, out = await run(*compose("up", "-d", *(["--force-recreate"] if changed else []), "vllm"),
                                 timeout=1800)            # first run pulls a ~10 GB image
@@ -358,6 +361,8 @@ class Controller:
         save_state(self.state)
 
     async def _to_ollama(self, req: ApplyRequest) -> None:
+        if not ALLOW_OLLAMA:
+            raise RuntimeError("Ollama is turned off on this host (LLM_ALLOW_OLLAMA=0): vLLM only")
         self._set("stopping", "pointing OpenClaw back at Ollama")
         openclaw_to_ollama(self.state, req.ollama_model)
         save_state(self.state)

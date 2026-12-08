@@ -77,3 +77,18 @@ def test_atomic_write_keeps_mode(ctl, tmp_path):
     assert json.loads(p.read_text()) == {"a": 1}
     assert (os.stat(p).st_mode & 0o777) == 0o600
     assert not list(tmp_path.glob(".llmctl.*"))
+
+
+@pytest.mark.asyncio
+async def test_no_ollama_host_refuses_ollama_and_skips_unload(ctl, monkeypatch):
+    """LLM_ALLOW_OLLAMA=0: switching to Ollama errors (PAL reverts its select)
+    and nothing is asked of Ollama."""
+    monkeypatch.setattr(ctl, "ALLOW_OLLAMA", False)
+    c = ctl.Controller()
+
+    async def boom(*a, **k):
+        raise AssertionError("ollama touched")
+    monkeypatch.setattr(ctl, "ollama_unload_all", boom)
+    monkeypatch.setattr(ctl, "ollama_apply_concurrency", boom)
+    with pytest.raises(RuntimeError, match="turned off"):
+        await c._to_ollama(ctl.ApplyRequest(backend="ollama", num_ctx=4096, concurrency=1))

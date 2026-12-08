@@ -136,6 +136,13 @@ class LLMBackendManager:
                 await self._revert()
                 return
 
+    def activate_now(self) -> None:
+        """Answer on vLLM from boot instead of waiting for llm-control's
+        ready report: the vLLM container outlives ai-server restarts, and a
+        host without Ollama has nothing else to answer with meanwhile. Also
+        the only path for a PAL without llm-control (the demo)."""
+        self._activate("vllm", {"served_model": os.environ.get("VLLM_SERVED_NAME", "")})
+
     def _activate(self, backend: str, st: dict) -> None:
         conv = self.state.conversation
         if conv is None:
