@@ -828,6 +828,13 @@ async def lifespan(app: FastAPI):
             await mount_remote_mcp(app, state, state.remote_mcp_stack)
         except Exception as e:
             log.warning(f"remote MCP not mounted: {type(e).__name__}: {e}")
+        # PAL's whole tool set for its Hermes agent (Bearer HERMES_API_KEY).
+        from .agent_mcp import mount_agent_mcp
+        from .hermes_agent import api_key as _hermes_key
+        try:
+            await mount_agent_mcp(app, state, state.remote_mcp_stack, _hermes_key())
+        except Exception as e:
+            log.warning(f"agent MCP not mounted: {type(e).__name__}: {e}")
 
     # Demo has NO hub on /ws/audio, so the conversation callbacks that deliver a
     # turn's reply are never wired (audio_endpoint sets them). Without them a

@@ -62,7 +62,8 @@ def test_render_config():
                             "api_key": "k" * 20, "context_length": 1048576}
     assert cfg["platforms"]["api_server"]["extra"]["direct_model_requests"] is True
     assert list(cfg["mcp_servers"]) == ["pal", "gh"]               # disabled one left out
-    assert cfg["mcp_servers"]["pal"]["url"] == "http://ai-server:8765/mcp/sse"
+    assert cfg["mcp_servers"]["pal"] == {"url": "http://ai-server:8765/agent-mcp/mcp", "timeout": 120,
+                                         "headers": {"Authorization": "Bearer " + "k" * 20}}
     assert cfg["mcp_servers"]["gh"]["tools"] == {"include": ["get_*"]}
     assert "terminal" in cfg["agent"]["disabled_toolsets"]
     assert cfg["memory"]["memory_enabled"] is False
@@ -261,3 +262,59 @@ async def test_server_crud_restarts_the_agent(page):
     assert r["deleted"] == "gh" and ha.load_servers() == []
     assert len(page.restarts) == 3
     assert (await routes_agent.delete_server("gh", _req("watch"))).status_code == 403
+
+
+# --- PAL's tools for the agent (agent_mcp.py) ----------------------------------------
+
+def test_agent_mcp_tool_defs_mirror_pals_loop():
+    from server.app import agent_mcp
+    tools = [{"type": "function", "function": {"name": "ha_call_service", "description": "d",
+                                               "parameters": {"type": "object", "properties": {"x": {}}}}},
+             {"type": "function", "function": {"name": "start_timer"}},
+             {"type": "function", "function": {"name": "start_timer"}}]          # duplicate
+    st = SimpleNamespace(conversation=SimpleNamespace(mcp=SimpleNamespace(tools_for_llm=tools)))
+    defs = agent_mcp.tool_defs(st)
+    assert [d["name"] for d in defs] == ["ha_call_service", "start_timer"]
+    assert defs[1]["inputSchema"] == {"type": "object", "properties": {}}
+    assert agent_mcp.tool_defs(SimpleNamespace(conversation=None)) == []
+
+
+@pytest.mark.asyncio
+async def test_agent_mcp_end_to_end():
+    """A real MCP client lists and calls PAL's tools through /agent-mcp/mcp,
+    and a wrong key is refused."""
+    from contextlib import AsyncExitStack
+    from unittest.mock import AsyncMock
+
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+    from starlette.applications import Starlette
+
+    from server.app import agent_mcp
+
+    calls = AsyncMock(return_value="lights on")
+    tools = [{"type": "function", "function": {"name": "ha_call_service", "description": "call",
+                                               "parameters": {"type": "object", "properties": {}}}}]
+    st = SimpleNamespace(conversation=SimpleNamespace(
+        mcp=SimpleNamespace(tools_for_llm=tools, call_tool=calls)))
+    app = Starlette()
+    async with AsyncExitStack() as stack:
+        assert await agent_mcp.mount_agent_mcp(app, st, stack, "k" * 20)
+        transport = httpx.ASGITransport(app=app)
+
+        def factory(headers=None, timeout=None, auth=None):
+            return httpx.AsyncClient(transport=transport, headers=headers, timeout=timeout, auth=auth,
+                                     base_url="http://pal")
+
+        async with streamablehttp_client("http://pal/agent-mcp/mcp",
+                                         headers={"Authorization": "Bearer " + "k" * 20},
+                                         httpx_client_factory=factory) as (r, w, _):
+            async with ClientSession(r, w) as s:
+                await s.initialize()
+                assert [t.name for t in (await s.list_tools()).tools] == ["ha_call_service"]
+                res = await s.call_tool("ha_call_service", {"entity_id": "light.x"})
+                assert res.content[0].text == "lights on"
+        calls.assert_awaited_once_with("ha_call_service", {"entity_id": "light.x"})
+        async with httpx.AsyncClient(transport=transport, base_url="http://pal") as c:
+            r = await c.post("/agent-mcp/mcp", json={}, headers={"Authorization": "Bearer nope"})
+            assert r.status_code == 401

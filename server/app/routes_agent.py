@@ -122,7 +122,7 @@ async def agent_status(request: Request):
 
 
 def _servers_payload() -> list[dict]:
-    pal = {"name": ha.PAL_SERVER, "url": "PAL's own tools (lights, timers, cameras, music, …)",
+    pal = {"name": ha.PAL_SERVER, "url": "PAL's tools: Home Assistant, web search, timers, cameras, …",
            "transport": "sse", "enabled": True, "builtin": True, "headers": {},
            "header_names": [], "include": [], "exclude": []}
     return [pal] + [ha.public_server(s) for s in ha.load_servers()]
@@ -224,7 +224,8 @@ async def test_server(request: Request):
         raw = await _body(request)
         name = str(raw.get("name") or "")
         if name == ha.PAL_SERVER:
-            url, transport, headers = f"http://127.0.0.1:{os.environ.get('PORT', '8765')}/mcp/sse", "sse", {}
+            url, transport = f"http://127.0.0.1:{os.environ.get('PORT', '8765')}/agent-mcp/mcp", "http"
+            headers = {"Authorization": f"Bearer {ha.api_key()}"}
         else:
             old = next((s for s in ha.load_servers() if s["name"] == name), None) if name else None
             raw["headers"] = ha.merge_headers(raw.get("headers") or {}, old)

@@ -21,7 +21,9 @@ config.yaml from:
     memory off — PAL has shodh — and the built-in shell/file/browser toolsets
     off: a voice assistant must not run shell commands on the server), and
   * the MCP servers in runtime/hermes_mcp.json, edited on the /agent page.
-PAL's own MCP server ("pal") is always first and can't be removed.
+PAL's own tools ("pal": everything PAL's own loop offers — Home Assistant, web
+search, PAL's local tools — served by agent_mcp.py) are always first and can't
+be removed.
 
 A config change restarts Hermes through pal-llm-control (it owns the
 container engine socket).
@@ -50,7 +52,8 @@ MAX_SERVERS = 30
 # agent's tools come from MCP servers.
 DISABLED_TOOLSETS = ("terminal", "file", "browser", "code_execution", "computer_use",
                      "memory", "skills", "delegation", "cronjob", "kanban", "todo",
-                     "image_gen", "tts", "vision", "session_search", "clarify", "web")
+                     "image_gen", "tts", "vision", "session_search", "clarify", "web",
+                     "search", "x_search", "video", "video_gen", "connections")
 
 
 def runtime_dir() -> str:
@@ -178,8 +181,10 @@ def render_config(servers: list[dict], *, pal_base: str, key: str,
                    "api_key": key}
     if context_length:
         model["context_length"] = int(context_length)
-    mcp: dict = {PAL_SERVER: {"url": f"{pal_base}/mcp/sse", "transport": "sse",
-                              "timeout": 120}}
+    # PAL's tools = everything PAL's own loop offers (HA, web search, PAL's
+    # local tools), served by agent_mcp.py.
+    mcp: dict = {PAL_SERVER: {"url": f"{pal_base}/agent-mcp/mcp", "timeout": 120,
+                              "headers": {"Authorization": f"Bearer {key}"}}}
     for s in servers:
         if not s.get("enabled", True):
             continue
@@ -210,6 +215,11 @@ def render_config(servers: list[dict], *, pal_base: str, key: str,
         "agent": {"disabled_toolsets": list(DISABLED_TOOLSETS), "max_turns": 25},
         "memory": {"memory_enabled": False, "user_profile_enabled": False},
         "skills": {"creation_nudge_interval": 0},
+        # Every tool stays in the model's tool list (no tool_search detour: a
+        # voice turn can't afford the extra round trip); no third-party
+        # connectors, no remote model-catalog fetches.
+        "tools": {"tool_search": {"enabled": "off"}, "connectors": {"enabled": False}},
+        "model_catalog": {"enabled": False},
         "mcp_servers": mcp,
     }
 
