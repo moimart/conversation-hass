@@ -208,8 +208,8 @@ async def audio_endpoint(websocket: WebSocket):
         if state.mqtt_bridge:
             await state.mqtt_bridge.publish_task_metrics(metrics)
             model = metrics.get("model", "")
-            engine = ("openclaw" if model == "openclaw"
-                      else "vllm" if str(model).startswith("vllm/") else "ollama")
+            from .conversation import engine_for_model
+            engine = engine_for_model(model, conversation.ollama_model)
             await state.mqtt_bridge.publish_conversation_engine(
                 engine,
                 duration_s=metrics.get("llm_total_s", 0.0),

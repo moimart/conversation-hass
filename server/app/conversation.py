@@ -20,6 +20,7 @@ def _utcnow_iso() -> str:
 import httpx
 
 from .mcp_client import MCPClient, MultiMCPClient
+from . import agent_llm
 from .engine_choice import CLOUD as CLOUD_MODE, LOCAL as LOCAL_MODE, StickyChoices
 from .engine_choice import confirmation as engine_confirmation, parse as parse_engine_choice
 from .memory import MemoryClient
@@ -265,6 +266,20 @@ def _with_hint(user_text: str, hint: IntentHint | None) -> str:
     return f"{user_text}\n\n[system note for the assistant: {hint.sentence}]"
 
 
+def engine_for_model(model: str, ollama_model: str = "") -> str:
+    """HA "Conversation Engine" value for a turn's model label."""
+    m = str(model or "")
+    if m.startswith("hermes:"):
+        return "hermes"
+    if m == "openclaw":
+        return "openclaw"
+    if m.startswith("vllm/"):
+        return "vllm"
+    if not m or m == ollama_model:
+        return "ollama"
+    return "cloud"
+
+
 class ConversationManager:
     """Manages the conversation state machine and LLM interactions via MCP."""
 
@@ -418,6 +433,9 @@ class ConversationManager:
         # Per-task scratch space for timing collection.
         self._llm_metrics_acc: dict = {}
         self._last_ollama_metrics: dict = {}
+        # Real prompt size of the last Hermes model call (tools + system +
+        # history), from the agent-llm proxy; 0 = estimate from the history.
+        self._last_prompt_tokens = 0
 
         self._http = httpx.AsyncClient(timeout=120.0)
 
@@ -847,6 +865,7 @@ class ConversationManager:
             for m in self.history if m.get("role") in ("user", "assistant")]
         if intent is not None:
             messages[-1] = {"role": "user", "content": _with_hint(user_text, intent)}
+        t_chat = time.monotonic()
         try:
             reply = await self.hermes.chat(messages, model)
         except Exception as e:
@@ -859,10 +878,17 @@ class ConversationManager:
                 self.history.pop()
             return await self._run_llm_with_tools(user_text, intent=intent)
         self.history.append({"role": "assistant", "content": reply.text})
-        self._llm_metrics_acc = {"llm_total_s": reply.elapsed_s, "tools_total_s": 0.0,
-                                 "memory_recall_s": memory_recall_s, "rounds": 1}
-        self._last_ollama_metrics = {"model": f"hermes:{model}",
-                                     "gen_n": int(reply.usage.get("completion_tokens") or 0)}
+        m = agent_llm.summarize(agent_llm.calls_between(t_chat, time.monotonic()),
+                                reply.elapsed_s)
+        if not m["rounds"]:   # no proxy records (e.g. tests): Hermes' own totals
+            m.update(rounds=1, llm_total_s=reply.elapsed_s,
+                     gen_n=int(reply.usage.get("completion_tokens") or 0))
+        self._llm_metrics_acc = {"llm_total_s": m["llm_total_s"],
+                                 "tools_total_s": m["tools_total_s"],
+                                 "memory_recall_s": memory_recall_s, "rounds": m["rounds"]}
+        self._last_ollama_metrics = {"model": f"hermes:{model}", "gen_n": m["gen_n"],
+                                     "gen_tps": m["gen_tps"], "prompt_tps": m["prompt_tps"]}
+        self._last_prompt_tokens = m["last_prompt_n"]
         log.info(f"[hermes] {model} answered in {reply.elapsed_s:.2f}s "
                  f"({len(reply.text)} chars)")
         return reply.text
@@ -1005,6 +1031,8 @@ class ConversationManager:
         summary_chars = len(self._context_summary)
         persona_chars = len(self._system_prompt)
         est_tokens = (hist_chars + summary_chars + persona_chars) // 4
+        if self._last_prompt_tokens and self.history:
+            est_tokens = self._last_prompt_tokens
         pct = round(100.0 * est_tokens / self.num_ctx, 1) if self.num_ctx else 0.0
         return {
             "history_messages": len(self.history),
@@ -1025,6 +1053,7 @@ class ConversationManager:
         post-clear stats."""
         n = len(self.history)
         self.history = []
+        self._last_prompt_tokens = 0
         self._context_summary = ""
         self._awaiting_followup = False
         log.info(f"[context] cleared rolling context ({n} msgs + summary dropped)")

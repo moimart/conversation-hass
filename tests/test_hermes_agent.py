@@ -158,6 +158,12 @@ def proxy(monkeypatch):
         seen.append((str(req.url), dict(req.headers), json.loads(req.content)))
         if "cloud.example" in str(req.url) and "max_tokens" in json.loads(req.content):
             return httpx.Response(400, json={"error": {"message": "use max_completion_tokens"}})
+        if json.loads(req.content).get("stream"):
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  stream=httpx.ByteStream(
+                b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'
+                b'data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}}\n\n'
+                b'data: [DONE]\n\n'))
         return httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}],
                                          "usage": {"prompt_tokens": 3, "completion_tokens": 1}})
 
@@ -318,3 +324,44 @@ async def test_agent_mcp_end_to_end():
         async with httpx.AsyncClient(transport=transport, base_url="http://pal") as c:
             r = await c.post("/agent-mcp/mcp", json={}, headers={"Authorization": "Bearer nope"})
             assert r.status_code == 401
+
+
+def test_stream_usage_reads_the_last_usage_event():
+    tail = (b'data: {"choices":[{"delta":{"content":"hi"}}],"usage":null}\n\n'
+            b'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3}}\n\n'
+            b'data: [DONE]\n\n')
+    assert agent_llm.stream_usage(tail) == (12, 3)
+    assert agent_llm.stream_usage(b"data: [DONE]\n\n") == (0, 0)
+
+
+def test_summarize_and_calls_between():
+    C = agent_llm.Call
+    calls = [C("a", 10.0, 10.5, 0.1, 100, 40), C("a", 11.0, 11.2, 0.05, 120, 0)]
+    m = agent_llm.summarize(calls, 2.0)
+    assert m["rounds"] == 2 and m["gen_n"] == 40 and m["last_prompt_n"] == 120
+    assert m["llm_total_s"] == pytest.approx(0.7) and m["tools_total_s"] == pytest.approx(1.3)
+    assert m["gen_tps"] == pytest.approx(40 / 0.4)
+    assert m["prompt_tps"] == pytest.approx(220 / 0.15)
+    assert agent_llm.summarize([], 1.0)["rounds"] == 0
+    agent_llm.CALLS.clear()
+    agent_llm.CALLS.extend(calls + [C("title", 12.0, 12.1, 0, 5, 5)])
+    assert agent_llm.calls_between(9.9, 11.5) == calls          # the title call is after the turn
+    agent_llm.CALLS.clear()
+
+
+@pytest.mark.asyncio
+async def test_proxy_records_calls_and_asks_vllm_for_stream_usage(proxy):
+    agent_llm.CALLS.clear()
+    await agent_llm.chat_completions(_proxy_req({"model": "pal-local", "messages": []}))
+    assert agent_llm.CALLS[-1].prompt_n == 3 and agent_llm.CALLS[-1].gen_n == 1
+    r = await agent_llm.chat_completions(_proxy_req({"model": "pal-local", "messages": [],
+                                                      "stream": True}))
+    assert proxy[-1][2]["stream_options"] == {"include_usage": True}
+    async for _ in r.body_iterator:
+        pass
+    c = agent_llm.CALLS[-1]
+    assert len(agent_llm.CALLS) == 2 and c.ttft_s > 0 and (c.prompt_n, c.gen_n) == (7, 2)
+    r = await agent_llm.chat_completions(_proxy_req({"model": "pal-cloud", "messages": [],
+                                                      "stream": True}))
+    assert "stream_options" not in proxy[-1][2]                   # cloud bodies untouched
+    agent_llm.CALLS.clear()

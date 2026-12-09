@@ -1003,6 +1003,9 @@ async def lifespan(app: FastAPI):
         if cfg.get("hermes_enabled", True) and state.conversation is not None:
             state.conversation.hermes = hermes_agent.client_from_env()
             log.info(f"Hermes agent on → {hermes_agent.hermes_url()}")
+            if state.mqtt_bridge is not None:
+                # The engine sensor's value until the first turn reports one.
+                state.mqtt_bridge._cached_conversation_engine = "hermes"
 
     log.info("HAL voice server ready.")
 

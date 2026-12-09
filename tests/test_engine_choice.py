@@ -1,3 +1,4 @@
+import asyncio
 """Spoken local/cloud choice (engine_choice.py) and its use in a turn."""
 from unittest.mock import AsyncMock, MagicMock
 
@@ -157,3 +158,37 @@ async def test_intent_hint_rides_on_the_hermes_turn(conv):
     messages = conv.hermes.chat.call_args[0][0]
     assert "system note" in messages[-1]["content"]
     assert conv.history[0]["content"] == "set a timer for 5 minutes"     # history stays clean
+
+
+@pytest.mark.asyncio
+async def test_hermes_turn_metrics_come_from_the_proxy_calls(conv, monkeypatch):
+    """HA diagnostics: rounds, model vs tool time, tokens and speeds of a Hermes
+    turn come from the model calls PAL's agent-llm proxy recorded."""
+    from server.app import agent_llm
+    from server.app.conversation import engine_for_model
+    seen = []
+    conv.on_metrics = AsyncMock(side_effect=lambda m: seen.append(m))
+    calls = [agent_llm.Call("vllm:q", 10.0, 10.5, 0.1, 4000, 40),
+             agent_llm.Call("vllm:q", 10.9, 11.2, 0.1, 4100, 20)]
+    window = []
+    monkeypatch.setattr(agent_llm, "calls_between", lambda t0, t1: window.append((t0, t1)) or calls)
+    conv.hermes.chat = AsyncMock(return_value=HermesReply("ok", "m", 1.5, {"completion_tokens": 60}))
+    await _turn(conv, "turn on the lights")
+    m = seen[-1]
+    assert window and window[0][0] <= window[0][1]
+    assert m["model"] == "hermes:pal-local" and m["rounds"] == 2
+    assert m["gen_n"] == 60
+    assert m["llm_total_s"] == 0.8 and m["tools_total_s"] == 0.7
+    assert m["gen_tps"] == pytest.approx(60 / 0.6, abs=0.1)
+    assert m["prompt_tps"] == pytest.approx(8100 / 0.2, abs=0.1)
+    assert conv.context_stats()["est_tokens"] == 4100            # the real prompt size
+    assert engine_for_model(m["model"], "m") == "hermes"
+
+
+def test_engine_for_model():
+    from server.app.conversation import engine_for_model
+    assert engine_for_model("hermes:cloud:openai/x") == "hermes"
+    assert engine_for_model("openclaw") == "openclaw"
+    assert engine_for_model("vllm/qwen4-35b-a3b") == "vllm"
+    assert engine_for_model("gemma", "gemma") == "ollama"
+    assert engine_for_model("anthropic/claude-opus-5-5", "gemma") == "cloud"

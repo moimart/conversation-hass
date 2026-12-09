@@ -27,6 +27,8 @@ import json
 import logging
 import os
 import time
+from collections import deque
+from dataclasses import dataclass
 
 import httpx
 from fastapi import APIRouter, Request, Response
@@ -46,6 +48,68 @@ _VLLM_ONLY = ("chat_template_kwargs", "top_k", "min_p", "repetition_penalty",
               "skip_special_tokens", "include_stop_str_in_output")
 
 _http: httpx.AsyncClient | None = None
+
+
+@dataclass
+class Call:
+    """One model call made through this proxy (for PAL's per-turn metrics)."""
+    label: str
+    start: float          # time.monotonic()
+    end: float
+    ttft_s: float         # time to the first streamed bytes (≈ prompt processing)
+    prompt_n: int
+    gen_n: int
+
+
+CALLS: deque[Call] = deque(maxlen=256)
+
+
+def calls_between(t0: float, t1: float) -> list[Call]:
+    """The calls that started and ended within [t0, t1] — one Hermes turn."""
+    return [c for c in CALLS if c.start >= t0 and c.end <= t1]
+
+
+def summarize(calls: list[Call], elapsed_s: float) -> dict:
+    """Per-turn metrics from a Hermes turn's model calls: rounds, model time,
+    tool time (the rest of the turn), tokens and speeds. Prompt speed counts
+    the time to the first streamed bytes, so prefix-cached prompts read fast."""
+    llm_s = sum(c.end - c.start for c in calls)
+    streamed = [c for c in calls if c.ttft_s > 0]
+    gen_s = sum(c.end - c.start - c.ttft_s for c in streamed if c.gen_n)
+    gen_n = sum(c.gen_n for c in streamed if c.gen_n)
+    ttft_s = sum(c.ttft_s for c in streamed if c.prompt_n)
+    prompt_n = sum(c.prompt_n for c in streamed if c.prompt_n)
+    return {
+        "rounds": len(calls),
+        "llm_total_s": llm_s,
+        "tools_total_s": max(0.0, elapsed_s - llm_s) if calls else 0.0,
+        "gen_n": sum(c.gen_n for c in calls),
+        "gen_tps": gen_n / gen_s if gen_s > 0 else 0.0,
+        "prompt_tps": prompt_n / ttft_s if ttft_s > 0 else 0.0,
+        "last_prompt_n": calls[-1].prompt_n if calls else 0,
+    }
+
+
+def _usage(obj) -> tuple[int, int]:
+    u = (obj or {}).get("usage") or {}
+    return int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+
+
+def stream_usage(tail: bytes) -> tuple[int, int]:
+    """(prompt, completion) tokens from the last SSE event that carries usage."""
+    for line in reversed(tail.split(b"\n")):
+        line = line.strip()
+        if not line.startswith(b"data:") or b'"usage"' not in line:
+            continue
+        try:
+            n = _usage(json.loads(line[5:]))
+        except Exception:
+            continue
+        if any(n):
+            return n
+    return 0, 0
+
+
 _ctx_cache: tuple[float, int] | None = None
 
 
@@ -203,6 +267,10 @@ async def chat_completions(request: Request):
         headers = {}
         retry = None
         label = f"vllm:{payload['model']}"
+        if payload.get("stream"):
+            # Token counts for PAL's metrics (one extra final SSE event).
+            payload["stream_options"] = {**(payload.get("stream_options") or {}),
+                                         "include_usage": True}
     else:
         from .round_cloud import _client as cloud_client
         client = cloud_client(state)
@@ -236,18 +304,34 @@ async def chat_completions(request: Request):
     if not stream or resp.status_code >= 400:
         data = await resp.aread()
         await resp.aclose()
-        log.info(f"[agent-llm] {label} → {resp.status_code} in {time.monotonic() - t0:.2f}s"
+        t1 = time.monotonic()
+        if resp.status_code < 400:
+            try:
+                p_n, g_n = _usage(json.loads(data))
+            except Exception:
+                p_n, g_n = 0, 0
+            CALLS.append(Call(label, t0, t1, 0.0, p_n, g_n))
+        log.info(f"[agent-llm] {label} → {resp.status_code} in {t1 - t0:.2f}s"
                  f"{_usage_note(data)}")
         return Response(data, status_code=resp.status_code,
                         media_type=resp.headers.get("content-type", "application/json"))
 
     async def relay():
+        ttft = 0.0
+        tail = b""
         try:
             async for chunk in resp.aiter_raw():
+                if not ttft:
+                    ttft = time.monotonic() - t0
+                tail = (tail + chunk)[-8192:]
                 yield chunk
         finally:
             await resp.aclose()
-            log.info(f"[agent-llm] {label} stream done in {time.monotonic() - t0:.2f}s")
+            t1 = time.monotonic()
+            p_n, g_n = stream_usage(tail)
+            CALLS.append(Call(label, t0, t1, ttft, p_n, g_n))
+            log.info(f"[agent-llm] {label} stream done in {t1 - t0:.2f}s "
+                     f"(first bytes {ttft:.2f}s, {p_n} in / {g_n} out)")
 
     return StreamingResponse(relay(), status_code=resp.status_code,
                              media_type=resp.headers.get("content-type", "text/event-stream"))
