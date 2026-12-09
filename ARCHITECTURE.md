@@ -14,7 +14,7 @@ and [`MQTT.md`](./MQTT.md). For theme authoring see
 
 - [Node layout](#node-layout)
 - [Pipeline walkthrough](#pipeline-walkthrough)
-- [LLM routing (local / agentic / cloud)](#llm-routing-local--agentic--cloud)
+- [The agent: Hermes, local or cloud](#the-agent-hermes-local-or-cloud)
 - [Speech-to-Text engines](#speech-to-text-engines)
 - [Push-to-Talk](#push-to-talk)
 - [Camera / video / image in the orb](#camera--video--image-in-the-orb)
@@ -120,8 +120,9 @@ to:
 | **Satellite gateway** (`hal-gateway`) | with AI server | Token-gated reverse proxy that exposes the satellite surface to the internet — see [gateway](#satellite-gateway-remote-access) |
 | **Mobile satellites** (PAL app) | phones / tablets, anywhere | Paired companion apps over `/ws/ui` + REST; reach home on the LAN or the gateway when away |
 | **Home Assistant + Mosquitto** | HA box | HA control (via MCP) + the MQTT broker the bridge publishes to |
-| **OpenClaw gateway** | host process on the AI-server host | Agentic LLM path the router can hand turns to — see [LLM routing](#llm-routing-local--agentic--cloud) |
-| **Ollama, Wyoming TTS, go2rtc, Shodh memory** | with AI server | Local model serving, speech synthesis, RTSP↔WebRTC, long-term memory |
+| **Hermes agent** (`pal-hermes`) | with AI server | Runs every turn's agent loop (tools over MCP) on the local or cloud model PAL picks — see [the agent](#the-agent-hermes-local-or-cloud) |
+| **vLLM** (`pal-vllm`) | GPU host | The local model: Qwen4-35B-A3B (FP8, 1M-token context) |
+| **Wyoming TTS, go2rtc, Shodh memory** | with AI server | Speech synthesis, RTSP↔WebRTC, long-term memory |
 
 ---
 
@@ -214,38 +215,57 @@ to:
 
 ---
 
-## LLM routing (local / agentic / cloud)
+## The agent: Hermes, local or cloud
 
-Step 5 above is not a single model. A small, fast **router** model
-classifies each turn and dispatches it down one of three paths; tools,
-persona, history, memory, and satellite routing are identical regardless
-of which engine answers:
+Step 5 above runs on the **Hermes agent** (NousResearch hermes-agent, the
+`pal-hermes` container). PAL decides *where* each turn runs; Hermes runs the
+agent loop there:
 
-- **Local Ollama** — the default in-process tool loop (`gemma`-class model
-  with the MCP/LocalTools definitions). Lowest latency; handles most
-  home-control and chit-chat turns.
-- **OpenClaw (agentic)** — for turns the router judges need an agent, the
-  turn is handed to the **OpenClaw gateway** (a host process reached at
-  `host.docker.internal:18789`), which runs a larger model with its own
-  tool stack and posts the result back to `/api/openclaw/response`.
-- **Cloud override** — when the "Cloud LLM" switch is ON, the whole tool
-  loop routes to an OpenAI-compatible cloud provider instead of local
-  Ollama (`server/app/cloud_llm.py`). Provider keys live only in
-  `server/runtime/cloud_providers.json` (hot-reloaded, never logged); the
-  switch always boots OFF.
+```
+voice / app / Round ─► PAL: STT, persona + time + memories + history, local-or-cloud
+                         │ POST /v1/chat/completions   model = pal-local | cloud:<provider>/<model>
+                         ▼
+                       Hermes (:8642, compose network only) ── tools ──► MCP servers
+                         │                                               ("pal" first: /agent-mcp)
+                         ▼
+                       PAL /api/agent-llm/v1 ─► vLLM (Qwen4-35B-A3B) | cloud provider
+```
 
-**Local backend: Ollama or vLLM** — the HA select *LLM Backend* switches the
-local model server for PAL's tool loop **and** OpenClaw's agent together.
-`vllm` runs `Qwen/Qwen3.8-27B-FP8` in `pal-vllm` (`llm/docker-compose.llm.yml`),
-started on demand by **`pal-llm-control`** (`llm-control/app.py`): it unloads
-Ollama's models, brings vLLM up, waits for `/health`, then repoints OpenClaw by
-editing `openclaw.json` (hot-applied). Switching back stops vLLM and restores
-OpenClaw's previous Ollama model. PAL keeps answering on the current backend
-until the new one is ready (`server/app/vllm_backend.py`); a vLLM error on a
-call falls back to Ollama. *LLM Context Size* and *LLM Concurrency* configure
-the active backend (vLLM fixes both at startup, so changing them restarts it).
-The controller drives the engine through its API socket + compose CLI, so it
-works under Docker or Podman.
+- **Local or cloud** — in order: a spoken choice (`engine_choice.py`:
+  "cloud, …" / "ask the cloud …" for one question, "switch to the cloud" /
+  "switch to local" for the rest of that device's conversation, until 5 quiet
+  minutes); the global **Cloud Override** switch; a PAL Round's "first N turns
+  in the cloud" (`round_cloud.py`); else local. The cloud model is HA's
+  "Cloud Model" select.
+- **Models through PAL** (`agent_llm.py`) — Hermes' one provider is PAL's
+  `/api/agent-llm/v1` proxy: `pal-local` → vLLM with thinking off,
+  `pal-local-think` → vLLM with thinking, `pal-cloud` / `cloud:<p>/<m>` → the
+  cloud provider with its key from `runtime/cloud_providers.json`. Hermes holds
+  no cloud keys. A failed cloud turn finishes on `pal-local` (Hermes'
+  `fallback_providers`).
+- **Tools** (`agent_mcp.py`) — `/agent-mcp/mcp` serves exactly the tools PAL's
+  own loop has (Home Assistant, web search, PAL's local tools) by proxying
+  PAL's MCP client, so tool calls still go through PAL's single dispatch point
+  (the intent guard sees them). Hermes' own terminal/file/browser/code
+  toolsets are off. More MCP servers are added on the **`/agent` page**
+  (`routes_agent.py`; LAN, and the app's Settings → PAL → Agent & tools),
+  stored in `runtime/hermes_mcp.json`; saving restarts Hermes via
+  `pal-llm-control`.
+- **Config** — PAL renders Hermes' `config.yaml` + `SOUL.md` into
+  `server/runtime/hermes` (= its `/opt/data`) at boot and on every page change
+  (`hermes_agent.py`). Shared secret: `HERMES_API_KEY` (PAL → Hermes, and
+  Hermes → PAL's proxy + tools).
+- **Fallback** — HA switch **Hermes Agent** off, Hermes unreachable, or an
+  empty answer → PAL's own tool loop answers the turn (direct vLLM / cloud).
+  The router model and OpenClaw are no longer used for PAL turns (OpenClaw
+  still runs its Telegram bot).
+
+**Local model** — `pal-vllm` (`llm/docker-compose.llm.yml`) serves
+`Qwen/Qwen4-35B-A3B-FP8` as `qwen4-35b-a3b` with a 1,048,576-token context
+(NVFP4 KV cache, MTP speculative decoding, its n-gram table kept on the GPU),
+started by **`pal-llm-control`** (`llm-control/app.py`). *LLM Context Size* and
+*LLM Concurrency* (HA) set its context and concurrency (vLLM fixes both at
+startup, so changing them restarts it).
 
 **Intent hints + guard** — tool-shaped phrases (show/hide the conversation
 log, start/cancel a timer, pair a device) are matched by `_INTENT_HINTS`
@@ -686,8 +706,10 @@ conversation-hass/
 │       ├── main.py                                 # FastAPI app, lifespan, AppState, dispatch helpers
 │       ├── routes_http.py / routes_ws.py           # REST + WebSocket route modules
 │       ├── audio_pipeline.py / transcriber.py / speaker_filter.py   # VAD + STT cadence + speaker filter
-│       ├── conversation.py                         # turn engine: router, intent hints+guard, tool loop
-│       ├── openclaw_client.py / cloud_llm.py       # agentic + cloud-override LLM paths
+│       ├── conversation.py                         # turn engine: local/cloud choice, intent hints+guard, Hermes turn, own tool loop
+│       ├── hermes_agent.py / agent_llm.py / agent_mcp.py  # Hermes client + config, its model proxy, its tools
+│       ├── engine_choice.py / routes_agent.py      # spoken local/cloud cues; the /agent settings page
+│       ├── openclaw_client.py / cloud_llm.py       # legacy agentic path + cloud transport
 │       ├── mcp_client.py / mcp_server.py / local_tools*.py          # MCP + in-process LocalTools
 │       ├── pairing.py                              # device pairing, tokens, push-register
 │       ├── conversation_log.py                     # postgres log (text + image thumbnails)

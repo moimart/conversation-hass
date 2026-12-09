@@ -35,6 +35,7 @@ the hub UI.
   - [`POST /api/command`](#post-apicommand)
   - [`POST /api/speak`](#post-apispeak)
   - [`GET /api/conversation/log`](#get-apiconversationlog)
+- [Agent (Hermes)](#agent-hermes)
 - [Voice notes](#voice-notes)
   - [`POST /api/satellite/note`](#post-apisatellitenote)
   - [`GET /api/notes`](#get-apinotes)
@@ -400,6 +401,34 @@ curl 'http://hal:8765/api/conversation/log?limit=50&before_id=1200'
 
 ---
 
+## Agent (Hermes)
+
+Every turn runs on the Hermes agent (see ARCHITECTURE.md). Its settings page
+and API: token-gated through the gateway (`agent` scope; watch tokens get 403),
+open on the LAN unless `HAL_REQUIRE_TOKEN` is set.
+
+| Route | |
+|---|---|
+| `GET /agent` | The settings page (themed like the kiosk; `?theme=<name>`, `?token=` when framed) |
+| `GET /api/agent/status` | `{hermes:{configured,enabled,online}, local:{model,context,backend}, cloud:{model,override}, servers:[…]}` |
+| `GET /api/agent/servers` | `{servers:[…]}` — `pal` (built in) first; header **values are never returned** (`headers:{name:""}`, `header_names`) |
+| `POST /api/agent/servers` | Add `{name, url, transport: "http"\|"sse", headers, include, exclude, enabled}` (URL servers only) → `{server, applied, error}`; Hermes restarts |
+| `PUT /api/agent/servers/{name}` | Update (same body; an empty header value keeps the stored one) |
+| `DELETE /api/agent/servers/{name}` | Remove |
+| `POST /api/agent/servers/test` | Connect and list tools: `{url, transport, headers[, name]}` (or `{name:"pal"}`) → `{ok, tools, error}` |
+
+Internal, never through the gateway, Bearer `HERMES_API_KEY`:
+
+- `GET /api/agent-llm/v1/models`, `POST /api/agent-llm/v1/chat/completions` —
+  the models Hermes uses: `pal-local`, `pal-local-think`, `pal-cloud`,
+  `cloud:<provider>/<model>` (OpenAI wire format, streaming passed through).
+- `/agent-mcp/mcp` — PAL's tools for Hermes (MCP streamable HTTP).
+
+**Local or cloud by voice:** "cloud, …" / "ask the cloud …" (one question),
+"switch to the cloud" / "switch to local" (that device's conversation).
+
+---
+
 ## Voice notes
 
 Satellites (phones, PAL Round) record a voice note and upload the raw audio;
@@ -479,8 +508,9 @@ Degraded: `{"rows": [], "has_more": false, "disabled": true}` without a DSN;
 
 ## Cloud LLM override
 
-Routes every turn (tool calls included) to a cloud OpenAI-compatible provider,
-skipping the router model and OpenClaw. Providers + API keys are configured
+Runs every turn (tool calls included) on the cloud model chosen in HA's
+"Cloud Model" select (through the Hermes agent when it is on, see
+[Agent](#agent-hermes)). Providers + API keys are configured
 server-side only (`server/runtime/cloud_providers.json`, hot-reloaded) — keys
 are **never accepted or returned** by these endpoints. The enabled switch
 always boots OFF after a server restart; the model choice persists.
