@@ -41,6 +41,13 @@ at the AI server directly.
 - **Idle photo frame**: after N minutes idle the phone asks the server to start
   its own ambient photo-frame (`src/overlay/photo-frame-idle.ts`); any input —
   or an incoming broadcast — dismisses it.
+- **Settings → PAL** (gear): theme and photo-frame overrides for this device,
+  its own voice, **Cloud LLM** (the global Cloud Override, shown when a cloud
+  provider is configured), the PAL Round's card (including its **Cloud AI**
+  turns), and **Agent & tools** — PAL's `/agent` page (the Hermes agent's status
+  and its MCP servers: add, test, turn on/off, remove) opened full-screen in an
+  iframe with this device's token and current theme. Saying *"ask the cloud
+  …"* or *"switch to the cloud"* works from the phone like on the hub.
 - **Pairing**: first run asks for the server URL + a 6-digit code. Ask PAL to
   pair (server `POST /api/pair/request`) → the code shows on the display →
   redeem it (`/api/pair/redeem`) for a device token, stored on-device. The token

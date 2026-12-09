@@ -424,8 +424,13 @@ Internal, never through the gateway, Bearer `HERMES_API_KEY`:
   `cloud:<provider>/<model>` (OpenAI wire format, streaming passed through).
 - `/agent-mcp/mcp` — PAL's tools for Hermes (MCP streamable HTTP).
 
-**Local or cloud by voice:** "cloud, …" / "ask the cloud …" (one question),
-"switch to the cloud" / "switch to local" (that device's conversation).
+**Local or cloud by voice:** "cloud, …" / "ask the cloud …" / "…, ask the
+cloud" (one question on the cloud model), "local, …" (one question on the
+local model, even with Cloud Override on), "switch to the cloud" / "switch to
+local" (that device's conversation, until 5 minutes without a turn; PAL only
+confirms, no model call). Works the same from `/api/command`, the hub, the
+apps and the PAL Round. Order of precedence: spoken choice → Cloud Override →
+a PAL Round's *Cloud AI* turns → local.
 
 ---
 

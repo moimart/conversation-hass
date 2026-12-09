@@ -1,5 +1,11 @@
 # PAL Hub — OpenClaw Channel Plugin
 
+> **Legacy.** PAL's turns now run on the Hermes agent (see
+> [ARCHITECTURE.md](../../ARCHITECTURE.md#the-agent-hermes-local-or-cloud)).
+> This plugin is only used while HA's *Hermes Agent* switch is off (or no
+> `HERMES_API_KEY` is set) and *OpenClaw* is on. Where it says Ollama below,
+> PAL's own tool loop (vLLM or Ollama) is the fallback today.
+
 Connects a [PAL voice assistant](../README.md) hub to OpenClaw as an
 alternative conversation engine. Voice commands captured by PAL are routed
 through an OpenClaw agent with full MCP tool access, and the agent's

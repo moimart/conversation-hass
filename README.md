@@ -1,6 +1,6 @@
 <h1 align="center">PAL — Local Voice Assistant for Home Assistant</h1>
 
-<p align="center"><em>A fully local, always-listening voice assistant with a personality, a face, and a memory.<br>No cloud. No subscriptions. Everything runs on your network.</em></p>
+<p align="center"><em>A local-first, always-listening voice assistant with a personality, a face, and a memory.<br>Everything runs on your network — a cloud model only when you ask for one.</em></p>
 
 <p align="center">
   <img src="docs/themes/sunset_animated.jpg" width="420" alt="PAL hub — Sunset Animated theme with golden-hour bokeh and looping in-orb state video">
@@ -13,6 +13,7 @@
 - 🎙️ **Listens continuously** through a USB speakerphone, transcribing every utterance in the room
 - 🗣️ **Talks back** in a voice you pick, through a Wyoming-protocol TTS service
 - 🏠 **Controls Home Assistant** via MCP tool-calling — switches, scenes, climate, media, all of it
+- 🤖 **Runs on an agent** — every turn runs on the [Hermes agent](#the-agent-local-or-cloud), on a local model (Qwen4-35B-A3B on vLLM, 1M-token context) or a cloud model; say *"ask the cloud …"* or *"switch to the cloud"* to pick per question or per device, and add more MCP servers (tools) from a themed settings page
 - 🧠 **Remembers** what you've told it (Shodh Hebbian long-term memory) so context survives across days
 - 👁️ **Shows itself** through a hub styled after fiction's iconic AIs — an animated eye and 17 switchable themes, including those with looping in-orb state videos that change with PAL's mood
 - 📸 **Displays cameras, images, and videos** inside the orb (HA snapshots, live WebRTC, RTSP, HLS playlists)
@@ -66,8 +67,41 @@ Seventeen built-in themes, switchable from the hub's picker, the LLM (`ui_set_th
 | **Verbatim announcement**         | `POST /api/speak` (or `text.<id>_speak`, or MQTT `hal/<id>/speak`) — PAL says the exact words you wrote, no LLM in the loop. |
 | **Companion app (satellite)**     | Pair an iOS/Android phone. Text or PTT voice runs in the shared conversation, but that turn's transcript, orb, reply, and voice route **only to your phone** — plus it receives household broadcasts. See [`mobile/`](./mobile/README.md). |
 | **Watch (wrist PTT)**             | Apple Watch or Pixel Watch: tap the orb, dictate, and PAL's reply lands back on your wrist — standalone via the gateway, least-privilege `watch`-scope token, hub stays quiet. Timer haptics + quick-launch (Tile / complication). See [`mobile/`](./mobile/README.md#watch-apps). |
+| **Local or cloud, by voice**      | Start with *"cloud, …"* / *"ask the cloud …"* (or end with *"…, ask the cloud"*) for one cloud answer; *"local, …"* forces the local model. *"Switch to the cloud"* / *"switch to local"* sets it for that device until 5 quiet minutes. See [the agent](#the-agent-local-or-cloud). |
 | **Follow-up window**              | After a turn ends, you have ~10 s to reply without repeating the wake word.                                                          |
 | **Always-on mode**                | Set `WAKE_WORD=` (empty) to process every transcribed line through the LLM.                                                           |
+
+---
+
+## The agent: local or cloud
+
+Every turn runs on the **[Hermes agent](https://github.com/NousResearch/hermes-agent)**
+(`pal-hermes` container). PAL still builds the turn — persona, time, long-term
+memories, the shared history — and decides **where** it runs; Hermes runs the
+model-and-tools loop and hands back the answer PAL speaks.
+
+- **Local** (default): Qwen4-35B-A3B on vLLM with a **1M-token context**,
+  thinking off for voice-speed answers — about 1–2 s for a turn that calls a
+  Home Assistant tool.
+- **Cloud**: any model from your `cloud_providers.json` (picked in HA's
+  *Cloud Model* select). Keys stay in PAL — Hermes reaches every model through
+  PAL's internal proxy and holds none.
+- **Who decides**, first match wins: a spoken cue (*"ask the cloud …"*, or
+  *"switch to the cloud"* for that device), then the **Cloud Override** switch,
+  then a PAL Round's own *Cloud AI* setting (off / first 1–20 questions /
+  always), else local.
+- **Tools**: PAL's whole tool set — Home Assistant, web search, PAL's own
+  (timers, display, cameras, intercom …) — plus any MCP server you add on the
+  **Agent & tools** page: `http://<ai-server-ip>:8765/agent` on the LAN, or
+  Settings → PAL → *Agent & tools* in the app (through the gateway it needs a
+  paired device's token). The page uses the kiosk themes; saving restarts the
+  agent with the new servers. Only URL (HTTP/SSE) servers can be added — never
+  programs to run on the server.
+- **Safety net**: if Hermes is down, returns nothing, or HA's *Hermes Agent*
+  switch is off, PAL's own tool loop answers instead. Hermes' built-in shell,
+  file, browser and code tools are disabled.
+
+Details: [`ARCHITECTURE.md`](./ARCHITECTURE.md#the-agent-hermes-local-or-cloud).
 
 ---
 
@@ -104,8 +138,8 @@ falls out naturally — the camera-less side sees video, the other sees the wave
   and shows the caller on its orb. It's a **native WebRTC endpoint** (`aiortc`
   inside the audio_streamer, which owns the speaker/mic) — a kiosk browser can't
   do full-duplex call audio on shared hardware.
-- 🗣️ **Voice-controlled** — "call X" / "hang up" fire reliably on either the
-  local or the agentic (OpenClaw) engine path.
+- 🗣️ **Voice-controlled** — "call X" / "hang up" fire reliably whichever
+  model answers (the intent guard calls the tool if the model doesn't).
 - 🌐 **LAN-direct, remote-capable** — on home Wi-Fi calls connect peer-to-peer
   with no relay; off-network they use a TURN server (e.g. Cloudflare TURN) set in
   `server/runtime/intercom_turn.json` (hot-reloaded). The server only relays
@@ -120,7 +154,8 @@ token-gated reverse proxy you can expose to the internet — paired phones then
 work from anywhere, while the AI server itself stays LAN-only:
 
 - It forwards **only** the satellite-capable routes (talk, conversation log,
-  server-voice TTS, camera MJPEG fallback, photo-frame, themes) and rejects
+  server-voice TTS, camera MJPEG fallback, photo-frame, themes, the agent
+  settings page) and rejects
   everything else — the home-control surface (pairing, announce, display,
   volume, MCP, MQTT) is never reachable from outside.
 - Every private route is authenticated **at the edge** by the device's pairing
@@ -188,9 +223,9 @@ never committed). Setup notes in `CLAUDE.md`; the build/install is in
 | [`API.md`](./API.md)                      | Full REST + WebSocket reference (PTT, command, speak, mute, volume, snapshots, themes; `/ws/{ptt,ui,audio}`)        |
 | [`MQTT.md`](./MQTT.md)                    | Every MQTT topic the bridge subscribes to or publishes; complete HA Discovery entity table; automation snippets    |
 | [`THEMES.md`](./THEMES.md)                | Plug-in theme authoring (CSS variable reference, `effect.js` API, manifest schema, hot-reload behaviour)            |
-| [`ARCHITECTURE.md`](./ARCHITECTURE.md)    | Node layout, pipeline + LLM routing (local/agentic/cloud), STT, PTT, orb camera/video, conversation log, timers, satellites + gateway, push notifications, project structure |
-| [`openclaw-channel/hal/`](./openclaw-channel/hal/README.md) | OpenClaw channel plugin — routes voice through an OpenClaw agent with full mcporter/MCP tool access, Ollama fallback |
-| `openclaw-skill/hal/SKILL.md`             | OpenClaw skill teaching the agent how to control PAL's hub via mcporter                                          |
+| [`ARCHITECTURE.md`](./ARCHITECTURE.md)    | Node layout, pipeline, the Hermes agent (local/cloud choice, model proxy, tools), STT, PTT, orb camera/video, conversation log, timers, satellites + gateway, push notifications, project structure |
+| [`openclaw-channel/hal/`](./openclaw-channel/hal/README.md) | *Legacy.* OpenClaw channel plugin — the agentic path before Hermes; skipped while the Hermes agent is on |
+| `openclaw-skill/hal/SKILL.md`             | *Legacy.* OpenClaw skill teaching an OpenClaw agent how to control PAL's hub via mcporter                          |
 | `desktop/`                                | Rust/GTK4 Wayland overlay for typing commands + hold-to-talk PTT from your Linux desktop                            |
 | [`mobile/`](./mobile/README.md)           | iOS + Android companion app (Capacitor) — pair a phone as a satellite for text/voice + household broadcasts          |
 
@@ -206,7 +241,7 @@ never committed). Setup notes in `CLAUDE.md`; the build/install is in
 |---------------------------------|------------------------------------------------------------------------------------------|
 | AI Server                       | Linux box with NVIDIA GPU, Docker + nvidia-container-toolkit                             |
 | Raspberry Pi                    | Pi 4/5 with Docker, USB speakerphone (e.g. Anker PowerConf S330)                         |
-| Ollama                          | Running on the AI server host with a tool-calling-capable model                          |
+| Local LLM                       | vLLM on the AI server's GPU (`llm/docker-compose.llm.yml`, started by `pal-llm-control`); default Qwen4-35B-A3B-FP8 with a 1M-token context needs ~88 GB of VRAM — set a smaller model/context in `llm/llm.env`. Ollama still works as the legacy backend |
 | Home Assistant                  | Running, with an MCP server exposed over HTTP(S)                                         |
 | Wyoming TTS                     | Any Wyoming-protocol TTS service (e.g. [wyoming-piper](https://github.com/rhasspy/wyoming-piper)) |
 | MQTT broker *(optional)*        | Mosquitto, EMQX, the HA Mosquitto add-on — anything Paho/aiomqtt can speak v3.1.1 to     |
@@ -231,7 +266,9 @@ docker compose -f docker-compose.server-ghcr.yml up -d
 docker compose -f docker-compose.server.yml up --build -d
 ```
 
-Brings up `hal-ai-server` (port **8765**), `hal-stt-service` (port **8770** — decoupled speech-to-text), `hal-shodh-memory` (port **3030**), and a `go2rtc` sidecar (host networking, port **1984**).
+Brings up `hal-ai-server` (port **8765**), `hal-stt-service` (port **8770** — decoupled speech-to-text), `hal-shodh-memory` (port **3030**), a `go2rtc` sidecar (host networking, port **1984**), the **Hermes agent** (`pal-hermes`, compose network only), `pal-llm-control` (starts/stops vLLM; vLLM itself comes up on the first turn or HA's *LLM Backend*), and the optional `hal-gateway` (**8766**).
+
+Set `HERMES_API_KEY` in `.env` (any long random string, e.g. `openssl rand -hex 32`) — without it the agent is off and PAL answers with its own tool loop. The agent's settings page is at `http://<ai-server-ip>:8765/agent`.
 
 ### 3. Start the Raspberry Pi
 
@@ -313,20 +350,39 @@ Tagged versions also published (`:0.10`, etc. — the previous stable is preserv
 | `STT_ENGINE`         | `whisper`                            | STT engine the **`stt-service`** loads: `whisper` or `nemotron`. (The AI server itself is pinned to `remote` in compose and calls the stt-service.) |
 | `STT_MODEL`          | (auto per engine)                    | Model for the stt-service engine — Whisper: `large-v3-turbo`; Nemotron: `nvidia/parakeet-tdt-0.6b-v2` |
 | `STT_REMOTE_URL`     | `http://stt-service:8770`            | Where the AI server reaches the decoupled STT service      |
-| `OLLAMA_HOST`        | `http://localhost:11434`             | Ollama API                                                 |
-| `OLLAMA_MODEL`       | `llama3.2`                           | LLM name (must support tool calling)                       |
-| `OLLAMA_NUM_CTX`     | `32768`                              | LLM context window in tokens                               |
-| `OLLAMA_NUM_PREDICT` | `512`                                | Max tokens per LLM response                                |
+| `LLM_BACKEND`        | `ollama`                             | Local model server: `vllm` (recommended) or `ollama` (legacy). Live in HA as *LLM Backend* |
+| `VLLM_URL`           | `http://host.docker.internal:8000`   | vLLM's OpenAI API, as the AI server reaches it             |
+| `VLLM_SERVED_NAME`   | `qwen4-35b-a3b`                      | The name vLLM serves the model under (`llm/llm.env`)       |
+| `VLLM_CONTEXT_MAX`   | `1048576`                            | Upper bound of HA's *LLM Context Size* on vLLM             |
+| `LLM_CONTROL_URL`    | `http://llm-control:8790`            | `pal-llm-control` (starts/stops vLLM, restarts Hermes)     |
+| `OLLAMA_HOST`        | `http://localhost:11434`             | Ollama API (legacy backend)                                |
+| `OLLAMA_MODEL`       | `llama3.2`                           | Ollama model name (must support tool calling)              |
+| `OLLAMA_NUM_CTX`     | `32768`                              | Context window in tokens (HA *LLM Context Size*; also vLLM's `--max-model-len`) |
+| `OLLAMA_NUM_PREDICT` | `512`                                | Max tokens per answer on PAL's own tool loop               |
 | `WYOMING_TTS_HOST`   | `localhost`                          | Wyoming TTS host                                           |
 | `WYOMING_TTS_PORT`   | `10200`                              | Wyoming TTS port                                           |
 | `WYOMING_TTS_VOICE`  | (server default)                     | Voice name; empty = service default                        |
 | `SYSTEM_PROMPT_FILE` | `/app/system_prompt.txt`             | LLM system prompt path inside the container                |
 
-#### Cloud LLM override (optional)
+#### The agent (Hermes)
 
-A **Cloud Override** switch (HA / `POST /api/cloud_llm`) routes the entire
-tool loop to a cloud OpenAI-compatible provider — skipping the router model
-and OpenClaw. **It always boots OFF after a restart** (cloud spend requires a
+| Variable                | Default              | Description                                                          |
+|-------------------------|----------------------|----------------------------------------------------------------------|
+| `HERMES_API_KEY`        | (empty)              | Shared secret PAL ⇄ Hermes. **Empty = agent off** (PAL's own tool loop answers) |
+| `HERMES_URL`            | `http://hermes:8642` | Hermes' API server on the compose network                            |
+| `HERMES_ENABLED`        | `true`               | Initial state of HA's *Hermes Agent* switch                          |
+| `HERMES_CONTEXT_LENGTH` | `1048576`            | Context length Hermes is told the local model has                    |
+| `HERMES_PAL_URL`        | `http://ai-server:8765` | How Hermes reaches PAL (its model proxy + tools)                  |
+| `HERMES_TAG`            | `v1.0.0`             | `nousresearch/hermes-agent` image tag                                |
+
+#### Cloud models (optional)
+
+A cloud model answers a turn when you ask for it by voice (*"ask the
+cloud …"*, *"switch to the cloud"*), when a device's own cloud setting says so
+(a PAL Round's *Cloud AI* turns, set on the Round or its card in the app), or for every turn while
+the **Cloud Override** switch (HA / `POST /api/cloud_llm`) is on. With the agent
+on, the cloud model runs inside Hermes with the same tools; with it off, PAL's
+own tool loop calls the provider directly. **Cloud Override always boots OFF after a restart** (cloud spend requires a
 deliberate flip); the chosen model persists. Providers + API keys live ONLY in
 a hot-reloadable secrets file `server/runtime/cloud_providers.json` (gitignored
 — keys never appear on MQTT, in logs, or in API responses):
@@ -357,11 +413,13 @@ layer). Editing the file needs **no restart** (mtime hot-reload). Env fallback:
 | `MEMORY_USER_ID`   | `hal-default`                        | User ID for memory isolation                      |
 | `MEMORY_API_KEY`   | —                                    | Shodh API key (if your instance requires auth)    |
 
-### OpenClaw (optional agentic backend)
+### OpenClaw (legacy agentic backend)
+
+Only used while the Hermes agent is off.
 
 | Variable                | Default              | Description                                                          |
 |-------------------------|----------------------|----------------------------------------------------------------------|
-| `OPENCLAW_ENABLED`      | `false`              | Enable OpenClaw as conversation engine (falls back to Ollama on error) |
+| `OPENCLAW_ENABLED`      | `false`              | Enable OpenClaw as conversation engine (falls back to PAL's own loop on error) |
 | `OPENCLAW_GATEWAY_URL`  | (empty)              | Gateway URL, e.g. `http://gateway-host:18789`                        |
 | `OPENCLAW_WORKSPACE`    | (empty)              | Workspace name on the gateway                                        |
 
@@ -525,7 +583,10 @@ stay server-side in `server/runtime/cloud_providers.json` (hot-reloaded, never
 sent to the app, MQTT, or the conversation log). The **Cloud LLM override boots
 OFF after every restart** so a cloud bill is never an accident. The conversation
 log stores a device's friendly name as the origin of a turn — **never** its
-token.
+token. `HERMES_API_KEY` (in `.env`) guards the agent's internal model proxy
+(`/api/agent-llm`) and tool endpoint (`/agent-mcp`); neither is ever forwarded
+by the gateway. The Agent & tools page stores added MCP servers' headers (API
+keys) in `server/runtime/hermes_mcp.json` (0600) and never shows them again.
 
 ---
 

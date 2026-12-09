@@ -7,7 +7,7 @@ metadata.openclaw.requires.config: ["HAL_SERVER_URL"]
 
 # PAL Voice Assistant Control
 
-You can control a self-hosted PAL voice assistant via its REST API. PAL is a 2001-style voice assistant that listens through a Raspberry Pi, runs Whisper STT + a local LLM (Ollama) with Home Assistant MCP tools, and replies through a Wyoming-protocol TTS service. The Raspberry Pi also serves a glowing-eye web UI showing live transcription and the assistant's state.
+You can control a self-hosted PAL voice assistant via its REST API. PAL is a 2001-style voice assistant that listens through a Raspberry Pi, runs Whisper STT + an agent (Hermes, on a local vLLM model or a cloud model) with Home Assistant MCP tools, and replies through a Wyoming-protocol TTS service. The Raspberry Pi also serves a glowing-eye web UI showing live transcription and the assistant's state.
 
 The base URL of the AI server is exposed as `$HAL_SERVER_URL` (set in OpenClaw config). All requests use JSON.
 

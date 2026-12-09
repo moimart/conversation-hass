@@ -26,7 +26,11 @@ sends by itself when you pause). The audio goes to
 PAL's speech-to-text (`/api/satellite/stt`), the text to `/api/command`, and the
 reply comes back over the device's `/ws/ui` socket: state, text, and the spoken
 reply (`tts_play` → `/api/satellite/tts?rate=16000`). Announcements, finished
-timers and the per-device voice all work as on the phones.
+timers and the per-device voice all work as on the phones. The turn runs on
+PAL's agent like every other device's; the **Cloud AI** setting decides local
+or cloud, and spoken cues override it — *"ask the cloud …"* for one question,
+*"switch to the cloud"* / *"switch to local"* for this Round until 5 quiet
+minutes. All of that is server-side: no firmware change involved.
 
 **Voice notes:** press the top button (PWR). Two
 blips, and the box shows "● Recording note 0:12". Talk as long as you like (10 min

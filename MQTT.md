@@ -80,8 +80,12 @@ hal/<device_id>/
     ├── theme_night/{state,set}
     ├── orb/{state,set}
     ├── tts_voice/{state,set}
+    ├── hermes_enabled/{state,set}            ON|OFF
+    ├── cloud_llm_enabled/{state,set}         ON|OFF (never persisted)
+    ├── cloud_llm_model/{state,set}
     ├── ollama_model/{state,set}
     ├── llm_backend/{state,set}
+    ├── num_ctx/{state,set}
     ├── llm_concurrency/{state,set}
     ├── wake_word/{state,set}
     ├── auto_theme/{state,set}                ON|OFF
@@ -211,8 +215,9 @@ Each key has a `<state>` topic the bridge publishes to (retained) and a
 | `theme_night`            | `<base>/config/theme_night/{state,set}`            | theme name | must be a valid theme |
 | `orb`                    | `<base>/config/orb/{state,set}`                    | orb name | `default` (the theme's orb) or a custom orb's name (case-insensitive); unknown names are rejected |
 | `tts_voice`              | `<base>/config/tts_voice/{state,set}`              | voice name | must be one Wyoming advertised |
-| `ollama_model`           | `<base>/config/ollama_model/{state,set}`           | model name | must be installed in Ollama |
-| `llm_backend`            | `<base>/config/llm_backend/{state,set}`            | `ollama` \| `vllm` | switches PAL's tool loop AND OpenClaw; vLLM starts on demand (first start downloads the model), state reported by `llm_backend_status` |
+| `ollama_model`           | `<base>/config/ollama_model/{state,set}`           | model name | must be installed in Ollama (legacy backend) |
+| `llm_backend`            | `<base>/config/llm_backend/{state,set}`            | `ollama` \| `vllm` | the local model the agent (`pal-local`), PAL's own loop and OpenClaw use; vLLM starts on demand (first start downloads the model), state reported by `llm_backend_status` |
+| `num_ctx`                | `<base>/config/num_ctx/{state,set}`                | tokens (number) | *LLM Context Size*; on vLLM its `--max-model-len` (max `VLLM_CONTEXT_MAX`, 1,048,576 for Qwen4) — changing it restarts vLLM |
 | `llm_concurrency`        | `<base>/config/llm_concurrency/{state,set}`        | 1–16 | vLLM `--max-num-seqs` / Ollama `OLLAMA_NUM_PARALLEL`; restarts the active backend |
 | `wake_word`              | `<base>/config/wake_word/{state,set}`              | text       | lowercased on the server |
 | `auto_theme`             | `<base>/config/auto_theme/{state,set}`             | `ON`/`OFF` | enables sun-based theme swap |
@@ -242,7 +247,9 @@ PAL writes to these. HA (or anything else subscribed) reads.
 | `<base>/last_response`      | text (≤ 250 chars)   | Truncated for HA's 255-char sensor cap. |
 | `<base>/last_response/attrs`| JSON `{"full_text": "...", "ts": "..."}` | Full text + ISO timestamp. |
 | `<base>/snapshot`           | binary `image/jpeg`  | Latest hub snapshot (camera entity). |
-| `<base>/task_metrics`       | JSON (11 fields, see below) | Per-task timing diagnostics. |
+| `<base>/task_metrics`       | JSON (12 fields, see below) | Per-task timing diagnostics. |
+| `<base>/conversation_engine` | `hermes` / `vllm` / `cloud` / `openclaw` / `ollama` | Which engine answered the last turn (`hermes` = the agent, local or cloud model); attributes `{engine, model, duration_s}` on `…/attrs`. |
+| `<base>/context_usage`      | percent              | See *Context Usage* below; attributes on `…/attrs`. |
 | `<base>/config/<key>/state` | per-key (see table above) | Mirrors persisted runtime config. |
 
 ### `task_metrics` payload
@@ -253,6 +260,7 @@ HA diagnostic sensor via `value_template`.
 ```json
 {
   "task_total_s":     2.41,
+  "route_s":          0.0,
   "llm_total_s":      1.83,
   "tools_total_s":    0.12,
   "memory_recall_s":  0.05,
@@ -262,9 +270,23 @@ HA diagnostic sensor via `value_template`.
   "gen_n":            72,
   "gen_tps":          41.5,
   "prompt_tps":       2103.2,
-  "model":            "gemma4:e4b"
+  "model":            "hermes:pal-local"
 }
 ```
+
+`model` is `hermes:pal-local` or `hermes:cloud:<provider>/<model>` for agent
+turns, `vllm/<served-name>` / a cloud `provider/model` / an Ollama model for
+PAL's own loop, `openclaw` for legacy OpenClaw turns.
+
+**On agent (Hermes) turns** the numbers come from the model calls PAL's
+agent-llm proxy saw during the turn: `rounds` = model calls, `llm_total_s` =
+their summed time, `tools_total_s` = the rest of the agent's time (tool calls
+and its own overhead), `gen_n` = tokens generated, `gen_tps` = generation
+speed after the first token, `prompt_tps` = only the prompt growth since the
+previous call over the time to the first token (vLLM's prefix cache holds the
+rest of the prompt, so the whole prompt would read as hundreds of thousands
+of tokens/s). Cloud streams carry no usage, so cloud turns show times and
+rounds but 0 tokens.
 
 ---
 
@@ -281,7 +303,8 @@ the theme catalog / voice list / model list changes.
 | **State**                     | `state`                  | `idle/listening/processing/speaking`           |
 | **Last Response**             | `last_response`          | text (≤ 250 chars); full text in attributes    |
 | **Active Timers**             | `active_timers`          | count of running voice timers; per-timer `{name, remaining_s, ends_at}` in attributes |
-| **Context Usage**             | `context_usage`          | % of `num_ctx` PAL's rolling context uses (est.); attributes: history_messages, est_tokens, summary_chars, compactions, last_compaction |
+| **Context Usage**             | `context_usage`          | % of `num_ctx` in use. Agent turns: the real prompt size of the last model call (system + history + tool definitions — ~85k tokens with ~110 tools); otherwise an estimate of PAL's rolling context. Attributes: history_messages, est_tokens, summary_chars, compactions, last_compaction |
+| **Conversation Engine**       | `conversation_engine`    | `hermes` / `vllm` / `cloud` / `openclaw` / `ollama`, diagnostic |
 | **Last Task Duration**        | `task_metrics.task_total_s` | seconds, diagnostic                          |
 | **Last LLM Duration**         | `task_metrics.llm_total_s`  | seconds, diagnostic                          |
 | **Last Tools Duration**       | `task_metrics.tools_total_s` | seconds, diagnostic                         |
@@ -300,6 +323,8 @@ the theme catalog / voice list / model list changes.
 |---------------------------------|--------|------|-------|
 | **Volume**                      | 0-100  | %    | TTS volume |
 | **Calendar Dismiss Seconds**    | 5-600  | s    | Config; default 30 |
+| **LLM Context Size**            | 2048–`VLLM_CONTEXT_MAX` | tok | Config; vLLM restarts to apply |
+| **LLM Concurrency**             | 1-16   |      | Config; max concurrent requests for the active backend |
 
 ### Switch
 
@@ -308,6 +333,9 @@ the theme catalog / voice list / model list changes.
 | **Mute**              | RPi mic |
 | **Auto Day/Night Theme** | Config; sun-based theme swap |
 | **Start Muted**       | Config; mic boots muted |
+| **Hermes Agent**      | Config; every turn runs on the Hermes agent (default ON); OFF = PAL's own tool loop |
+| **Cloud Override**    | Config; every turn on the cloud model; always boots OFF |
+| **Router Model Enabled**, **OpenClaw** | Config; legacy engines, unused while Hermes Agent is ON |
 
 ### Select
 
@@ -318,9 +346,10 @@ the theme catalog / voice list / model list changes.
 | **Night Theme**| Config; same options as Theme |
 | **Orb**        | Config; `default` + every custom orb created on a satellite (options refresh when orbs are added/removed) |
 | **TTS Voice**  | Config; voices Wyoming announces |
-| **Ollama Model** | Config; models Ollama has installed |
+| **Cloud Model** | Config; `provider/model-id` from every provider in `cloud_providers.json` |
+| **Ollama Model** | Config; models Ollama has installed (legacy backend) |
 | **LLM Backend** | Config; `ollama` or `vllm` (Qwen4-35B-A3B-FP8, 1M context) — the local model |
-| **LLM Concurrency** | Config; max concurrent requests for the active backend |
+| **Router Model** | Config; legacy, unused while Hermes Agent is ON |
 | **LLM Backend Status** | Diagnostic sensor: `ready` / `starting` / `stopping` / `error` (+ `detail` attribute) |
 
 ### Text

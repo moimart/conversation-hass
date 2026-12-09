@@ -247,6 +247,14 @@ See `themes/matrix/effect.js` for a complete production-quality animation (digit
 
 The hub caches no theme assets — every CSS/JS file is served with `Cache-Control: no-cache`. Edit `theme.css`, refresh the hub, your changes appear.
 
+### Other pages that use your theme
+
+The agent settings page (`/agent`, see ARCHITECTURE.md → *The agent*) loads
+the active theme's `theme.css` with `body.theme-<name>` and styles itself from
+`--bg`, `--surface`, `--border`, `--text`, `--text-dim`, `--accent`,
+`--accent-rgb` and `--success` — define those and the page matches your hub.
+It skips `effect.js` and the orb.
+
 ### What survives a theme uninstall
 
 If you remove your theme's directory while it's the active theme on a hub, the next `themes_changed` event will trigger a fallback to `dark` on every hub.

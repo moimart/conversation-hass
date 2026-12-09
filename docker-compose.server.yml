@@ -13,6 +13,8 @@ services:
       - HA_TOKEN=${HA_TOKEN:-}
       - LLM_CONTROL_URL=${LLM_CONTROL_URL:-http://llm-control:8790}
       - VLLM_URL=${VLLM_URL:-http://host.docker.internal:8000}
+      - LLM_BACKEND=${LLM_BACKEND:-ollama}
+      - VLLM_CONTEXT_MAX=${VLLM_CONTEXT_MAX:-1048576}
       - WAKE_WORD=${WAKE_WORD-hey hal}
       - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
       - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2}

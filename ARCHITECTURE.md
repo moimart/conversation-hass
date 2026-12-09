@@ -66,8 +66,8 @@ and [`MQTT.md`](./MQTT.md). For theme authoring see
 │  │  ┌────────────────────────┐  │              │  │  └─┬────────────┬───┬────┘  │    │  │
 │  │  │   Sendspin sidecar     │  │              │  │    │            │   │       │    │  │
 │  │  │   (Music Assistant     │  │              │  │  ┌─▼─────┐ ┌───▼───▼────┐  │    │  │
-│  │  │    multi-room player)  │  │              │  │  │Ollama │ │ Wyoming    │  │    │  │
-│  │  │   + Pulse role-ducking │  │              │  │  │LLM    │ │ TTS        │  │    │  │
+│  │  │    multi-room player)  │  │              │  │  │Hermes │ │ Wyoming    │  │    │  │
+│  │  │   + Pulse role-ducking │  │              │  │  │agent  │ │ TTS        │  │    │  │
 │  │  └────────────────────────┘  │              │  │  │(tools)│ └────────────┘  │    │  │
 │  │                              │              │  │  └───┬───┘                 │    │  │
 │  └──────────────────────────────┘              │  │      │ MCP + LocalTools    │    │  │
@@ -155,16 +155,21 @@ to:
      and runs the LLM on whatever was captured. See
      [Push-to-Talk](#push-to-talk) below.
 
-5. **LLM with multi-MCP tool calling** — The user's command goes to
-   Ollama (configurable context window, defaults to 32k) with tool
-   definitions discovered at startup from one or more MCP servers
-   (typically Home Assistant, plus a built-in `LocalTools` server
-   that exposes `ui_set_theme`, `audio_set_volume`,
-   `audio_toggle_mute`, `get_sun_times`, `speak_verbatim`,
-   `show_camera`, `show_image`, `stream_camera`, `stream_rtsp`,
-   `play_video`, `stop_streaming`, `show_calendar`, `hide_calendar`).
-   The LLM searches for entities by friendly name, then calls HA
-   services with the correct entity IDs. The system prompt lives in
+5. **The agent, with multi-MCP tool calling** — PAL picks where the
+   turn runs (local model or cloud, see
+   [the agent](#the-agent-hermes-local-or-cloud)) and sends persona,
+   time, memories and history to the **Hermes agent**, which runs the
+   model-and-tools loop. The tools are discovered at startup from one
+   or more MCP servers (typically Home Assistant and web search, plus
+   PAL's built-in `LocalTools` server: `ui_set_theme`,
+   `audio_set_volume`, `audio_toggle_mute`, `get_sun_times`,
+   `speak_verbatim`, `show_camera`, `show_image`, `stream_camera`,
+   `stream_rtsp`, `play_video`, `stop_streaming`, `show_calendar`,
+   timers, intercom, …), plus any server added on the agent's settings
+   page. The model searches for entities by friendly name, then calls
+   HA services with the correct entity IDs. With the agent off or
+   down, PAL's own tool loop does the same directly against vLLM /
+   Ollama / the cloud model. The system prompt lives in
    `server/system_prompt.txt` — edit it to customise PAL's
    personality.
 
@@ -182,7 +187,7 @@ to:
 
 8. **Web UI with themes** — A modern glowing-eye interface
    with metallic bezel ring, animated eye, live transcription, AI
-   responses, and state indicators. Fourteen themes spanning the
+   responses, and state indicators. Seventeen themes spanning the
    AI-pantheon (`dark`/`sal`/`glados`/`mother`/`joi`/`kitt`/
    `cyberpunk`/`matrix`) and ambient aesthetics
    (`birch`/`odyssey`/`japandi`/`forest`/`sunset`/`material_you`);
@@ -232,11 +237,15 @@ voice / app / Round ─► PAL: STT, persona + time + memories + history, local-
 ```
 
 - **Local or cloud** — in order: a spoken choice (`engine_choice.py`:
-  "cloud, …" / "ask the cloud …" for one question, "switch to the cloud" /
-  "switch to local" for the rest of that device's conversation, until 5 quiet
-  minutes); the global **Cloud Override** switch; a PAL Round's "first N turns
-  in the cloud" (`round_cloud.py`); else local. The cloud model is HA's
-  "Cloud Model" select.
+  "cloud, …" / "ask the cloud …" / "…, ask the cloud" for one question,
+  "local, …" to force local; "switch to the cloud" / "switch to local" for
+  the rest of that device's conversation, until 5 quiet minutes — PAL
+  confirms without calling a model); the global **Cloud Override** switch; a
+  PAL Round's own *Cloud AI* setting (off / first 1–20 questions / always,
+  `round_cloud.py`; set on the Round or its card in the phone app); else
+  local. The cloud model is HA's
+  "Cloud Model" select. A spoken cloud choice works even when a Round's
+  budget is used up; a spoken local choice beats Cloud Override.
 - **Models through PAL** (`agent_llm.py`) — Hermes' one provider is PAL's
   `/api/agent-llm/v1` proxy: `pal-local` → vLLM with thinking off,
   `pal-local-think` → vLLM with thinking, `pal-cloud` / `cloud:<p>/<m>` → the
@@ -257,8 +266,20 @@ voice / app / Round ─► PAL: STT, persona + time + memories + history, local-
   Hermes → PAL's proxy + tools).
 - **Fallback** — HA switch **Hermes Agent** off, Hermes unreachable, or an
   empty answer → PAL's own tool loop answers the turn (direct vLLM / cloud).
-  The router model and OpenClaw are no longer used for PAL turns (OpenClaw
-  still runs its Telegram bot).
+  The router model and OpenClaw are no longer used for PAL turns while the
+  agent is on (OpenClaw can keep running for its own channels, e.g. Telegram;
+  `pal-llm-control` keeps it pointed at the same vLLM model).
+- **Diagnostics** — the HA LLM sensors describe the agent's turn: the proxy
+  records every model call (time, time to first token, tokens; vLLM streams
+  are asked for usage), and PAL sums the calls of the turn into *LLM Rounds*,
+  *LLM Duration* (model time), *Tools Duration* (the rest of the agent's
+  time), *Generation Speed* and *Prompt Eval Speed* (only the prompt growth
+  since the previous call — vLLM's prefix cache holds the rest).
+  *Conversation Engine* reads `hermes`, *Last Model* `hermes:pal-local` or
+  `hermes:cloud:<provider>/<model>`, and *Context Usage* is the real prompt
+  size of the last call against the context window. That prompt is ~85k
+  tokens with ~110 tools, almost all of it tool definitions; the prefix
+  cache makes later calls cheap (~0.1 s to the first token).
 
 **Local model** — `pal-vllm` (`llm/docker-compose.llm.yml`) serves
 `Qwen/Qwen4-35B-A3B-FP8` as `qwen4-35b-a3b` with a 1,048,576-token context
@@ -614,11 +635,21 @@ bootstrap.
 | `theme_night`                | string      | `THEME_NIGHT`           | select |
 | `tts_voice`                  | string      | `WYOMING_TTS_VOICE`     | select (voices from Wyoming) |
 | `wake_word`                  | string      | `WAKE_WORD`             | text |
-| `ollama_model`               | string      | `OLLAMA_MODEL`          | select (models from Ollama `/api/tags`) |
+| `llm_backend`                | `vllm`\|`ollama` | `LLM_BACKEND`     | select *LLM Backend* (starts/stops vLLM via `pal-llm-control`) |
+| `num_ctx`                    | int         | `OLLAMA_NUM_CTX`        | number *LLM Context Size* (vLLM: up to `VLLM_CONTEXT_MAX`, restarts vLLM) |
+| `hermes_enabled`             | bool        | `HERMES_ENABLED` (true) | switch *Hermes Agent* |
+| `cloud_llm_model`            | string      | `CLOUD_LLM_MODEL`       | select *Cloud Model* (`provider/model-id`) |
+| `ollama_model`               | string      | `OLLAMA_MODEL`          | select (models from Ollama `/api/tags`; legacy backend) |
+| `router_enabled`, `router_model` | bool, string | `ROUTER_ENABLED`, `ROUTER_MODEL` | switch + select (legacy: unused while the agent is on) |
+| `openclaw_enabled`, `openclaw_gateway_url`, `openclaw_workspace` | bool, string | `OPENCLAW_*` | switch + text (legacy: unused while the agent is on) |
 | `auto_theme`                 | bool        | `AUTO_THEME`            | switch |
 | `start_muted`                | bool        | `START_MUTED`           | switch |
 | `calendar_default_source`    | string      | `CALENDAR_DEFAULT_SOURCE` | text |
 | `calendar_dismiss_seconds`   | int (5-600) | `CALENDAR_DISMISS_SECONDS` (30) | number |
+
+This is a selection; the full list (photo frame, display, timers, weather,
+intercom, …) is in `server/app/runtime_config.py` and every entity is in
+[`MQTT.md`](./MQTT.md).
 
 Changing any control from HA writes the file atomically, applies the
 change live (theme reapplied if currently visible, TTS voice on the
@@ -701,14 +732,17 @@ conversation-hass/
 │   ├── runtime/                                    # gitignored live config + secrets
 │   │   ├── config.json                             #   HA-editable live runtime config
 │   │   ├── cloud_providers.json                    #   cloud-LLM keys (chmod 600, hot-reloaded)
-│   │   └── push_providers.json                     #   APNs .p8 + FCM service account (chmod 600)
+│   │   ├── push_providers.json                     #   APNs .p8 + FCM service account (chmod 600)
+│   │   ├── hermes_mcp.json                         #   MCP servers added on the /agent page (0600)
+│   │   └── hermes/                                 #   the Hermes agent's home: config.yaml + SOUL.md rendered by PAL
 │   └── app/
 │       ├── main.py                                 # FastAPI app, lifespan, AppState, dispatch helpers
 │       ├── routes_http.py / routes_ws.py           # REST + WebSocket route modules
 │       ├── audio_pipeline.py / transcriber.py / speaker_filter.py   # VAD + STT cadence + speaker filter
 │       ├── conversation.py                         # turn engine: local/cloud choice, intent hints+guard, Hermes turn, own tool loop
 │       ├── hermes_agent.py / agent_llm.py / agent_mcp.py  # Hermes client + config, its model proxy, its tools
-│       ├── engine_choice.py / routes_agent.py      # spoken local/cloud cues; the /agent settings page
+│       ├── engine_choice.py / routes_agent.py      # spoken local/cloud cues; the /agent settings page (+ agent_page.html)
+│       ├── round_cloud.py / vllm_backend.py        # per-device cloud turns; PAL's own vLLM client
 │       ├── openclaw_client.py / cloud_llm.py       # legacy agentic path + cloud transport
 │       ├── mcp_client.py / mcp_server.py / local_tools*.py          # MCP + in-process LocalTools
 │       ├── pairing.py                              # device pairing, tokens, push-register
@@ -722,6 +756,9 @@ conversation-hass/
 │       └── runtime_config.py, themes.py, tts.py, ha_ws.py
 │
 ├── stt-service/                                    # decoupled ASR microservice (own GPU container)
+├── llm/                                            # vLLM compose (pal-vllm) + llm.env.example (model, context, parsers)
+├── llm-control/                                    # pal-llm-control: starts/stops vLLM, restarts Hermes, keeps OpenClaw's model in sync
+│
 │
 ├── gateway/                                        # internet-facing satellite reverse proxy (hal-gateway)
 │   └── gateway.py                                  #   default-DENY allowlist + edge auth subrequest
@@ -740,13 +777,15 @@ conversation-hass/
 │   ├── wear/                                       # native Kotlin/Compose Pixel Watch app (separate gradle)
 │   └── scripts/                                    # build.mjs + sync-web.mjs (copies rpi/web → www)
 │
+├── firmware/pal-round/                              # ESP32-S3 round-display satellite (ESP-IDF + LVGL)
+├── demo/  docker-compose.demo.yml                  # throwaway public demo instance (App Store review)
 ├── desktop/                                        # Rust/GTK4 desktop command app
-├── openclaw-skill/  openclaw-channel/              # OpenClaw skill + channel integration
+├── openclaw-skill/  openclaw-channel/              # legacy OpenClaw skill + channel integration
 ├── docs/themes/                                    # README screenshot gallery
 │
-└── tests/                                          # pytest suite (~38 files, mocked, no GPU) — incl.
+└── tests/                                          # pytest suite (~60 files, mocked, no GPU) — incl.
                                                     #   test_pairing, test_gateway, test_timers, test_push,
-                                                    #   test_conversation_log, test_log_images, …
+                                                    #   test_hermes_agent, test_engine_choice, …
 ```
 
 ---
