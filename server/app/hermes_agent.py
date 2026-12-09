@@ -179,11 +179,11 @@ def render_config(servers: list[dict], *, pal_base: str, key: str,
     if context_length:
         model["context_length"] = int(context_length)
     mcp: dict = {PAL_SERVER: {"url": f"{pal_base}/mcp/sse", "transport": "sse",
-                              "timeout": 120, "connect_timeout": 30}}
+                              "timeout": 120}}
     for s in servers:
         if not s.get("enabled", True):
             continue
-        entry: dict = {"url": s["url"], "timeout": 120, "connect_timeout": 30}
+        entry: dict = {"url": s["url"], "timeout": 120}
         if s.get("transport") == "sse":
             entry["transport"] = "sse"
         if s.get("headers"):

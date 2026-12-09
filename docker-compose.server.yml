@@ -56,6 +56,7 @@ services:
       - HERMES_URL=${HERMES_URL:-http://hermes:8642}
       - HERMES_API_KEY=${HERMES_API_KEY:-}
       - VLLM_SERVED_NAME=${VLLM_SERVED_NAME:-qwen4-35b-a3b}
+      - HERMES_CONTEXT_LENGTH=${HERMES_CONTEXT_LENGTH:-1048576}
       # Persistent conversation log. Empty password disables the feature
       # cleanly (the server degrades to warn+drop).
       - CONVERSATION_LOG_DSN=${CONVERSATION_LOG_DSN:-postgresql://hal:${POSTGRES_PASSWORD:-}@postgres:5432/hal}
@@ -191,11 +192,16 @@ services:
     container_name: pal-hermes
     restart: unless-stopped
     command: ["gateway", "run"]
+    # Hermes runs as its "hermes" user (uid 10000); map it to the host user
+    # (rootless Podman) so the ai-server — whose root is that same host user —
+    # can keep rendering config.yaml into the shared folder.
+    userns_mode: "keep-id:uid=10000,gid=10000"
     environment:
-      # Run as the container's root = the host user under rootless Podman, so
-      # the ai-server and Hermes share server/runtime/hermes.
-      - HERMES_UID=0
-      - HERMES_GID=0
+      # The API server key PAL uses (else Hermes generates its own).
+      - API_SERVER_ENABLED=true
+      - API_SERVER_KEY=${HERMES_API_KEY:-}
+      - API_SERVER_HOST=0.0.0.0
+      - API_SERVER_PORT=8642
     volumes:
       - ./server/runtime/hermes:/opt/data
     depends_on:
