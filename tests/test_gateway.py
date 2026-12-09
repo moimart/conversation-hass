@@ -212,6 +212,26 @@ async def test_round_pages_setup_allowed_with_token(client):
 
 
 @pytest.mark.asyncio
+async def test_agent_page_routes_token_gated(client):
+    """The agent settings page (/agent + /api/agent/*) needs a token remotely;
+    the page itself takes ?token= (it is opened in a frame)."""
+    cl, state = client
+    assert (await cl.get("/agent")).status == 401
+    assert (await cl.get(f"/agent?token={GOOD}")).status == 200
+    for path in ("/api/agent/status", "/api/agent/servers"):
+        assert (await cl.get(path)).status == 401
+        assert (await cl.get(path, headers=_auth())).status == 200
+    assert (await cl.post("/api/agent/servers", headers=_auth())).status == 200
+    assert (await cl.post("/api/agent/servers/test", headers=_auth())).status == 200
+    assert (await cl.put("/api/agent/servers/github", headers=_auth())).status == 200
+    assert (await cl.delete("/api/agent/servers/github", headers=_auth())).status == 200
+    assert (await cl.delete("/api/agent/servers/github")).status == 401
+    assert (await cl.put("/api/agent/servers/../x", headers=_auth())).status == 404
+    # the agent's model proxy is never reachable through the gateway
+    assert (await cl.post("/api/agent-llm/v1/chat/completions", headers=_auth())).status == 404
+
+
+@pytest.mark.asyncio
 async def test_native_device_routes_token_gated(client):
     """PAL Round (ESP32 firmware) reaches its device routes through the gateway."""
     cl, state = client

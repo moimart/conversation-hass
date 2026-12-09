@@ -407,10 +407,14 @@ async def wire(state, bridge) -> None:
         state.conversation.ollama_model
         if state.conversation is not None else ""
     )
-    ctx_max = await _fetch_ollama_context_length(
-        os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
-        current_model,
-    )
+    if (state.runtime_config.get("llm_backend", "ollama") or "ollama") == "vllm":
+        # vLLM: the ceiling is what the served model can take (Qwen4: 1M).
+        ctx_max = int(os.environ.get("VLLM_CONTEXT_MAX", "1048576") or 0)
+    else:
+        ctx_max = await _fetch_ollama_context_length(
+            os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
+            current_model,
+        )
     if ctx_max:
         bridge.num_ctx_max = ctx_max
         # Clamp the cached current value to the ceiling we just learned.
@@ -492,6 +496,7 @@ async def wire(state, bridge) -> None:
     bridge._cached_config["orb_side"] = state.orb_side
     # Router model
     bridge._cached_config["router_enabled"] = state.router_enabled
+    bridge._cached_config["hermes_enabled"] = bool(state.runtime_config.get("hermes_enabled", True))
     bridge._cached_config["router_model"] = state.router_model
     # Cloud LLM override: options prefetched at startup; switch ALWAYS OFF at
     # boot (never read from runtime config).
@@ -840,6 +845,22 @@ async def wire(state, bridge) -> None:
 
     bridge.set_config_callback("display_orientation", _cfg_display_orientation)
     bridge.set_config_callback("orb_side", _cfg_orb_side)
+
+    async def _cfg_hermes_enabled(enabled: bool):
+        from .hermes_agent import client_from_env
+        val = bool(enabled)
+        conv = state.conversation
+        if conv is not None:
+            if val and conv.hermes is None:
+                conv.hermes = client_from_env()
+            elif not val and conv.hermes is not None:
+                old, conv.hermes = conv.hermes, None
+                await old.close()
+        log.info(f"Hermes agent {'on' if val and conv is not None and conv.hermes else 'off'}")
+        await _persist("hermes_enabled", val)
+        await bridge.publish_config("hermes_enabled", val)
+
+    bridge.set_config_callback("hermes_enabled", _cfg_hermes_enabled)
 
     async def _cfg_router_enabled(enabled: bool):
         state.router_enabled = bool(enabled)

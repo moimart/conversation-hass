@@ -20,6 +20,8 @@ def _utcnow_iso() -> str:
 import httpx
 
 from .mcp_client import MCPClient, MultiMCPClient
+from .engine_choice import CLOUD as CLOUD_MODE, LOCAL as LOCAL_MODE, StickyChoices
+from .engine_choice import confirmation as engine_confirmation, parse as parse_engine_choice
 from .memory import MemoryClient
 from .pairing import demo_mode
 from .tts import TTSEngine
@@ -385,6 +387,19 @@ class ConversationManager:
         # is OFF; the answer holds for the whole turn.
         self.turn_cloud_resolver: Callable[[str | None], tuple | None] | None = None
         self._turn_cloud: tuple | None = None
+        # Local or cloud, said out loud (engine_choice.py): "ask the cloud ...",
+        # "switch to the cloud". `cloud_any_resolver()` → (client, model) | None
+        # is the chosen cloud model regardless of budgets; `_turn_force` is
+        # this turn's spoken choice ("cloud" | "local" | None).
+        self.cloud_any_resolver: Callable[[], tuple | None] | None = None
+        self.spoken_choices = StickyChoices()
+        self._turn_force: str | None = None
+
+        # Hermes agent (hermes_agent.HermesClient | None). When set, every turn
+        # runs on Hermes (router + OpenClaw are skipped); PAL still picks local
+        # or cloud and passes it as the model name. Hermes unreachable → the
+        # turn falls back to PAL's own tool loop.
+        self.hermes = None
 
         # Local backend for the tool loop: "ollama" (default) or "vllm" (set by
         # vllm_backend.LLMBackendManager once pal-llm-control reports vLLM ready;
@@ -407,11 +422,25 @@ class ConversationManager:
         self._http = httpx.AsyncClient(timeout=120.0)
 
     def _cloud(self) -> tuple | None:
-        """(client, model) when this turn runs on the cloud: the global
-        override, else this turn's PAL Round cloud budget."""
+        """(client, model) when this turn runs on the cloud: a spoken choice
+        first ("local, ..." / "ask the cloud ..."), then the global override,
+        else this turn's PAL Round cloud budget."""
+        if self._turn_force == LOCAL_MODE:
+            return None
         if self.cloud_llm is not None and self.cloud_llm_model:
             return self.cloud_llm, self.cloud_llm_model
         return self._turn_cloud
+
+    def _cloud_any(self) -> tuple | None:
+        if self.cloud_llm is not None and self.cloud_llm_model:
+            return self.cloud_llm, self.cloud_llm_model
+        if self.cloud_any_resolver is None:
+            return None
+        try:
+            return self.cloud_any_resolver()
+        except Exception as e:
+            log.warning(f"cloud_any_resolver failed: {e}")
+            return None
 
     def _turn_voice(self) -> str | None:
         """The TTS voice for this turn: the origin device's own voice, or None
@@ -514,11 +543,32 @@ class ConversationManager:
         self._turn_origin = self._pending_origin
         self._pending_origin = None
         self._turn_cloud = None
-        if self._cloud() is None and self.turn_cloud_resolver is not None and self._turn_origin:
+        self._turn_force = None
+        spoken = parse_engine_choice(full_text)
+        device = self._turn_origin or "hub"
+        mode_reply = None
+        if spoken.sticky:
+            self.spoken_choices.set(device, spoken.mode)
+            self._turn_force = spoken.mode
+            mode_reply = engine_confirmation(
+                spoken.mode, spoken.mode == LOCAL_MODE or self._cloud_any() is not None)
+            log.info(f"[engine] {device}: {spoken.mode} for this conversation (spoken)")
+        else:
+            if spoken.mode:
+                full_text = spoken.text
+            self._turn_force = spoken.mode or self.spoken_choices.get(device)
+        if self._turn_force == CLOUD_MODE:
+            self._turn_cloud = self._cloud_any()
+            if self._turn_cloud is None:
+                log.info("[engine] cloud asked for, but no cloud model is set up: local")
+        elif (self._turn_force is None and self._cloud() is None
+              and self.turn_cloud_resolver is not None and self._turn_origin):
             try:
                 self._turn_cloud = self.turn_cloud_resolver(self._turn_origin)
             except Exception as e:
                 log.warning(f"turn_cloud_resolver failed: {e}")
+        if self._turn_force:
+            log.info(f"[engine] spoken choice: {self._turn_force}")
         self._wake_detected = False
         self._awaiting_followup = False
 
@@ -564,7 +614,14 @@ class ConversationManager:
             if intent is not None:
                 log.info(f"[intent] hinting {intent.tool} "
                          f"(guard={'armed' if intent.guard_args is not None else 'off'})")
-            if self._cloud() is not None:
+            if mode_reply is not None:
+                cloud_handled = True       # nothing to run: the reply is the confirmation
+                response_text = mode_reply
+                intent = None
+            elif self.hermes is not None and not demo_mode():
+                cloud_handled = True
+                response_text = await self._run_hermes(full_text, intent=intent)
+            elif self._cloud() is not None:
                 cloud_handled = True
                 try:
                     response_text = await self._run_llm_with_tools(full_text, intent=intent)
@@ -724,6 +781,7 @@ class ConversationManager:
         await self._set_state("idle")
         self._turn_origin = None
         self._turn_cloud = None
+        self._turn_force = None
 
         # Auto-compact the rolling thread once it grows too long (off the
         # response critical path — the user already heard the reply).
@@ -754,20 +812,8 @@ class ConversationManager:
         log.info(f"OpenClaw responded in {elapsed:.2f}s: {len(response.text)} chars")
         return response
 
-    async def _run_llm_with_tools(self, user_text: str,
-                                  intent: IntentHint | None = None) -> str:
-        """
-        Send user text to Ollama with MCP tools available.
-
-        Implements a tool-calling loop: the LLM can call tools, receive results,
-        and then generate a final text response. An IntentHint's steering note
-        is appended to THIS turn's model input only — history stays clean.
-        """
-        self.history.append({"role": "user", "content": user_text})
-        if len(self.history) > self.max_history:
-            self.history = self.history[-self.max_history:]
-
-        # Recall relevant memories and inject into system prompt
+    async def _system_prompt_with_memories(self, user_text: str) -> tuple[str, float]:
+        """The system prompt plus what long-term memory recalls for this turn."""
         system_prompt = self._build_system_prompt()
         memory_recall_s = 0.0
         if self.memory and self.memory.available:
@@ -781,7 +827,60 @@ class ConversationManager:
             if memories:
                 memory_block = self.memory.format_memories_for_prompt(memories)
                 system_prompt = system_prompt + "\n\n" + memory_block
+        return system_prompt, memory_recall_s
 
+    def _hermes_model(self) -> str:
+        cloud = self._cloud()
+        return f"cloud:{cloud[1]}" if cloud is not None else "pal-local"
+
+    async def _run_hermes(self, user_text: str, intent: IntentHint | None = None) -> str:
+        """One turn on the Hermes agent. PAL sends its whole context (persona,
+        time, memories, history) and the model to run on; Hermes runs the tool
+        loop. Hermes down or empty → PAL's own tool loop answers instead."""
+        model = self._hermes_model()
+        self.history.append({"role": "user", "content": user_text})
+        if len(self.history) > self.max_history:
+            self.history = self.history[-self.max_history:]
+        system_prompt, memory_recall_s = await self._system_prompt_with_memories(user_text)
+        messages = [{"role": "system", "content": system_prompt}] + [
+            {"role": m["role"], "content": m.get("content") or ""}
+            for m in self.history if m.get("role") in ("user", "assistant")]
+        if intent is not None:
+            messages[-1] = {"role": "user", "content": _with_hint(user_text, intent)}
+        try:
+            reply = await self.hermes.chat(messages, model)
+        except Exception as e:
+            log.error(f"[hermes] {model} failed ({e}); answering with PAL's own loop")
+            reply = None
+        if reply is None or not reply.text:
+            if reply is not None:
+                log.warning(f"[hermes] {model} returned nothing; answering with PAL's own loop")
+            if self.history and self.history[-1].get("role") == "user":
+                self.history.pop()
+            return await self._run_llm_with_tools(user_text, intent=intent)
+        self.history.append({"role": "assistant", "content": reply.text})
+        self._llm_metrics_acc = {"llm_total_s": reply.elapsed_s, "tools_total_s": 0.0,
+                                 "memory_recall_s": memory_recall_s, "rounds": 1}
+        self._last_ollama_metrics = {"model": f"hermes:{model}",
+                                     "gen_n": int(reply.usage.get("completion_tokens") or 0)}
+        log.info(f"[hermes] {model} answered in {reply.elapsed_s:.2f}s "
+                 f"({len(reply.text)} chars)")
+        return reply.text
+
+    async def _run_llm_with_tools(self, user_text: str,
+                                  intent: IntentHint | None = None) -> str:
+        """
+        Send user text to Ollama with MCP tools available.
+
+        Implements a tool-calling loop: the LLM can call tools, receive results,
+        and then generate a final text response. An IntentHint's steering note
+        is appended to THIS turn's model input only — history stays clean.
+        """
+        self.history.append({"role": "user", "content": user_text})
+        if len(self.history) > self.max_history:
+            self.history = self.history[-self.max_history:]
+
+        system_prompt, memory_recall_s = await self._system_prompt_with_memories(user_text)
         messages = [{"role": "system", "content": system_prompt}] + self.history
         if intent is not None:
             # Swap in the hinted variant of the just-appended user message

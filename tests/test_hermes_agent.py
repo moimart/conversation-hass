@@ -1,0 +1,263 @@
+"""Hermes agent: MCP server list, config rendering, client, proxy, page API."""
+import json
+import sys
+from types import SimpleNamespace
+
+import httpx
+import pytest
+import yaml
+
+from server.app import agent_llm, hermes_agent as ha, routes_agent
+
+
+# --- MCP server list ------------------------------------------------------------
+
+def test_clean_server_accepts_url_servers():
+    s = ha.clean_server({"name": "GitHub", "url": "https://api.example.com/mcp",
+                         "headers": {"Authorization": "Bearer x"}, "include": "search_*, get_issue"})
+    assert s == {"name": "github", "url": "https://api.example.com/mcp", "transport": "http",
+                 "enabled": True, "headers": {"Authorization": "Bearer x"},
+                 "include": ["search_*", "get_issue"], "exclude": []}
+
+
+@pytest.mark.parametrize("raw", [
+    {"name": "pal", "url": "http://x/mcp"},                     # reserved
+    {"name": "bad name", "url": "http://x/mcp"},
+    {"name": "x", "url": "file:///etc/passwd"},
+    {"name": "x", "url": "http://x", "transport": "stdio"},
+    {"name": "x", "url": "http://x", "command": "rm"} | {"url": "ftp://x"},
+    {"name": "x", "url": "http://x", "headers": {"Bad Header": "v"}},
+    {"name": "x", "url": "http://x", "headers": {"X": "a\nb"}},
+    {"name": "x", "url": "http://x", "include": ["rm -rf"]},
+])
+def test_clean_server_rejects(raw):
+    with pytest.raises(ha.ServerError):
+        ha.clean_server(raw)
+
+
+def test_save_load_and_public_view_hides_header_values(tmp_path):
+    p = str(tmp_path / "hermes_mcp.json")
+    s = ha.clean_server({"name": "gh", "url": "https://x/mcp", "headers": {"Authorization": "secret"}})
+    ha.save_servers([s], p)
+    assert (tmp_path / "hermes_mcp.json").stat().st_mode & 0o777 == 0o600
+    assert ha.load_servers(p) == [s]
+    pub = ha.public_server(s)
+    assert pub["headers"] == {"Authorization": ""} and pub["header_names"] == ["Authorization"]
+    assert "secret" not in json.dumps(pub)
+    # an empty value from the page = keep the stored one; a new value replaces it
+    assert ha.merge_headers({"Authorization": ""}, s) == {"Authorization": "secret"}
+    assert ha.merge_headers({"Authorization": "new"}, s) == {"Authorization": "new"}
+    assert ha.merge_headers({}, s) == {}
+
+
+def test_render_config():
+    servers = [ha.clean_server({"name": "gh", "url": "https://x/mcp", "headers": {"A": "b"},
+                                "include": ["get_*"]}),
+               ha.clean_server({"name": "old", "url": "http://y/sse", "transport": "sse",
+                                "enabled": False})]
+    cfg = ha.render_config(servers, pal_base="http://ai-server:8765", key="k" * 20,
+                           context_length=1048576)
+    assert cfg["model"] == {"default": "pal-local", "provider": "custom",
+                            "base_url": "http://ai-server:8765/api/agent-llm/v1",
+                            "api_key": "k" * 20, "context_length": 1048576}
+    assert cfg["platforms"]["api_server"]["extra"]["direct_model_requests"] is True
+    assert list(cfg["mcp_servers"]) == ["pal", "gh"]               # disabled one left out
+    assert cfg["mcp_servers"]["pal"]["url"] == "http://ai-server:8765/mcp/sse"
+    assert cfg["mcp_servers"]["gh"]["tools"] == {"include": ["get_*"]}
+    assert "terminal" in cfg["agent"]["disabled_toolsets"]
+    assert cfg["memory"]["memory_enabled"] is False
+    assert cfg["fallback_providers"][0]["model"] == "pal-local"
+
+
+def test_write_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_API_KEY", "x" * 24)
+    monkeypatch.setenv("HAL_RUNTIME_DIR", str(tmp_path))
+    path = ha.write_config([], home=str(tmp_path / "hermes"))
+    cfg = yaml.safe_load(open(path))
+    assert cfg["model"]["api_key"] == "x" * 24
+    assert (tmp_path / "hermes" / "config.yaml").stat().st_mode & 0o777 == 0o600
+    assert "Never call yourself Hermes" in (tmp_path / "hermes" / "SOUL.md").read_text()
+
+
+# --- the client -------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_client_chat():
+    seen = {}
+
+    def handler(req: httpx.Request):
+        seen["auth"] = req.headers["authorization"]
+        seen["body"] = json.loads(req.content)
+        return httpx.Response(200, json={"model": "pal-local", "usage": {"completion_tokens": 4},
+                                         "choices": [{"message": {"content": " Lights on. "}}]})
+
+    c = ha.HermesClient("http://hermes:8642/", "key",
+                        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    r = await c.chat([{"role": "user", "content": "lights"}], "pal-local")
+    assert r.text == "Lights on." and r.usage["completion_tokens"] == 4
+    assert seen["auth"] == "Bearer key" and seen["body"]["model"] == "pal-local"
+    assert seen["body"]["stream"] is False
+
+
+@pytest.mark.asyncio
+async def test_client_raises_on_error():
+    c = ha.HermesClient("http://h", "k", http=httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(502, text="bad gateway"))))
+    with pytest.raises(RuntimeError, match="502"):
+        await c.chat([], "pal-local")
+
+
+def test_client_from_env(monkeypatch):
+    monkeypatch.delenv("HERMES_URL", raising=False)
+    monkeypatch.setenv("HERMES_API_KEY", "k")
+    assert ha.client_from_env() is None
+    monkeypatch.setenv("HERMES_URL", "http://hermes:8642")
+    assert isinstance(ha.client_from_env(), ha.HermesClient)
+
+
+# --- the model proxy ---------------------------------------------------------------
+
+def test_resolve():
+    assert agent_llm.resolve("pal-local", "") == ("vllm", "")
+    assert agent_llm.resolve("", "") == ("vllm", "")
+    assert agent_llm.resolve("pal-local-think", "") == ("vllm-think", "")
+    assert agent_llm.resolve("pal-cloud", "openai/gpt-x") == ("cloud", "openai/gpt-x")
+    assert agent_llm.resolve("cloud:anthropic/claude-x", "") == ("cloud", "anthropic/claude-x")
+    for bad in (("pal-cloud", ""), ("cloud:nomodel", "x"), ("gpt-4o", "x")):
+        with pytest.raises(ValueError):
+            agent_llm.resolve(*bad)
+
+
+def test_shaping():
+    body = {"model": "pal-local", "messages": [], "reasoning_effort": "medium",
+            "chat_template_kwargs": {"x": 1}, "top_k": 5, "temperature": 0.3, "max_tokens": 9}
+    v = agent_llm.shape_vllm(body, "qwen4-35b-a3b", think=False)
+    assert v["model"] == "qwen4-35b-a3b" and v["reasoning_effort"] == "none"
+    assert v["chat_template_kwargs"] == {"x": 1, "enable_thinking": False} and v["top_k"] == 5
+    t = agent_llm.shape_vllm(body, "q", think=True)
+    assert t["reasoning_effort"] == "medium"
+    c = agent_llm.shape_cloud(body, "gpt-x")
+    assert c["model"] == "gpt-x" and "top_k" not in c and "chat_template_kwargs" not in c
+    k = agent_llm.conservative(c)
+    assert "temperature" not in k and k["max_completion_tokens"] == 9 and "max_tokens" not in k
+
+
+def _proxy_req(body, key="k" * 20):
+    async def _json():
+        return body
+    return SimpleNamespace(app=SimpleNamespace(), json=_json,
+                           headers={"authorization": f"Bearer {key}"} if key else {})
+
+
+@pytest.fixture
+def proxy(monkeypatch):
+    seen = []
+
+    def handler(req: httpx.Request):
+        seen.append((str(req.url), dict(req.headers), json.loads(req.content)))
+        if "cloud.example" in str(req.url) and "max_tokens" in json.loads(req.content):
+            return httpx.Response(400, json={"error": {"message": "use max_completion_tokens"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}],
+                                         "usage": {"prompt_tokens": 3, "completion_tokens": 1}})
+
+    monkeypatch.setenv("HERMES_API_KEY", "k" * 20)
+    monkeypatch.setenv("VLLM_URL", "http://vllm:8000")
+    monkeypatch.setattr(agent_llm, "_http", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    provider = SimpleNamespace(name="openai", base_url="https://cloud.example/v1", api_key="sk")
+    client = SimpleNamespace(registry=SimpleNamespace(get=lambda n: provider if n == "openai" else None))
+    state = SimpleNamespace(cloud_llm_model="openai/gpt-x", cloud_llm_client=client,
+                            conversation=SimpleNamespace(vllm=SimpleNamespace(model="qwen4-35b-a3b")))
+    monkeypatch.setitem(sys.modules, "server.app.main", SimpleNamespace(_get_state=lambda app: state))
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_proxy_auth(proxy, monkeypatch):
+    r = await agent_llm.chat_completions(_proxy_req({"model": "pal-local"}, key="wrong"))
+    assert r.status_code == 401
+    monkeypatch.delenv("HERMES_API_KEY")
+    r = await agent_llm.chat_completions(_proxy_req({"model": "pal-local"}))
+    assert r.status_code == 503
+    assert proxy == []
+
+
+@pytest.mark.asyncio
+async def test_proxy_local_and_cloud(proxy):
+    r = await agent_llm.chat_completions(_proxy_req({"model": "pal-local", "messages": []}))
+    assert r.status_code == 200 and json.loads(r.body)["choices"][0]["message"]["content"] == "hi"
+    url, _, body = proxy[-1]
+    assert url == "http://vllm:8000/v1/chat/completions" and body["model"] == "qwen4-35b-a3b"
+    r = await agent_llm.chat_completions(_proxy_req({"model": "pal-cloud", "messages": [],
+                                                      "max_tokens": 50, "top_k": 3}))
+    assert r.status_code == 200
+    (u1, h1, b1), (u2, _, b2) = proxy[-2:]
+    assert u1 == "https://cloud.example/v1/chat/completions" and h1["authorization"] == "Bearer sk"
+    assert b1["model"] == "gpt-x" and "top_k" not in b1
+    assert b2["max_completion_tokens"] == 50                     # conservative retry
+    r = await agent_llm.chat_completions(_proxy_req({"model": "cloud:nobody/x", "messages": []}))
+    assert r.status_code == 400
+
+
+# --- the page API ------------------------------------------------------------------
+
+@pytest.fixture
+def page(monkeypatch, tmp_path):
+    monkeypatch.setenv("HAL_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("HERMES_API_KEY", "k" * 20)
+    monkeypatch.delenv("HAL_REQUIRE_TOKEN", raising=False)
+    restarts = []
+
+    async def restart():
+        restarts.append(1)
+        return ""
+
+    monkeypatch.setattr(ha, "restart_hermes", restart)
+    state = SimpleNamespace(
+        pairing=SimpleNamespace(is_valid_token=lambda t: t in ("full", "watch"),
+                                scope_allows=lambda t, p: t == "full"),
+        current_theme="dark", themes=SimpleNamespace(themes=[SimpleNamespace(name="dark")]))
+    monkeypatch.setitem(sys.modules, "server.app.main", SimpleNamespace(_get_state=lambda app: state))
+    return SimpleNamespace(state=state, restarts=restarts, dir=tmp_path)
+
+
+def _req(token=None, body=None, query=None):
+    async def _json():
+        return body
+    return SimpleNamespace(app=SimpleNamespace(), json=_json, query_params=query or {},
+                           headers={"authorization": f"Bearer {token}"} if token else {})
+
+
+@pytest.mark.asyncio
+async def test_page_auth(page, monkeypatch):
+    assert (await routes_agent.list_servers(_req("bogus"))).status_code == 401
+    assert (await routes_agent.list_servers(_req("watch"))).status_code == 403
+    assert (await routes_agent.list_servers(_req()))["servers"][0]["name"] == "pal"   # LAN trust
+    monkeypatch.setenv("HAL_REQUIRE_TOKEN", "1")
+    assert (await routes_agent.list_servers(_req())).status_code == 401
+    r = await routes_agent.agent_page(_req(query={"token": "full", "theme": "dark"}))
+    assert r.status_code == 200 and b"theme-dark" in r.body and b"{{THEME}}" not in r.body
+    r = await routes_agent.agent_page(_req(query={"theme": "\"><script>"}))
+    assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_server_crud_restarts_the_agent(page):
+    body = {"name": "gh", "url": "https://x/mcp", "headers": {"Authorization": "secret"}}
+    r = await routes_agent.create_server(_req("full", body))
+    assert r["applied"] and r["server"]["headers"] == {"Authorization": ""}
+    assert (await routes_agent.create_server(_req("full", body))).status_code == 409
+    cfg = yaml.safe_load(open(page.dir / "hermes" / "config.yaml"))
+    assert cfg["mcp_servers"]["gh"]["headers"] == {"Authorization": "secret"}
+    # toggle off, keeping the stored header
+    r = await routes_agent.update_server("gh", _req("full", {**body, "headers": {"Authorization": ""},
+                                                              "enabled": False}))
+    assert r["server"]["enabled"] is False
+    assert ha.load_servers()[0]["headers"] == {"Authorization": "secret"}
+    cfg = yaml.safe_load(open(page.dir / "hermes" / "config.yaml"))
+    assert "gh" not in cfg["mcp_servers"]
+    assert (await routes_agent.update_server("nope", _req("full", body))).status_code == 404
+    assert (await routes_agent.create_server(_req("full", {"name": "pal", "url": "http://x"}))).status_code == 400
+    r = await routes_agent.delete_server("gh", _req("full"))
+    assert r["deleted"] == "gh" and ha.load_servers() == []
+    assert len(page.restarts) == 3
+    assert (await routes_agent.delete_server("gh", _req("watch"))).status_code == 403

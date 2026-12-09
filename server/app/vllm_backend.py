@@ -45,7 +45,7 @@ class VLLMClient:
             "messages": _to_openai_messages(messages),
             "stream": False,
             "temperature": temperature,
-            # Qwen3.8 non-thinking sampling (model card).
+            # Qwen non-thinking sampling (model card).
             "top_p": 0.8,
             "top_k": 20,
             "max_tokens": max_tokens,
@@ -148,7 +148,7 @@ class LLMBackendManager:
         if conv is None:
             return
         if backend == "vllm":
-            served = st.get("served_model") or "qwen3.8-27b"
+            served = st.get("served_model") or "qwen4-35b-a3b"
             old = getattr(conv, "vllm", None)
             if old is None or old.model != served or old.base_url != self.vllm_url:
                 conv.vllm = VLLMClient(self.vllm_url, served)

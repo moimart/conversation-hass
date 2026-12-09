@@ -767,6 +767,8 @@ async def lifespan(app: FastAPI):
     # PAL Round: its first turns of a conversation go to the cloud model.
     from .round_cloud import cloud_for_turn as _round_cloud
     state.conversation.turn_cloud_resolver = lambda tok: _round_cloud(state, tok)
+    from .round_cloud import cloud_any as _cloud_any
+    state.conversation.cloud_any_resolver = lambda: _cloud_any(state)
 
     # Apply tts_voice from runtime config (overrides whatever the engine
     # was initialized with from env).
@@ -983,6 +985,18 @@ async def lifespan(app: FastAPI):
     if state.llm_backend_manager.enabled and not demo_mode():
         asyncio.create_task(state.llm_backend_manager.apply(backend))
 
+    # Hermes agent: render its config (provider = PAL's /api/agent-llm proxy,
+    # MCP servers from the /agent page) and answer every turn through it.
+    from . import hermes_agent
+    if hermes_agent.hermes_url() and hermes_agent.api_key() and not demo_mode():
+        try:
+            hermes_agent.write_config()
+        except Exception as e:
+            log.warning(f"Hermes config not written: {e}")
+        if cfg.get("hermes_enabled", True) and state.conversation is not None:
+            state.conversation.hermes = hermes_agent.client_from_env()
+            log.info(f"Hermes agent on → {hermes_agent.hermes_url()}")
+
     log.info("HAL voice server ready.")
 
     yield
@@ -1013,6 +1027,9 @@ async def lifespan(app: FastAPI):
         await state.mcp_client.disconnect_all()
     if state.openclaw_client:
         await state.openclaw_client.close()
+    from .hermes_agent import HermesClient
+    if isinstance(getattr(state.conversation, "hermes", None), HermesClient):
+        await state.conversation.hermes.close()
 
 
 app = FastAPI(title="PAL Voice Server", lifespan=lifespan)
@@ -1337,6 +1354,8 @@ from .routes_ha import router as _ha_router  # noqa: E402
 from .routes_orbs import router as _orbs_router  # noqa: E402
 from .routes_device import router as _device_router  # noqa: E402
 from .routes_notes import router as _notes_router  # noqa: E402
+from .agent_llm import router as _agent_llm_router  # noqa: E402
+from .routes_agent import router as _agent_router  # noqa: E402
 
 app.include_router(_ws_router)
 app.include_router(_http_router)
@@ -1345,6 +1364,8 @@ app.include_router(_ha_router)
 app.include_router(_orbs_router)
 app.include_router(_device_router)
 app.include_router(_notes_router)
+app.include_router(_agent_llm_router)
+app.include_router(_agent_router)
 from .oauth_mcp import router as _oauth_router  # noqa: E402
 app.include_router(_oauth_router)
 

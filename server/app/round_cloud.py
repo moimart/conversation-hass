@@ -113,3 +113,18 @@ def cloud_for_turn(state, token) -> tuple[object, str] | None:
     log.info(f"{pairing.device_name(token)!r}: cloud turn {budget.used(token)}"
              f"/{'∞' if limit == ALWAYS else limit} ({model})")
     return client, model
+
+
+def cloud_any(state) -> tuple[object, str] | None:
+    """(client, model) for the chosen cloud model, ignoring every budget — for
+    a spoken "ask the cloud". None when no model is chosen or no provider is
+    configured."""
+    model = getattr(state, "cloud_llm_model", "") or ""
+    if not model:
+        return None
+    try:
+        client = _client(state)
+    except Exception as e:
+        log.warning(f"cloud client unavailable: {type(e).__name__}")
+        return None
+    return (client, model) if client is not None else None

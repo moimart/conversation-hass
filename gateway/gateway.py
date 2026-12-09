@@ -132,6 +132,13 @@ _ALLOWLIST = [
     ("PUT",    r"^/api/orbs/[a-z0-9-]+/media/[a-z]+$",  True,  False),
     ("DELETE", r"^/api/orbs/[a-z0-9-]+/media/[a-z]+$",  True,  False),
     ("GET",    r"^/orbs/[a-z0-9-]+/[a-z]+\.(mp4|jpg)$", True,  False),  # <video>: ?token=
+    # Agent settings page + its API (token-gated; `agent` scope server-side).
+    # The page itself is opened with ?token= (a webview can't send headers).
+    ("GET",    r"^/agent$",                             True,  False),
+    ("GET",    r"^/api/agent/(status|servers)$",        True,  False),
+    ("POST",   r"^/api/agent/servers(/test)?$",         True,  False),
+    ("PUT",    r"^/api/agent/servers/[a-z0-9_-]{1,32}$", True, False),
+    ("DELETE", r"^/api/agent/servers/[a-z0-9_-]{1,32}$", True, False),
     # Native satellites (PAL Round firmware; `device` scope server-side).
     ("GET",    r"^/api/device/(info|orb|pages)$",       True,  False),
     ("GET",    r"^/api/device/orb/[0-9a-f]{20}\.palm$", True,  False),

@@ -47,6 +47,7 @@ DEFAULT_KEYS: dict[str, tuple[str, Any]] = {
     "photo_frame_fit_contain":   ("PHOTO_FRAME_FIT_CONTAIN", False),
     "photo_frame_faces_entity":  ("PHOTO_FRAME_FACES_ENTITY", ""),
     "openclaw_enabled":          ("OPENCLAW_ENABLED", False),
+    "hermes_enabled":            ("HERMES_ENABLED", True),
     "openclaw_gateway_url":      ("OPENCLAW_GATEWAY_URL", ""),
     "openclaw_workspace":        ("OPENCLAW_WORKSPACE", ""),
     "display_orientation":       ("DISPLAY_ORIENTATION", "portrait"),

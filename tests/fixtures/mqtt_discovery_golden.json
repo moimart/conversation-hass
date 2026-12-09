@@ -1371,6 +1371,32 @@
     }
   ],
   [
+    "homeassistant/switch/hal-default/config_hermes_enabled/config",
+    {
+      "availability": [
+        {
+          "topic": "hal/hal-default/availability"
+        }
+      ],
+      "command_topic": "hal/hal-default/config/hermes_enabled/set",
+      "device": {
+        "identifiers": [
+          "hal-default"
+        ],
+        "manufacturer": "PAL Voice Assistant",
+        "model": "Voice Server",
+        "name": "HAL"
+      },
+      "entity_category": "config",
+      "icon": "mdi:robot-outline",
+      "name": "Hermes Agent",
+      "payload_off": "OFF",
+      "payload_on": "ON",
+      "state_topic": "hal/hal-default/config/hermes_enabled/state",
+      "unique_id": "hal-default_config_hermes_enabled"
+    }
+  ],
+  [
     "homeassistant/switch/hal-default/config_openclaw_enabled/config",
     {
       "availability": [

@@ -518,3 +518,15 @@ body.intercom-in-call .hal-toast { display: none; }
 .hal-rp-cloud[hidden] { display: none; }
 .hal-rp-cloudrow { display: flex; align-items: center; gap: 10px; }
 .hal-rp-cloudlabel { flex: 1; font-size: 15px; }
+
+/* Agent settings page (PAL's /agent) in a full-screen frame. */
+.hal-agent-frame {
+    position: fixed; inset: 0; z-index: 10000; background: var(--bg, #0a0a0c);
+}
+.hal-agent-frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+.hal-agent-close {
+    position: absolute; top: max(10px, env(safe-area-inset-top)); right: 12px;
+    width: 40px; height: 40px; border-radius: 12px; font-size: 18px; line-height: 1;
+    color: var(--text, #e8e8ec); background: rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--border, #2a2a30); cursor: pointer;
+}

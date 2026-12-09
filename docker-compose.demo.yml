@@ -39,7 +39,7 @@ services:
       # DEMO_LLM_BACKEND=ollama.
       - LLM_BACKEND=${DEMO_LLM_BACKEND:-vllm}
       - VLLM_URL=${DEMO_VLLM_URL:-http://host.docker.internal:8000}
-      - VLLM_SERVED_NAME=${DEMO_VLLM_SERVED_NAME:-qwen3.8-27b}
+      - VLLM_SERVED_NAME=${DEMO_VLLM_SERVED_NAME:-qwen4-35b-a3b}
       - OLLAMA_HOST=${DEMO_OLLAMA_HOST:-http://host.docker.internal:11434}
       - OLLAMA_MODEL=${DEMO_OLLAMA_MODEL:-gemma4:e4b}
       - OLLAMA_NUM_CTX=${DEMO_OLLAMA_NUM_CTX:-32768}

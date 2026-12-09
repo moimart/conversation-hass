@@ -50,6 +50,7 @@ _SCOPE_PERMISSIONS: dict[str, set[str] | None] = {
 #   "orbs"   — create/select custom orbs (routes_orbs.py)
 #   "voice"  — the device's own TTS voice (routes_http.py /api/satellite/voice)
 #   "notes"  — voice notes: record/list/delete (routes_notes.py)
+#   "agent"  — the agent settings page: MCP servers for Hermes (routes_agent.py)
 DERIVABLE_SCOPES = {"watch"}
 
 

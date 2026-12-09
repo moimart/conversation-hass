@@ -45,15 +45,16 @@ OLLAMA_COMPOSE_DIR = os.environ.get("OLLAMA_COMPOSE_DIR", "")   # e.g. /home/moi
 STATE_FILE = os.environ.get("LLM_CONTROL_STATE", "/state/llm-control.json")
 VLLM_OPENCLAW_BASE = os.environ.get("VLLM_OPENCLAW_BASE_URL", "http://127.0.0.1:8000/v1")
 HEALTH_TIMEOUT_S = float(os.environ.get("VLLM_HEALTH_TIMEOUT_S", "1500"))
-MAX_CTX = 262144
+MAX_CTX = 1048576
 
 DEFAULT_ENV = {
-    "VLLM_MODEL": "Qwen/Qwen3.8-27B-FP8",
-    "VLLM_SERVED_NAME": "qwen3.8-27b",
-    "VLLM_MAX_MODEL_LEN": "131072",
+    "VLLM_MODEL": "Qwen/Qwen4-35B-A3B-FP8",
+    "VLLM_SERVED_NAME": "qwen4-35b-a3b",
+    "VLLM_MAX_MODEL_LEN": "1048576",
     "VLLM_MAX_NUM_SEQS": "4",
-    "VLLM_GPU_MEM_UTIL": "0.55",
-    "VLLM_TOOL_PARSER": "qwen3_xml",
+    "VLLM_GPU_MEM_UTIL": "0.80",
+    "VLLM_TOOL_PARSER": "qwen4",
+    "VLLM_REASONING_PARSER": "qwen4",
 }
 
 
@@ -406,3 +407,18 @@ async def apply(req: ApplyRequest):
         return {"error": "backend must be ollama or vllm"}
     controller.apply(req)
     return controller.status()
+
+
+HERMES_CONTAINER = os.environ.get("HERMES_CONTAINER", "pal-hermes")
+
+
+@app.post("/hermes/restart")
+async def hermes_restart():
+    """Restart the Hermes agent so it reads the config PAL just rendered (new
+    MCP servers). Only this fixed container name can be restarted."""
+    rc, out = await run("docker", "restart", "-t", "10", HERMES_CONTAINER, timeout=90)
+    if rc != 0:
+        log.warning(f"hermes restart failed: {out[-300:]}")
+        return {"ok": False, "error": out.strip()[-300:] or f"exit {rc}"}
+    log.info("hermes restarted")
+    return {"ok": True}

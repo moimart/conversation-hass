@@ -25,7 +25,8 @@ def ctl(tmp_path, monkeypatch):
 def test_env_roundtrip_and_change_detection(ctl, tmp_path):
     p = str(tmp_path / "llm.env")
     env = ctl.read_env(p)
-    assert env["VLLM_MODEL"] == "Qwen/Qwen3.8-27B-FP8"       # defaults when absent
+    assert env["VLLM_MODEL"] == "Qwen/Qwen4-35B-A3B-FP8"     # defaults when absent
+    assert env["VLLM_MAX_MODEL_LEN"] == "1048576"
     assert ctl.write_env(p, env) is True                      # first write
     assert ctl.write_env(p, dict(env)) is False               # unchanged
     env["VLLM_MAX_MODEL_LEN"] = "65536"

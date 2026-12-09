@@ -306,6 +306,12 @@ CONFIG_ENTITIES: list[ConfigEntity] = [
         serialize=_clamped_int_serialize(0, 720, 0),
     ),
     ConfigEntity(
+        key="hermes_enabled", platform="switch", name="Hermes Agent",
+        icon="mdi:robot-outline", default=True,
+        extra={"payload_on": "ON", "payload_off": "OFF"},
+        parse=_switch_parse, serialize=_switch_serialize,
+    ),
+    ConfigEntity(
         key="openclaw_enabled", platform="switch", name="OpenClaw",
         icon="mdi:brain", default=False,
         extra={"payload_on": "ON", "payload_off": "OFF"},

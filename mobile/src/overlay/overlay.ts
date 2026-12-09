@@ -490,6 +490,7 @@ ${ROUND_PAGES_HTML}
         </div>
         <button class="hal-switch" id="hal-cloud-toggle" role="switch" aria-checked="false" aria-label="Cloud LLM"></button>
       </div>
+      <button class="hal-sheet-btn" id="hal-agent">Agent &amp; tools (MCP servers)</button>
       <button class="hal-sheet-btn danger" id="hal-repair">Re-pair / change server</button>
       </div>
     </div>`;
@@ -503,6 +504,7 @@ ${ROUND_PAGES_HTML}
     clearWidget();
     location.reload();   // boot.ts re-runs with no config → onboarding (code entry)
   });
+  back.querySelector("#hal-agent")!.addEventListener("click", () => { close(); openAgentPage(cfg); });
   void mountDeviceRename(cfg, back);
   void mountCloudToggle(cfg, back);
   void mountVoicePicker(cfg, back);
@@ -909,6 +911,23 @@ async function mountCloudToggle(cfg: HalConfig, back: HTMLElement): Promise<void
       toggle.disabled = false;
     }
   });
+}
+
+// The agent settings page (/agent on PAL: Hermes status + its MCP servers),
+// full screen over the display in the device's current theme. The token rides
+// in the URL because a frame can't send headers (the gateway accepts ?token=).
+function openAgentPage(cfg: HalConfig): void {
+  const theme = (document.body.className.match(/\btheme-([a-z0-9_-]+)/) || [])[1] || "";
+  const url = new URL(`${cfg.serverBaseUrl.replace(/\/+$/, "")}/agent`);
+  if (cfg.token) url.searchParams.set("token", cfg.token);
+  if (theme) url.searchParams.set("theme", theme);
+  const wrap = document.createElement("div");
+  wrap.className = "hal-agent-frame";
+  wrap.innerHTML = `<iframe title="Agent &amp; tools" referrerpolicy="no-referrer"></iframe>
+    <button class="hal-agent-close" aria-label="Close">✕</button>`;
+  wrap.querySelector("iframe")!.src = url.toString();
+  wrap.querySelector("button")!.addEventListener("click", () => wrap.remove());
+  document.body.appendChild(wrap);
 }
 
 async function haptic(): Promise<void> {

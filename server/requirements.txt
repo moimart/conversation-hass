@@ -11,6 +11,8 @@ soundfile==0.12.1
 mcp==1.27.2
 aiomqtt==2.3.0
 qrcode[pil]==8.0
+# Hermes agent config (hermes_agent.py); also pulled in by uvicorn[standard].
+PyYAML==6.0.3
 # STT (faster-whisper, nemo_toolkit[asr]) moved to stt-service/. The main
 # server uses STT_ENGINE=remote (RemoteTranscriber) and only keeps the local
 # audio front-end: silero-vad (VAD) + resemblyzer (speaker/echo) + librosa.

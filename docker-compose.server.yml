@@ -50,6 +50,12 @@ services:
       - ORB_SIDE=${ORB_SIDE:-left}
       - ROUTER_ENABLED=${ROUTER_ENABLED:-false}
       - ROUTER_MODEL=${ROUTER_MODEL:-}
+      # Hermes agent (hermes_agent.py): every turn runs on it once
+      # HERMES_API_KEY is set (shared secret: PAL → Hermes and Hermes → PAL's
+      # /api/agent-llm proxy). Unset = PAL's own tool loop, as before.
+      - HERMES_URL=${HERMES_URL:-http://hermes:8642}
+      - HERMES_API_KEY=${HERMES_API_KEY:-}
+      - VLLM_SERVED_NAME=${VLLM_SERVED_NAME:-qwen4-35b-a3b}
       # Persistent conversation log. Empty password disables the feature
       # cleanly (the server degrades to warn+drop).
       - CONVERSATION_LOG_DSN=${CONVERSATION_LOG_DSN:-postgresql://hal:${POSTGRES_PASSWORD:-}@postgres:5432/hal}
@@ -176,6 +182,25 @@ services:
   # project (llm/docker-compose.llm.yml) and Ollama through the engine's API
   # socket, and repoints OpenClaw by editing its config (hot-applied).
   # DOCKER_SOCKET points at the engine socket (Podman: its docker-compatible one).
+  # The agent every PAL turn runs on (NousResearch hermes-agent). Its config
+  # is rendered by the ai-server into server/runtime/hermes (= /opt/data);
+  # models come from the ai-server's /api/agent-llm proxy, tools from MCP
+  # servers (PAL's own first). No published port: only PAL talks to it.
+  hermes:
+    image: docker.io/nousresearch/hermes-agent:${HERMES_TAG:-v1.0.0}
+    container_name: pal-hermes
+    restart: unless-stopped
+    command: ["gateway", "run"]
+    environment:
+      # Run as the container's root = the host user under rootless Podman, so
+      # the ai-server and Hermes share server/runtime/hermes.
+      - HERMES_UID=0
+      - HERMES_GID=0
+    volumes:
+      - ./server/runtime/hermes:/opt/data
+    depends_on:
+      - ai-server
+
   llm-control:
     build:
       context: ./llm-control

@@ -1,4 +1,5 @@
-# vLLM backend for PAL + OpenClaw (project "pal-llm").
+# vLLM backend for PAL and its Hermes agent (project "pal-llm"):
+# Qwen4-35B-A3B (FP8, 1M-token context).
 #
 # NOT started by hand: the pal-llm-control container (llm-control/) brings
 # this service up when the HA "LLM Backend" select switches to vllm, and
@@ -17,7 +18,7 @@ name: pal-llm
 
 services:
   vllm:
-    image: vllm/vllm-openai:v0.32.0
+    image: ${VLLM_IMAGE:-docker.io/vllm/vllm-openai:qwen4}
     container_name: pal-vllm
     restart: "no"            # lifecycle owned by llm-control
     ipc: host                # vLLM uses shared memory between workers
@@ -25,17 +26,29 @@ services:
       - "8000:8000"          # OpenClaw (host process) uses 127.0.0.1:8000
     environment:
       HF_HOME: /root/.cache/huggingface
+      VLLM_USE_RUST_FRONTEND: "1"
+      # First start JIT-compiles FlashInfer kernels; later starts reuse them.
+      VLLM_ENGINE_READY_TIMEOUT_S: "3600"
     volumes:
       - ${PAL_LLM_HF_CACHE:-/home/moimart/ai_storage/huggingface}:/root/.cache/huggingface
     command:
-      - --model=${VLLM_MODEL:-Qwen/Qwen3.8-27B-FP8}
-      - --served-model-name=${VLLM_SERVED_NAME:-qwen3.8-27b}
-      - --max-model-len=${VLLM_MAX_MODEL_LEN:-131072}
+      - --model=${VLLM_MODEL:-Qwen/Qwen4-35B-A3B-FP8}
+      - --served-model-name=${VLLM_SERVED_NAME:-qwen4-35b-a3b}
+      - --trust-remote-code
+      - --max-model-len=${VLLM_MAX_MODEL_LEN:-1048576}
       - --max-num-seqs=${VLLM_MAX_NUM_SEQS:-4}
-      - --gpu-memory-utilization=${VLLM_GPU_MEM_UTIL:-0.55}
+      - --gpu-memory-utilization=${VLLM_GPU_MEM_UTIL:-0.80}
+      # NVFP4 KV cache: what makes the 1M-token window fit on one card.
+      - --kv-cache-dtype=${VLLM_KV_CACHE_DTYPE:-nvfp4}
+      - --attention-config.indexer_kv_dtype=fp8
+      # Qwen4's n-gram embedding table (~20 GB) lives on the GPU: the host has
+      # too little RAM for vLLM's default host offload.
+      - --engram-config={"cpu_offload":false}
+      - --speculative-config={"method":"mtp","num_speculative_tokens":3,"index_share_for_mtp_iteration":true}
+      - --disable-flashinfer-autotune
       - --enable-auto-tool-choice
-      - --tool-call-parser=${VLLM_TOOL_PARSER:-qwen3_xml}
-      - --reasoning-parser=qwen3
+      - --tool-call-parser=${VLLM_TOOL_PARSER:-qwen4}
+      - --reasoning-parser=${VLLM_REASONING_PARSER:-qwen4}
       - --enable-prefix-caching
       - --host=0.0.0.0
       - --port=8000
@@ -46,4 +59,4 @@ services:
       interval: 15s
       timeout: 5s
       retries: 3
-      start_period: 900s     # first start downloads ~28 GB of weights
+      start_period: 3600s    # first start: ~57 GB of weights + FlashInfer JIT
