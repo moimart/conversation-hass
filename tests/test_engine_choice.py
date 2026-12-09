@@ -180,7 +180,7 @@ async def test_hermes_turn_metrics_come_from_the_proxy_calls(conv, monkeypatch):
     assert m["gen_n"] == 60
     assert m["llm_total_s"] == 0.8 and m["tools_total_s"] == 0.7
     assert m["gen_tps"] == pytest.approx(60 / 0.6, abs=0.1)
-    assert m["prompt_tps"] == pytest.approx(8100 / 0.2, abs=0.1)
+    assert m["prompt_tps"] == pytest.approx(100 / 0.1, abs=0.1)   # only the new 100 tokens
     assert conv.context_stats()["est_tokens"] == 4100            # the real prompt size
     assert engine_for_model(m["model"], "m") == "hermes"
 

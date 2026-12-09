@@ -879,7 +879,7 @@ class ConversationManager:
             return await self._run_llm_with_tools(user_text, intent=intent)
         self.history.append({"role": "assistant", "content": reply.text})
         m = agent_llm.summarize(agent_llm.calls_between(t_chat, time.monotonic()),
-                                reply.elapsed_s)
+                                reply.elapsed_s, self._last_prompt_tokens)
         if not m["rounds"]:   # no proxy records (e.g. tests): Hermes' own totals
             m.update(rounds=1, llm_total_s=reply.elapsed_s,
                      gen_n=int(reply.usage.get("completion_tokens") or 0))

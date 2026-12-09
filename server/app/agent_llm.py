@@ -69,23 +69,32 @@ def calls_between(t0: float, t1: float) -> list[Call]:
     return [c for c in CALLS if c.start >= t0 and c.end <= t1]
 
 
-def summarize(calls: list[Call], elapsed_s: float) -> dict:
+def summarize(calls: list[Call], elapsed_s: float, prev_prompt_n: int = 0) -> dict:
     """Per-turn metrics from a Hermes turn's model calls: rounds, model time,
-    tool time (the rest of the turn), tokens and speeds. Prompt speed counts
-    the time to the first streamed bytes, so prefix-cached prompts read fast."""
+    tool time (the rest of the turn), tokens and speeds.
+
+    Prompt speed: vLLM's prefix cache already holds everything up to the
+    previous call's prompt, so only the growth since then (the new history /
+    tool results) is processed, in the time to the first streamed bytes.
+    `prev_prompt_n` = the last prompt of the previous turn (0 = unknown, and
+    then the turn's first call is skipped)."""
     llm_s = sum(c.end - c.start for c in calls)
     streamed = [c for c in calls if c.ttft_s > 0]
     gen_s = sum(c.end - c.start - c.ttft_s for c in streamed if c.gen_n)
     gen_n = sum(c.gen_n for c in streamed if c.gen_n)
-    ttft_s = sum(c.ttft_s for c in streamed if c.prompt_n)
-    prompt_n = sum(c.prompt_n for c in streamed if c.prompt_n)
+    new_n, ttft_s, prev = 0, 0.0, prev_prompt_n
+    for c in calls:
+        if c.ttft_s > 0 and prev and c.prompt_n > prev:
+            new_n += c.prompt_n - prev
+            ttft_s += c.ttft_s
+        prev = c.prompt_n or prev
     return {
         "rounds": len(calls),
         "llm_total_s": llm_s,
         "tools_total_s": max(0.0, elapsed_s - llm_s) if calls else 0.0,
         "gen_n": sum(c.gen_n for c in calls),
         "gen_tps": gen_n / gen_s if gen_s > 0 else 0.0,
-        "prompt_tps": prompt_n / ttft_s if ttft_s > 0 else 0.0,
+        "prompt_tps": new_n / ttft_s if ttft_s > 0 else 0.0,
         "last_prompt_n": calls[-1].prompt_n if calls else 0,
     }
 

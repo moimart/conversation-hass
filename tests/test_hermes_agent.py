@@ -341,7 +341,8 @@ def test_summarize_and_calls_between():
     assert m["rounds"] == 2 and m["gen_n"] == 40 and m["last_prompt_n"] == 120
     assert m["llm_total_s"] == pytest.approx(0.7) and m["tools_total_s"] == pytest.approx(1.3)
     assert m["gen_tps"] == pytest.approx(40 / 0.4)
-    assert m["prompt_tps"] == pytest.approx(220 / 0.15)
+    assert m["prompt_tps"] == pytest.approx(20 / 0.05)       # first call: cache state unknown
+    assert agent_llm.summarize(calls, 2.0, prev_prompt_n=90)["prompt_tps"] == pytest.approx(30 / 0.15)
     assert agent_llm.summarize([], 1.0)["rounds"] == 0
     agent_llm.CALLS.clear()
     agent_llm.CALLS.extend(calls + [C("title", 12.0, 12.1, 0, 5, 5)])
