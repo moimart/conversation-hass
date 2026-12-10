@@ -140,6 +140,7 @@ def make_call(line, replies=None, heard=None, **kw):
         return (replies or {}).get(text, "It is noon."), make_wav(0.3)
 
     async def synthesize(text, origin):
+        await asyncio.sleep(0.25)                      # real TTS takes a moment
         return make_wav(0.2)
 
     call = PhoneCall(send_text=line.send_text, send_bytes=line.send_bytes,
@@ -171,9 +172,13 @@ async def test_call_greets_answers_and_hangs_up_on_goodbye():
     await line.inbox.put(("bytes", loud(20) + quiet(10)))
     await _settle(call, lambda: turns)
     assert turns == [("phone:101", "what time is it")]
+    await _settle(call, lambda: call._turn_task.done() and call._play_task
+                  and call._play_task.done() and not call.playing())  # reply over
+    sent_before_bye = len(line.audio)
     await line.inbox.put(("bytes", loud(20) + quiet(10)))
     await asyncio.wait_for(task, 5)
     assert line.commands()[-1] == "HANGUP"
+    assert len(line.audio) > sent_before_bye           # "Goodbye." was played first
     assert call.turns == 1                             # goodbye isn't a PAL turn
 
 

@@ -306,8 +306,8 @@ class PhoneCall:
         self._last_activity = time.monotonic()
         log.info(f"[phone] {self.origin} said: {text[:120]!r}")
         if is_goodbye(text):
+            await self.say("Goodbye.")       # starts playing; hang up once it's done
             self._hangup_after_play = True
-            await self.say("Goodbye.")
             return
         self.turns += 1
         reply, wav = await self._run_turn(self.origin, text)
