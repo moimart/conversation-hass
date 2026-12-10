@@ -280,6 +280,16 @@ def engine_for_model(model: str, ollama_model: str = "") -> str:
     return "cloud"
 
 
+def spoken_now(now) -> str:
+    """The current time as the model should say it, e.g. "Thursday 10 December
+    2026, 7:38 PM (19:38 CET). Say this time as given; don't convert it."
+    Models mis-read a bare "2026-12-10 19:38:07" when speaking (8:38, the 7th…)."""
+    twelve = now.strftime("%I:%M %p").lstrip("0")
+    return (f"{now.strftime('%A')} {now.day} {now.strftime('%B %Y')}, {twelve} "
+            f"({now.strftime('%H:%M')} {now.strftime('%Z')}). "
+            "Say this time as given; don't convert it.")
+
+
 class ConversationManager:
     """Manages the conversation state machine and LLM interactions via MCP."""
 
@@ -482,8 +492,7 @@ class ConversationManager:
         # datetime.now().astimezone() uses the system's /etc/localtime
         # (mounted from host) — automatically handles DST, works on any distro,
         # no timezone name detection needed
-        now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %A %Z")
-        prompt = f"{self._system_prompt}\n\nCurrent date and time: {now}"
+        prompt = f"{self._system_prompt}\n\nCurrent date and time: {spoken_now(datetime.now().astimezone())}"
         if self._context_summary:
             prompt += (
                 "\n\n[Earlier in this conversation (summarized):]\n"

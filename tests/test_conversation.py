@@ -615,3 +615,12 @@ def test_augment_ignores_non_call_hints():
     assert hint is not None and hint.tool == "start_timer"
     out = _augment_call_hint_with_directory(hint, lambda: [{"name": "Cheesy", "online": True}])
     assert "Cheesy" not in out.sentence   # a timer hint is left untouched
+
+
+def test_spoken_now_is_unambiguous():
+    from datetime import datetime, timezone, timedelta
+    from server.app.conversation import spoken_now
+    now = datetime(2026, 12, 10, 19, 38, 7, tzinfo=timezone(timedelta(hours=1), "CET"))
+    assert spoken_now(now).startswith("Thursday 10 December 2026, 7:38 PM (19:38 CET).")
+    morning = datetime(2026, 1, 5, 9, 5, tzinfo=timezone.utc)
+    assert "9:05 AM (09:05 UTC)" in spoken_now(morning)
