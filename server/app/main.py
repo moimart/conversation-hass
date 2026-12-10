@@ -641,6 +641,9 @@ async def lifespan(app: FastAPI):
         a satellite origin TOKEN to its non-secret device_name at write time —
         the raw token must never reach the log."""
         origin = source
+        if origin is None and origin_token and str(origin_token).startswith("phone:"):
+            from .phone import phone_label
+            origin = phone_label(origin_token)
         if origin is None and origin_token and state.pairing is not None:
             origin = state.pairing.device_name(origin_token)
         await state.conversation_log.log(kind, text, origin=origin, meta=meta)
@@ -1378,6 +1381,8 @@ app.include_router(_agent_llm_router)
 app.include_router(_agent_router)
 from .oauth_mcp import router as _oauth_router  # noqa: E402
 app.include_router(_oauth_router)
+from .routes_phone import router as _phone_router  # noqa: E402
+app.include_router(_phone_router)
 
 # Re-export the moved WS + HTTP handlers and request models so existing
 # callers/tests that do `from .main import <handler>` (or `srv.<handler>`)
