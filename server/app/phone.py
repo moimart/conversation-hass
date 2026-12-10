@@ -119,6 +119,7 @@ class Endpointer:
         self._quiet = 0           # consecutive silent chunks (inside an utterance)
         self._speech_n = 0        # speech chunks in this utterance
         self.speaking = False
+        self.peak = 0.0           # highest speech probability seen (diagnostics)
 
     def reset(self) -> None:
         self._buf = b""
@@ -140,9 +141,12 @@ class Endpointer:
 
     def _step(self, chunk: bytes) -> bytes | None:
         try:
-            voiced = self._prob(chunk) >= self.threshold
+            p = self._prob(chunk)
         except Exception:
-            voiced = False
+            log.debug("[phone] VAD failed on a chunk", exc_info=True)
+            p = 0.0
+        self.peak = max(self.peak, p)
+        voiced = p >= self.threshold
         if not self.speaking:
             self._preroll.append(chunk)
             self._voiced = self._voiced + 1 if voiced else 0
@@ -220,6 +224,7 @@ class PhoneCall:
         self._hangup_after_play = False
         self.closed = False
         self.turns = 0
+        self.rx_bytes = 0
 
     # ---- control ------------------------------------------------------------
     async def _command(self, command: str, **fields) -> None:
@@ -315,6 +320,7 @@ class PhoneCall:
         self._turn_task = asyncio.create_task(self.handle_utterance(pcm))
 
     async def _on_audio(self, data: bytes) -> None:
+        self.rx_bytes += len(data)
         was = self.endpointer.speaking
         utterances = self.endpointer.feed(data)
         if self.endpointer.speaking and not was:
@@ -397,7 +403,9 @@ class PhoneCall:
                 if task is not None and not task.done():
                     task.cancel()
             await self.hangup()
-            log.info(f"[phone] {self.origin}: call ended after {self.turns} turn(s)")
+            log.info(f"[phone] {self.origin}: call ended after {self.turns} turn(s) "
+                     f"({pcm_seconds(self.rx_bytes):.1f}s of caller audio, "
+                     f"peak speech {self.endpointer.peak:.2f})")
 
 
 # ---- PAL glue ------------------------------------------------------------------
