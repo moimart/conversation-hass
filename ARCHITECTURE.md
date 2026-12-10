@@ -25,6 +25,7 @@ and [`MQTT.md`](./MQTT.md). For theme authoring see
 - [Custom orbs](#custom-orbs)
 - [Satellite gateway (remote access)](#satellite-gateway-remote-access)
 - [Push notifications](#push-notifications)
+- [House phones (Asterisk)](#house-phones-asterisk)
 - [Live runtime config](#live-runtime-config)
 - [Sendspin (multi-room audio)](#sendspin-multi-room-audio)
 - [Self-healing behaviour](#self-healing-behaviour)
@@ -621,6 +622,37 @@ gateway stays secret-free. Devices register their token via
 
 ---
 
+## House phones (Asterisk)
+
+`server/app/phone.py` + `routes_phone.py`. An Asterisk extension dials
+`Dial(WebSocket/pal/c(slin16)f(json)v(caller=…))`. Asterisk opens
+`ws://<ai-server>:8765/ws/phone` and streams the call as 16 kHz PCM. Each call
+runs as a `PhoneCall`:
+
+```
+caller audio ─► Endpointer (Silero VAD, 32 ms windows; 0.7 s of silence, or
+                no audio for 0.7 s, ends an utterance)
+            ─► transcriber (the hub's STT service)
+            ─► run_private_turn(origin "phone:<caller>")
+                   = the watch's wait_reply path: on_silence() runs a normal
+                     turn; the reply comes from history and the audio from the
+                     satellite TTS cache (send_to_device is a no-op for a
+                     phone origin, so the hub stays silent)
+            ─► TTS WAV → 16 kHz PCM → START_MEDIA_BUFFERING, whole frames,
+               STOP_MEDIA_BUFFERING (Asterisk re-times it)
+```
+
+- **Barge-in**: speech that starts during playback sends `FLUSH_MEDIA`. The
+  first 0.4 s of playback is ignored so the line's own echo can't cut PAL off.
+- **Ending**: "goodbye" plays "Goodbye." then sends `HANGUP`. So do 2 minutes
+  with nobody talking (`PAL_PHONE_IDLE_S`) and a 30-minute cap.
+- **Spoken cues and memory** work per line: "switch to the cloud" is keyed by
+  the `phone:<caller>` origin, and the conversation thread is PAL's one shared
+  thread.
+- A new utterance that arrives while PAL is still answering is ignored.
+
+---
+
 ## Live runtime config
 
 A handful of settings can be changed from HA without restarting the
@@ -748,6 +780,7 @@ conversation-hass/
 │       ├── pairing.py                              # device pairing, tokens, push-register
 │       ├── conversation_log.py                     # postgres log (text + image thumbnails)
 │       ├── timers.py / alarm.py                    # voice timers + finish alarm
+│       ├── phone.py / routes_phone.py              # house phones: Asterisk chan_websocket → /ws/phone → private PAL turns
 │       ├── push.py / push_providers.py             # APNs/FCM dispatch, signed image URLs, creds
 │       ├── media.py / media_player.py / streaming.py / go2rtc.py / qr_code.py   # orb image/video/stream
 │       ├── photo_frame.py / display.py             # ambient photo frame + hub display control

@@ -62,6 +62,7 @@ the hub UI.
   - [`/ws/ptt`](#wsptt)
   - [`/ws/ui`](#wsui)
   - [`/ws/audio`](#wsaudio)
+  - [`/ws/phone`](#wsphone)
 - [RPi audio_streamer (port 8080)](#rpi-audio_streamer-port-8080)
 - [Errors and status codes](#errors-and-status-codes)
 
@@ -111,6 +112,7 @@ internet-reachable **only** if its "Gateway" cell is ✓.
 | `POST /api/satellite/photo_frame/{start,stop}` | ✓ | ✓ | token |
 | `GET /api/push/image/{id}.jpg` | ✓ | ✓ | **signed URL** (HMAC, no token) |
 | `WS /ws/ui` | ✓ (mirror, tokenless) | ✓ | **token REQUIRED** on the gateway |
+| `WS /ws/phone` | ✓ | — | LAN-only; `PAL_PHONE_KEY` if set |
 | `POST /api/speak` | ✓ | — | LAN-only |
 | `POST /api/mute`, `GET /api/mute`, `POST /api/volume` | ✓ | — | LAN-only |
 | `GET`/`POST /api/display`, `…/photo_frame/idle` | ✓ | — | LAN-only |
@@ -1093,6 +1095,31 @@ parties — it's a stateful pipeline assuming exactly one peer.
 
 Documented here for completeness — the protocol evolves with the audio
 pipeline and the audio_streamer.
+
+### `/ws/phone`
+
+**Asterisk's WebSocket media channel** (`chan_websocket`, Asterisk 22.6+)
+connects here once per call to PAL's extension. Setup: README, "House phones
+(Asterisk)".
+
+* **Query**: `caller=<caller id>`, which names the turn origin `phone:<caller>`
+  ("Phone 101" in the conversation log). With `PAL_PHONE_KEY` set, the key is
+  required as the Basic-auth password or as `?key=`.
+* **Subprotocol**: `media` (echoed when offered).
+* **Asterisk → PAL (binary)**: the caller's audio, slin16 (16 kHz, 16-bit
+  mono). Dial with `c(slin16)`.
+* **Asterisk → PAL (text)**: JSON control events (`f(json)`). PAL uses
+  `MEDIA_START` (for `optimal_frame_size`), `MEDIA_XOFF` / `MEDIA_XON` (flow
+  control) and `MEDIA_BUFFERING_COMPLETED`. The plain-text format is understood
+  too.
+* **PAL → Asterisk (binary)**: TTS audio, slin16. Each message is a whole
+  number of frames and under 64 KB, at most about 8 s ahead of playback.
+* **PAL → Asterisk (text)**: `START_MEDIA_BUFFERING`, `STOP_MEDIA_BUFFERING`,
+  `FLUSH_MEDIA` (barge-in) and `HANGUP` (after "goodbye", the idle timeout, or
+  30 min).
+
+Each utterance runs as a private PAL turn, like `wait_reply` on
+`/api/command`: nothing is echoed to the hub.
 
 ---
 

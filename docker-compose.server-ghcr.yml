@@ -13,6 +13,11 @@ services:
       - VLLM_URL=${VLLM_URL:-http://host.docker.internal:8000}
       - LLM_BACKEND=${LLM_BACKEND:-ollama}
       - VLLM_CONTEXT_MAX=${VLLM_CONTEXT_MAX:-1048576}
+      - PAL_PHONE_GREETING=${PAL_PHONE_GREETING-Hi, this is PAL. How can I help?}
+      - PAL_PHONE_BARGE_IN=${PAL_PHONE_BARGE_IN:-1}
+      - PAL_PHONE_IDLE_S=${PAL_PHONE_IDLE_S:-120}
+      - PAL_PHONE_VOICE=${PAL_PHONE_VOICE:-}
+      - PAL_PHONE_KEY=${PAL_PHONE_KEY:-}
       - WAKE_WORD=${WAKE_WORD-hey hal}
       - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
       - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2}

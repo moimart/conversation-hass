@@ -214,6 +214,49 @@ push). Requires an Apple Developer account (APNs key) and a Firebase project
 never committed). Setup notes in `CLAUDE.md`; the build/install is in
 [`mobile/README.md`](./mobile/README.md).
 
+### House phones (Asterisk)
+
+If you run an **Asterisk** PBX (22.6 or newer), ordinary phones can call PAL. A
+call to PAL's extension streams over Asterisk's WebSocket media channel to the
+AI server's `/ws/phone`. There, PAL:
+
+- greets the caller;
+- detects when they stop talking (Silero VAD);
+- transcribes with the hub's STT;
+- answers with a normal agent turn, including tools and the local/cloud cues;
+- speaks the reply back down the line.
+
+Each call is **private** like a watch turn: the hub doesn't show or speak it.
+The activity log labels it "Phone 101". You can **talk over PAL** to interrupt
+it, and saying **"goodbye"** hangs up. Nothing needs installing on the phones.
+Analog phones work through an ATA (e.g. a Grandstream HT801).
+
+On the PBX, add a connection to `websocket_client.conf` and an extension:
+
+```ini
+; websocket_client.conf
+[pal]
+type = websocket_client
+uri = ws://<ai-server>:8765/ws/phone
+protocols = media
+connection_type = per_call_config
+
+; extensions.conf, in the phones' context
+exten => 725,1,Dial(WebSocket/pal/c(slin16)f(json)v(caller=${URIENCODE(${CALLERID(num)})}),60)
+```
+
+| Variable              | Default                            | Description                                                   |
+|-----------------------|------------------------------------|---------------------------------------------------------------|
+| `PAL_PHONE_GREETING`  | `Hi, this is PAL. How can I help?` | Said when PAL picks up (empty = no greeting)                  |
+| `PAL_PHONE_BARGE_IN`  | `1`                                | Talking over PAL stops it (`0` if the line's echo cuts it off) |
+| `PAL_PHONE_IDLE_S`    | `120`                              | Hang up after this many seconds of nobody talking             |
+| `PAL_PHONE_VOICE`     | *(hub voice)*                      | A different TTS voice for calls                               |
+| `PAL_PHONE_KEY`       | *(unset)*                          | Shared secret: Asterisk must send it (`password =` in the connection, or `?key=`) |
+
+`/ws/phone` is LAN-only (the gateway never proxies it). With `PAL_PHONE_KEY`
+unset it follows the LAN trust below. With `HAL_REQUIRE_TOKEN=1` and no key,
+phone calls are refused.
+
 ---
 
 ## Integrations & extension points
@@ -526,8 +569,8 @@ exposing anything beyond your LAN.
 | **Satellite gateway** `:8766` (only if you expose it) | The internet, via your TLS ingress | **Token-gated allowlist** — every private route requires a paired-device token |
 
 **The LAN is trusted.** By default (`HAL_REQUIRE_TOKEN` unset) the AI server
-treats anything on your network as authorized — `/api/command`, `/ws/ui`, etc.
-need no token. Anyone on your Wi-Fi can talk to PAL, and **talking to PAL can
+treats anything on your network as authorized — `/api/command`, `/ws/ui`,
+`/ws/phone` (house phones), etc. need no token. Anyone on your Wi-Fi can talk to PAL, and **talking to PAL can
 control your house** (lights, locks, anything Home Assistant exposes), because
 PAL drives HA through the LLM. This is fine for a home LAN; it is **not** a
 public service. The satellite-only routes (`/api/satellite/*`) always require a
