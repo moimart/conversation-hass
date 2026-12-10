@@ -404,7 +404,7 @@ class PhoneCall:
                     task.cancel()
             await self.hangup()
             log.info(f"[phone] {self.origin}: call ended after {self.turns} turn(s) "
-                     f"({pcm_seconds(self.rx_bytes):.1f}s of caller audio, "
+                     f"({self.rx_bytes / (RATE * BYTES_PER_SAMPLE):.1f}s of caller audio, "
                      f"peak speech {self.endpointer.peak:.2f})")
 
 
