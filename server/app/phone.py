@@ -164,11 +164,18 @@ class Endpointer:
         else:
             self._quiet += 1
         if self._quiet >= self._end_n or len(self._utt) >= self._max_n:
-            utt, enough = b"".join(self._utt), self._speech_n >= self._min_n
-            self._utt, self._voiced, self._quiet, self._speech_n = [], 0, 0, 0
-            self.speaking = False
-            return utt if enough else None
+            return self.flush()
         return None
+
+    def flush(self) -> bytes | None:
+        """End the current utterance now (the line went quiet: some callers
+        send no audio at all during silence). None if it was too short."""
+        if not self.speaking:
+            return None
+        utt, enough = b"".join(self._utt), self._speech_n >= self._min_n
+        self._utt, self._voiced, self._quiet, self._speech_n = [], 0, 0, 0
+        self.speaking = False
+        return utt if enough else None
 
 
 def silero_prob() -> Callable[[bytes], float]:
@@ -225,6 +232,8 @@ class PhoneCall:
         self.closed = False
         self.turns = 0
         self.rx_bytes = 0
+        self._last_audio = time.monotonic()
+        self.endpointer_gap_s = 0.7      # no audio this long = the caller stopped
 
     # ---- control ------------------------------------------------------------
     async def _command(self, command: str, **fields) -> None:
@@ -321,6 +330,7 @@ class PhoneCall:
 
     async def _on_audio(self, data: bytes) -> None:
         self.rx_bytes += len(data)
+        self._last_audio = time.monotonic()
         was = self.endpointer.speaking
         utterances = self.endpointer.feed(data)
         if self.endpointer.speaking and not was:
@@ -360,6 +370,7 @@ class PhoneCall:
     # ---- main loop ----------------------------------------------------------
     async def run(self) -> None:
         started = time.monotonic()
+        recv: asyncio.Future | None = None
         try:
             while not self.closed:
                 now = time.monotonic()
@@ -376,10 +387,18 @@ class PhoneCall:
                 if self._hangup_after_play and not self.playing() and (
                         self._play_task is None or self._play_task.done()):
                     break
-                try:
-                    kind, data = await asyncio.wait_for(self._receive(), timeout=0.5)
-                except asyncio.TimeoutError:
+                if (self.endpointer.speaking
+                        and now - self._last_audio > self.endpointer_gap_s):
+                    utt = self.endpointer.flush()
+                    if utt:
+                        self._on_utterance(utt)
+                if recv is None:
+                    recv = asyncio.ensure_future(self._receive())
+                done, _ = await asyncio.wait({recv}, timeout=0.1)
+                if not done:
                     continue
+                kind, data = recv.result()
+                recv = None
                 if kind == "close":
                     self.closed = True
                     break
@@ -399,7 +418,7 @@ class PhoneCall:
                     if isinstance(msg, dict):
                         await self._on_event(msg)
         finally:
-            for task in (self._turn_task, self._play_task):
+            for task in (self._turn_task, self._play_task, recv):
                 if task is not None and not task.done():
                     task.cancel()
             await self.hangup()

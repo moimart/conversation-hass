@@ -309,3 +309,27 @@ def test_gateway_does_not_proxy_the_phone_socket():
     import pathlib
     src = pathlib.Path(__file__).resolve().parents[1].joinpath("gateway", "gateway.py").read_text()
     assert "/ws/phone" not in src
+
+
+@pytest.mark.asyncio
+async def test_utterance_ends_when_the_caller_sends_no_audio_in_silence():
+    """Some callers (Asterisk Local channels, ATAs with silence suppression)
+    send nothing while quiet: the turn must still start once audio stops."""
+    line = FakeLine()
+    call, turns = make_call(line, greeting="")
+    call.endpointer_gap_s = 0.2
+    task = asyncio.create_task(call.run())
+    await line.inbox.put(("bytes", loud(20)))          # speech, then nothing at all
+    await _settle(call, lambda: turns)
+    assert turns == [("phone:101", "what time is it")]
+    await line.inbox.put(("close", None))
+    await asyncio.wait_for(task, 5)
+
+
+def test_endpointer_flush():
+    ep = Endpointer(energy_prob)
+    assert ep.flush() is None
+    ep.feed(loud(20))
+    assert ep.speaking and ep.flush() and not ep.speaking
+    ep.feed(loud(4))
+    assert ep.flush() is None                          # too short
