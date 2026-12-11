@@ -245,6 +245,9 @@ connection_type = per_call_config
 exten => 725,1,Dial(WebSocket/pal/c(slin16)f(json)v(caller=${URIENCODE(${CALLERID(num)})}),60)
 ```
 
+The first four can also be changed live on the settings page (below); the
+variables only seed them the first time.
+
 | Variable              | Default                            | Description                                                   |
 |-----------------------|------------------------------------|---------------------------------------------------------------|
 | `PAL_PHONE_GREETING`  | `How can I help you?` | Said when PAL picks up (empty = no greeting)                  |
@@ -258,6 +261,30 @@ unset it follows the LAN trust below. With `HAL_REQUIRE_TOKEN=1` and no key,
 phone calls are refused.
 
 ---
+
+### Settings page
+
+`http://<ai-server-ip>:8765/settings` (same page as `/agent`; in the app,
+Settings → PAL → *Agent & tools*) also holds the settings that Home Assistant
+and the apps don't show. Every change applies at once, without a restart:
+
+- **Listening & replies**: how long a pause ends your sentence; how long PAL
+  takes an answer without the wake word after it asked you a question (0 =
+  always say the wake word); reply length (short / normal / detailed).
+- **Persona**: edit PAL's personality and standing instructions. The edited
+  copy is kept in `server/runtime/persona.txt`; *Reset to original* goes back
+  to `server/system_prompt.txt`.
+- **Phone calls**: greeting, whether callers can interrupt, hang-up delay,
+  phone voice. The line password stays in `.env` (`PAL_PHONE_KEY`), because
+  Asterisk must be given the same one.
+- **Kiosk**: how often the hub screen picture is refreshed (0 = off), pausing
+  music while PAL speaks and which player, and a button to reload the hub
+  screen.
+
+The values live in `runtime/config.json`; `END_OF_SPEECH_S`,
+`FOLLOWUP_WINDOW_S`, `REPLY_LENGTH`, `SNAPSHOT_INTERVAL_S`,
+`SENDSPIN_PAUSE_DURING_TTS`, `SENDSPIN_PLAYER_ENTITY` and the `PAL_PHONE_*`
+variables only seed them on first boot.
 
 ## Integrations & extension points
 

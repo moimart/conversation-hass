@@ -261,6 +261,15 @@ voice / app / Round ─► PAL: STT, persona + time + memories + history, local-
   (`routes_agent.py`; LAN, and the app's Settings → PAL → Agent & tools),
   stored in `runtime/hermes_mcp.json`; saving restarts Hermes via
   `pal-llm-control`.
+- **Other settings on the same page** (`settings.py`) — values HA and the
+  apps don't show, kept in runtime config and applied live: the end-of-speech
+  pause (`AudioPipeline.silence_threshold`), the follow-up window (after a
+  question PAL accepts an answer without the wake word for N seconds), reply
+  length (one extra line in the system prompt), the persona
+  (`runtime/persona.txt` over `system_prompt.txt`), phone-call settings (read
+  per call), the music pause, and the kiosk (`kiosk_settings` /
+  `kiosk_reload` to the hub's audio_streamer, which acts on them itself:
+  snapshot interval, CDP page reload). The page describes behaviour only.
 - **Config** — PAL renders Hermes' `config.yaml` + `SOUL.md` into
   `server/runtime/hermes` (= its `/opt/data`) at boot and on every page change
   (`hermes_agent.py`). Shared secret: `HERMES_API_KEY` (PAL → Hermes, and
@@ -774,6 +783,7 @@ conversation-hass/
 │       ├── conversation.py                         # turn engine: local/cloud choice, intent hints+guard, Hermes turn, own tool loop
 │       ├── hermes_agent.py / agent_llm.py / agent_mcp.py  # Hermes client + config, its model proxy, its tools
 │       ├── engine_choice.py / routes_agent.py      # spoken local/cloud cues; the /agent settings page (+ agent_page.html)
+│       ├── settings.py                             # settings only on that page: listening, persona, phone, kiosk (applied live)
 │       ├── round_cloud.py / vllm_backend.py        # per-device cloud turns; PAL's own vLLM client
 │       ├── openclaw_client.py / cloud_llm.py       # legacy agentic path + cloud transport
 │       ├── mcp_client.py / mcp_server.py / local_tools*.py          # MCP + in-process LocalTools

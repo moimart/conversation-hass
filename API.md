@@ -418,6 +418,12 @@ open on the LAN unless `HAL_REQUIRE_TOKEN` is set.
 | `PUT /api/agent/servers/{name}` | Update (same body; an empty header value keeps the stored one) |
 | `DELETE /api/agent/servers/{name}` | Remove |
 | `POST /api/agent/servers/test` | Connect and list tools: `{url, transport, headers[, name]}` (or `{name:"pal"}`) → `{ok, tools, error}` |
+| `GET /settings` | Same page as `/agent` |
+| `GET /api/settings` | `{schema:[{key, group, kind, label, help, min, max, step, unit, choices}], values:{…}, voices:[…], phone:{line_password}, persona:{text, edited, max}, kiosk:{connected}}` |
+| `PUT /api/settings` | `{key: value, …}` → `{values}`; all-or-nothing, 400 with a readable `error` on a bad value. Keys: `end_of_speech_s`, `followup_window_s`, `reply_length` (`short`\|`normal`\|`detailed`), `phone_greeting`, `phone_barge_in`, `phone_idle_s`, `phone_voice`, `kiosk_snapshot_s` (0 or 5–3600), `sendspin_pause_during_tts`, `sendspin_player_entity` |
+| `PUT /api/settings/persona` | `{text}` → `{text, edited:true}` (PAL's system prompt, from the next turn) |
+| `DELETE /api/settings/persona` | Back to the original → `{text, edited:false}` |
+| `POST /api/settings/kiosk/reload` | Reload the hub screen → `{ok}`; 503 when the hub isn't connected |
 
 Internal, never through the gateway, Bearer `HERMES_API_KEY`:
 
