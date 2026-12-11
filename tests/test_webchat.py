@@ -705,10 +705,81 @@ def test_orb_routes_need_a_session(signed_in, tmp_path):
     assert app.client.get("/webchat/orb/idle").status_code == 404
 
 
-def test_schedule_questions_steer_to_the_calendar_without_forcing():
-    assert wc.web_intent("what do I have tomorrow?") == ("show_calendar", None)
-    assert wc.web_intent("any meetings this week") == ("show_calendar", None)
-    assert wc.web_intent("what's on my calendar") == ("show_calendar", {})
-    assert wc.web_intent("tell me a joke") is None
+def test_calendar_questions_in_any_wording_get_the_calendar():
+    import datetime as dt
+    for q in ("What's my calendar for next week?", "what do I have tomorrow?", "any meetings this week",
+              "what's on my calendar", "Show me my schedule", "agenda for friday", "birthdays this month",
+              "what am I doing on saturday"):
+        assert wc.web_intent(q) is not None and wc.web_intent(q)[0] == "show_calendar", q
+    for q in ("tell me a joke", "turn on the office light", "what's the weather tomorrow"):
+        assert wc.web_intent(q) is None, q
+    # "show it to me" right after a calendar question
+    assert wc.web_intent("Show it to me", "What's my calendar for next week?")[0] == "show_calendar"
+    assert wc.web_intent("Show it to me", "turn on the lights") is None
     note = wc.web_hint_note("show_calendar")
     assert "anchor_date" in note and "every event" in note
+
+
+def test_calendar_args_fit_the_question():
+    fri = __import__("datetime").date(2026, 12, 11)          # a Friday
+    a = lambda q: wc.calendar_args(q, fri)
+    assert a("What's my calendar for next week?") == {"view": "week", "anchor_date": "2026-12-18"}
+    assert a("this week") == {"view": "week", "anchor_date": "2026-12-11"}
+    assert a("what do I have tomorrow") == {"view": "day", "anchor_date": "2026-12-12"}
+    assert a("today") == {"view": "day", "anchor_date": "2026-12-11"}
+    assert a("on monday") == {"view": "day", "anchor_date": "2026-12-14"}
+    assert a("friday") == {"view": "day", "anchor_date": "2026-12-11"}
+    assert a("next friday") == {"view": "day", "anchor_date": "2026-12-18"}
+    assert a("this weekend") == {"view": "week", "anchor_date": "2026-12-12"}
+    assert a("next month") == {"view": "month", "anchor_date": "2027-01-01"}
+    assert a("last month") == {"view": "month", "anchor_date": "2026-11-01"}
+    assert a("my calendar") == {"view": "month", "anchor_date": "2026-12-11"}
+
+
+def _turn_state(tmp_path, reply_text, agent_tools=()):
+    import asyncio as _a
+    from server.app import webchat as w
+    calls = []
+
+    class Tools:
+        def called_since(self, name, since):
+            return False
+
+        async def call_tool(self, name, args):
+            calls.append((name, args))
+            w_state.webchat_sink.add_card({"domain": "calendar", "title": "Dec 14 – 20, 2026", "events": []})
+            return "All calendars, Dec 14 – 20 (a calendar preview is now in the chat above your answer, so keep the answer short): no events."
+
+    class Hermes:
+        async def chat(self, messages, model):
+            for n in agent_tools:
+                w_state.webchat_sink.note_tool(n, {}, "")
+            return SimpleNamespace(text=reply_text, elapsed_s=0.1)
+    conv = SimpleNamespace(_system_prompt="You are PAL.", memory=None, hermes=Hermes(), cloud_llm=None,
+                           cloud_llm_model="", _cloud_any=lambda: None)
+    w_state = SimpleNamespace(conversation=conv, local_tools=Tools(), webchat=SimpleNamespace(turn_lock=_a.Lock()),
+                              webchat_sink=None)
+    thread = w.Thread(str(tmp_path))
+    thread.add("user", "What's my calendar for next week?")
+    return w_state, thread, calls
+
+
+def test_calendar_guard_adds_the_card_and_keeps_a_real_answer(tmp_path):
+    import asyncio as _a
+    state, thread, calls = _turn_state(tmp_path, "Next week is quiet: recycling on Thursday.",
+                                       agent_tools=["ha_config_get_calendar_events"])
+    out = _a.run(wc.run_turn(state, SimpleNamespace(id="s"), thread, "What's my calendar for next week?", []))
+    assert calls and calls[0][0] == "show_calendar" and calls[0][1]["view"] == "week"
+    assert out["text"] == "Next week is quiet: recycling on Thursday."
+    assert out["cards"][0]["domain"] == "calendar"
+
+
+def test_calendar_guard_introduces_the_card_when_the_model_did_not_look(tmp_path):
+    import asyncio as _a
+    state, thread, calls = _turn_state(tmp_path, "It's displayed on screen now.")
+    thread.add("assistant", "Next week is quiet.")
+    thread.add("user", "Show it to me")
+    out = _a.run(wc.run_turn(state, SimpleNamespace(id="s"), thread, "Show it to me", []))
+    assert calls[0][0] == "show_calendar"
+    assert out["text"] == "Here's your calendar for Dec 14 – 20, 2026."
+    assert out["cards"][0]["title"] == "Dec 14 – 20, 2026"

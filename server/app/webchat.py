@@ -538,13 +538,18 @@ class MediaSink:
         from .webchat_cards import Tracker
         self.entities = Tracker()      # lights / switches / thermostats / players touched
         self.extra_cards: list[dict] = []  # e.g. a calendar preview
+        self.tool_names: list[str] = []    # MCP tools the agent called this turn
 
     def add_card(self, card: dict | None) -> None:
         if card and len(self.extra_cards) < 4:
             self.extra_cards.append(card)
 
     def note_tool(self, name: str, arguments, result) -> None:
+        self.tool_names.append(name or "")
         self.entities.note(name, arguments, result)
+
+    def used_tool(self, part: str) -> bool:
+        return any(part in n for n in self.tool_names)
 
     async def cards(self, reply: str) -> list[dict]:
         from .webchat_cards import collect
@@ -605,26 +610,74 @@ _SCREEN_CLAIM = re.compile(r"\b(on (the )?(screen|orb|hub|kiosk)|(is|are) (now )
 # Web-only wording on top of the voice hints (conversation._INTENT_HINTS).
 _WEB_HINTS = [
     (re.compile(r"\b(show|open|display|bring up|pull up|see|list|give)\b.{0,40}\bactivity (log|history)\b", re.I),
-     "show_conversation_log", {}),
-    (re.compile(r"\b(show|open|display|bring up|pull up|see|list|what'?s (on|in))\b.{0,30}\b(my |the )?calendar\b", re.I),
-     "show_calendar", {}),
-    # schedule questions: steer to the calendar (its card), but no forced call
-    (re.compile(r"\b(my |the )?(schedule|agenda|appointments?|meetings?|plans|events)\b.{0,30}"
-                r"\b(today|tonight|tomorrow|this|next|on (mon|tues|wednes|thurs|fri|satur|sun)day|weekend)\b"
-                r"|\bwhat (do|have) (i|we) (got |have )?(on |planned )?(for )?(today|tonight|tomorrow|this|next|on )", re.I),
-     "show_calendar", None),
+     "show_conversation_log"),
 ]
 
+# Calendar questions, in any wording: they get the calendar card. "calendar",
+# "schedule" or "agenda" alone is enough; appointments / meetings / plans /
+# events need a time word; "what do I have tomorrow" too.
+_TIME_WORDS = (r"(today|tonight|tomorrow|yesterday|this|next|last|weekend|week|month|"
+               r"(mon|tues|wednes|thurs|fri|satur|sun)day)")
+_CALENDAR_ASK = re.compile(
+    r"\b(calendar|schedule|agenda|diary)\b"
+    r"|\b(appointments?|meetings?|plans|events?|birthdays?)\b.{0,40}\b" + _TIME_WORDS + r"\b"
+    r"|\b" + _TIME_WORDS + r"\b.{0,30}\b(appointments?|meetings?|plans|events?|birthdays?)\b"
+    r"|\bwhat(?:'?s| is| do| have| am)? (?:i |we )?(?:got |have |doing |planned |on )*(?:for |on )?"
+    r"(today|tonight|tomorrow|this|next|on (mon|tues|wednes|thurs|fri|satur|sun)day)", re.I)
+# "show it to me" right after a calendar question
+_SHOW_IT = re.compile(r"^\W*(please\W+)?(show|display|let me see|can i see|could you show|open|"
+                      r"put it up|i want to see)\b.{0,20}$", re.I)
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
-def web_intent(text: str):
-    """(tool, guard_args or None) for a request that maps to a screen tool."""
+
+def calendar_args(text: str, today=None) -> dict:
+    """show_calendar arguments that fit a question (pure; `today` = a date)."""
+    import datetime as _dt
+    today = today or _dt.date.today()
+    t = (text or "").lower()
+    nxt = bool(re.search(r"\bnext\b", t))
+    if "tomorrow" in t:
+        return {"view": "day", "anchor_date": (today + _dt.timedelta(days=1)).isoformat()}
+    if "yesterday" in t:
+        return {"view": "day", "anchor_date": (today - _dt.timedelta(days=1)).isoformat()}
+    if re.search(r"\b(today|tonight)\b", t):
+        return {"view": "day", "anchor_date": today.isoformat()}
+    for i, name in enumerate(_WEEKDAYS):
+        if re.search(rf"\b{name}\b", t):
+            ahead = (i - today.weekday()) % 7
+            if ahead == 0 and nxt:
+                ahead = 7
+            return {"view": "day", "anchor_date": (today + _dt.timedelta(days=ahead)).isoformat()}
+    if "weekend" in t:
+        sat = today + _dt.timedelta(days=(5 - today.weekday()) % 7 + (7 if nxt else 0))
+        return {"view": "week", "anchor_date": sat.isoformat()}
+    if re.search(r"\bweek\b", t):
+        delta = 7 if nxt else (-7 if re.search(r"\blast week\b", t) else 0)
+        return {"view": "week", "anchor_date": (today + _dt.timedelta(days=delta)).isoformat()}
+    if re.search(r"\bmonth\b", t) and (nxt or re.search(r"\blast month\b", t)):
+        first = today.replace(day=1)
+        if nxt:
+            first = (first + _dt.timedelta(days=32)).replace(day=1)
+        else:
+            first = (first - _dt.timedelta(days=1)).replace(day=1)
+        return {"view": "month", "anchor_date": first.isoformat()}
+    return {"view": "month", "anchor_date": today.isoformat()}
+
+
+def web_intent(text: str, previous: str = ""):
+    """(tool, guard_args or None) for a request that maps to a screen tool.
+    `previous` = the user's message before this one (for "show it to me")."""
     from .conversation import _match_intent_hint
     hint = _match_intent_hint(text or "")
     if hint is not None:
         return hint.tool, hint.guard_args
-    for rx, tool, guard in _WEB_HINTS:
+    for rx, tool in _WEB_HINTS:
         if rx.search(text or ""):
-            return tool, guard
+            return tool, {}
+    if _CALENDAR_ASK.search(text or ""):
+        return "show_calendar", calendar_args(text)
+    if previous and len(text or "") <= 40 and _SHOW_IT.search(text or "") and _CALENDAR_ASK.search(previous):
+        return "show_calendar", calendar_args(previous)
     return None
 
 
@@ -737,7 +790,8 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
                                                   f"{len(a.get('frames', []))} frames follow]"})
             for fr in a.get("frames", []):
                 parts.append({"type": "image_url", "image_url": {"url": data_url(os.path.join(thread.dir, fr))}})
-    intent = web_intent(text)
+    previous = next((m.get("text", "") for m in reversed(thread.messages[:-1]) if m.get("role") == "user"), "")
+    intent = web_intent(text, previous)
     if intent is not None:
         parts[0] = {"type": "text", "text": f"{parts[0]['text']}\n\n{web_hint_note(intent[0])}"}
     tools = getattr(state, "local_tools", None)
@@ -765,7 +819,14 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
                     and client is not None and not _tool_was_used(tools, intent[0], t0)):
                 log.info(f"[webchat] {intent[0]} wasn't called; calling it directly")
                 result = _clean_tool_text(await tools.call_tool(intent[0], intent[1]))
-                if result:
+                if intent[0] == "show_calendar":
+                    # the card carries the calendar; keep the model's answer when it
+                    # read the calendar itself, else just introduce the card
+                    if not sink.used_tool("calendar") or _SCREEN_CLAIM.search(reply or ""):
+                        card = sink.extra_cards[-1] if sink.extra_cards else None
+                        reply = (f"Here's your calendar for {card['title']}." if card and card.get("title")
+                                 else (result or reply))
+                elif result:
                     reply = result
         finally:
             state.webchat_sink = None
