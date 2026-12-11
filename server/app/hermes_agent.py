@@ -98,8 +98,8 @@ def clean_server(raw: dict) -> dict:
         raise ServerError("name: lowercase letters, digits, - or _ (max 32)")
     if name == PAL_SERVER:
         raise ServerError("'pal' is PAL's own tools and can't be changed")
-    if name == "browser":
-        raise ServerError("'browser' is PAL's own browser; pick another name")
+    if name in ("browser", "pal_browser"):
+        raise ServerError(f"'{name}' is taken by PAL's own browser; pick another name")
     url = str(raw.get("url", "")).strip()
     if not URL_RE.match(url) or len(url) > 500:
         raise ServerError("url must be an http(s) URL")
@@ -243,7 +243,8 @@ def write_config(servers: list[dict] | None = None, *, home: str | None = None) 
     os.makedirs(home, exist_ok=True)
     from .pal_browser import spec as browser_spec
     servers = load_servers() if servers is None else servers
-    if browser_spec() and not any(s["name"] == "browser" for s in servers):
+    from .pal_browser import NAME as BROWSER
+    if browser_spec() and not any(s["name"] == BROWSER for s in servers):
         servers = servers + [browser_spec()]          # PAL's own browser, relayed too
     cfg = render_config(servers,
                         pal_base=pal_base_for_hermes(), key=api_key(),

@@ -32,7 +32,7 @@ def test_spec_follows_the_env(monkeypatch):
     assert pb.spec() is None and not pb.enabled()
     monkeypatch.setenv("PAL_BROWSER_URL", "http://pal-browser:8931/mcp")
     s = pb.spec()
-    assert s["name"] == "browser" and "page_evaluate" in s["exclude"] and "page_run_code_unsafe" in s["exclude"]
+    assert s["name"] == "pal_browser" and "page_evaluate" in s["exclude"] and "page_run_code_unsafe" in s["exclude"]
     assert pb.agent_name("browser_click") == "page_click" and pb.tool_name("page_click") == "browser_click"
 
 
@@ -132,20 +132,20 @@ async def test_relay_applies_the_browser_rules(monkeypatch):
     thread = SimpleNamespace(messages=[{"role": "user", "seq": 1, "text": "buy it"}])
     st = _state(sink=SimpleNamespace(thread=thread, note_tool=lambda *a: None))
     st.ext_mcp = Relay()
-    tools = await agent_mcp._ext_tools(st, "browser")
+    tools = await agent_mcp._ext_tools(st, pb.NAME)
     assert [t.name for t in tools] == ["page_navigate", "page_click"]   # Hermes drops browser_* names
     assert "Never type passwords" in tools[0].description
-    await agent_mcp._ext_call(st, "browser", "page_navigate", {"url": "https://example.com"})
+    await agent_mcp._ext_call(st, pb.NAME, "page_navigate", {"url": "https://example.com"})
     with pytest.raises(RuntimeError, match="isn't available"):
-        await agent_mcp._ext_call(st, "browser", "page_evaluate", {"function": "() => 1"})
+        await agent_mcp._ext_call(st, pb.NAME, "page_evaluate", {"function": "() => 1"})
     with pytest.raises(RuntimeError, match="NOT DONE"):
-        await agent_mcp._ext_call(st, "browser", "page_click", {"element": "Buy now"})
+        await agent_mcp._ext_call(st, pb.NAME, "page_click", {"element": "Buy now"})
     assert forwarded == ["browser_navigate"]
     # by voice at home: refused
     home = _state()
     home.ext_mcp = Relay()
     with pytest.raises(RuntimeError, match="web chat"):
-        await agent_mcp._ext_call(home, "browser", "page_navigate", {"url": "https://example.com"})
+        await agent_mcp._ext_call(home, pb.NAME, "page_navigate", {"url": "https://example.com"})
     # other relayed servers don't get the browser rules
     await agent_mcp._ext_call(home, "caelestia", "browser_evaluate", {})
     assert forwarded[-1] == "browser_evaluate"
@@ -173,8 +173,12 @@ async def test_config_and_relay_include_the_browser(monkeypatch):
     relay = ExtRelay(client_factory=C)
     await relay.sync([])
     assert made == [{"url": "http://pal-browser:8931/mcp", "transport": "http", "headers": {}}]
-    with pytest.raises(ha.ServerError):
-        ha.clean_server({"name": "browser", "url": "http://x/mcp"})
+    for taken in ("browser", "pal_browser"):
+        with pytest.raises(ha.ServerError):
+            ha.clean_server({"name": taken, "url": "http://x/mcp"})
+    # the server name must not be a Hermes toolset PAL disables (it would vanish)
+    from server.app.pal_browser import NAME
+    assert NAME not in ha.DISABLED_TOOLSETS
 
 
 @pytest.mark.asyncio

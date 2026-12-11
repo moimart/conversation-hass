@@ -1,7 +1,7 @@
 """PAL's own browser (the pal-browser container: Chromium + Playwright MCP).
 
 PAL relays it like the settings page's MCP servers (ext_mcp / agent_mcp), as
-the built-in server "browser", with house rules on top:
+the built-in server "pal_browser", with house rules on top:
 
 * **Who**: only the web chat and the PAL app on a paired phone (a "full"
   token). Not voices at home, not house phones, not watches: the browser acts
@@ -27,7 +27,9 @@ import time
 
 log = logging.getLogger("hal.browser")
 
-NAME = "browser"
+# not "browser": Hermes names a toolset after each MCP server, and its own
+# (disabled) browser toolset is called "browser"
+NAME = "pal_browser"
 # Playwright MCP tools PAL never offers: arbitrary JavaScript, files from the container.
 EXCLUDED = ("browser_evaluate", "browser_run_code_unsafe", "browser_file_upload", "browser_drop",
             "browser_install")
