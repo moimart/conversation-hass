@@ -1286,6 +1286,13 @@ def build_local_tools(state) -> LocalToolsClient:
         return ("Pairing a phone needs the code on the hub screen at home, so it can't "
                 "be done from the web chat.")
 
+    # --- optional webhook tools (runtime/webhook_tools.json, private) ---------------
+    from .webhook_tools import register as _register_webhook_tools
+    try:
+        _register_webhook_tools(tools, state)
+    except Exception as e:
+        log.warning(f"webhook tools not registered: {e}")
+
     web_alternatives = {
         "show_calendar": web_calendar,
         "hide_calendar": web_nothing_to_hide,

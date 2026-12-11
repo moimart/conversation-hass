@@ -84,7 +84,8 @@ class _Resp:
         return self._d
 
 
-def test_collect_fetches_state_and_art(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+async def test_collect_fetches_state_and_art(tmp_path, monkeypatch):
     states = {
         "light.office": {"entity_id": "light.office", "state": "on",
                          "attributes": {"friendly_name": "Office", "brightness": 255, "rgb_color": [255, 0, 0]}},
@@ -125,22 +126,24 @@ def test_collect_fetches_state_and_art(tmp_path, monkeypatch):
     t = wcc.Tracker()
     t.note("ha_get_state", {"entity_id": "light.office"}, "")
     t.note("ha_search", {"q": "den"}, "media_player.den light.missing")
-    cards = asyncio.run(wcc.collect(t, "The Den is playing Song.", str(tmp_path), lambda ext: "out-0123456789ab.jpg"))
+    cards = await wcc.collect(t, "The Den is playing Song.", str(tmp_path), lambda ext: "out-0123456789ab.jpg")
     assert [c["entity_id"] for c in cards] == ["light.office", "media_player.den"]
     assert cards[0]["color"] == "#ff0000"
     assert cards[1]["art"] == "out-0123456789ab.jpg" and (tmp_path / "out-0123456789ab.jpg").exists()
     assert "http://ha:8123/api/media_player_proxy/media_player.den?token=x" in calls
 
 
-def test_collect_without_ha_or_entities(monkeypatch, tmp_path):
+@pytest.mark.asyncio
+async def test_collect_without_ha_or_entities(monkeypatch, tmp_path):
     monkeypatch.delenv("HA_URL", raising=False)
     t = wcc.Tracker()
-    assert asyncio.run(wcc.collect(t, "", str(tmp_path), None)) == []
+    assert await wcc.collect(t, "", str(tmp_path), None) == []
     t.note("x", {"entity_id": "light.a"}, "")
-    assert asyncio.run(wcc.collect(t, "", str(tmp_path), None)) == []
+    assert await wcc.collect(t, "", str(tmp_path), None) == []
 
 
-def test_agent_mcp_notes_tools_during_a_web_turn():
+@pytest.mark.asyncio
+async def test_agent_mcp_notes_tools_during_a_web_turn():
     from types import SimpleNamespace
     from server.app import agent_mcp
     import mcp.types as types
@@ -158,7 +161,7 @@ def test_agent_mcp_notes_tools_during_a_web_turn():
     handler = server.request_handlers[types.CallToolRequest]
     req = types.CallToolRequest(method="tools/call", params=types.CallToolRequestParams(
         name="ha_call_service", arguments={"entity_id": "light.office"}))
-    asyncio.run(handler(req))
+    await handler(req)
     assert noted == [("ha_call_service", {"entity_id": "light.office"}, "done")]
 
 
@@ -185,7 +188,8 @@ def test_calendar_card_keeps_house_time_and_sanitises():
     assert big["days"] == 42 and big["view"] == "month" and len(big["events"]) == wcc.MAX_EVENTS and big["more"] == 10
 
 
-def test_calendar_events_reports_its_range(monkeypatch):
+@pytest.mark.asyncio
+async def test_calendar_events_reports_its_range(monkeypatch):
     from types import SimpleNamespace
     from server.app import calendar_ha
 
@@ -197,5 +201,5 @@ def test_calendar_events_reports_its_range(monkeypatch):
     monkeypatch.setattr(calendar_ha, "list_calendars", cals)
     monkeypatch.setattr(calendar_ha, "fetch_calendar_events", evs)
     st = SimpleNamespace(runtime_config={})
-    out = asyncio.run(calendar_ha.calendar_events(st, "week", "", "2026-12-10"))
+    out = await calendar_ha.calendar_events(st, "week", "", "2026-12-10")
     assert out["range_start"] == "2026-12-07" and out["range_days"] == 7
