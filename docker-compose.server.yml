@@ -20,6 +20,9 @@ services:
       - PAL_PHONE_IDLE_S=${PAL_PHONE_IDLE_S:-120}
       - PAL_PHONE_VOICE=${PAL_PHONE_VOICE:-}
       - PAL_PHONE_KEY=${PAL_PHONE_KEY:-}
+      # Web chat: first-boot default of the settings-page switch + public address.
+      - PAL_WEBCHAT=${PAL_WEBCHAT:-}
+      - PAL_WEBCHAT_URL=${PAL_WEBCHAT_URL:-}
       - WAKE_WORD=${WAKE_WORD-hey hal}
       - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
       - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2}
@@ -182,6 +185,8 @@ services:
       - RATE_LIMIT_RPM=${GATEWAY_RATE_LIMIT_RPM:-240}
       - TRUST_CF_IP=${GATEWAY_TRUST_CF_IP:-1}
       - GATEWAY_ALLOW_MCP=${PAL_REMOTE_MCP:-}
+      # Hostname(s) that serve ONLY the web chat (e.g. palchat.example.com).
+      - GATEWAY_CHAT_HOSTS=${PAL_WEBCHAT_HOSTS:-}
     depends_on:
       - ai-server
 

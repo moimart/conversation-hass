@@ -6,6 +6,7 @@ env var on first boot), validated here and applied live — no restart:
   listening  end_of_speech_s, followup_window_s, reply_length
   phone      phone_greeting, phone_barge_in, phone_idle_s, phone_voice
   kiosk      kiosk_snapshot_s, sendspin_pause_during_tts, sendspin_player_entity
+  webchat    webchat_enabled
 
 Plus the persona (PAL's system prompt): an edited copy is kept in
 runtime/persona.txt; resetting deletes it and the shipped prompt comes back.
@@ -72,6 +73,9 @@ SETTINGS: tuple[Setting, ...] = (
             min=0, max=3600, step=5, unit="s"),
     Setting("sendspin_pause_during_tts", "kiosk", "bool", "Pause music while PAL speaks",
             "Music on the hub speaker pauses while PAL talks and resumes afterwards."),
+    Setting("webchat_enabled", "webchat", "bool", "Web chat",
+            "Chat with PAL from a browser, with photos and videos. A browser signs in "
+            "by scanning its QR code with a paired PAL app."),
     Setting("sendspin_player_entity", "kiosk", "entity", "Music player to pause",
             "The Home Assistant media player for the hub speaker, e.g. media_player.hub_speaker."),
 )

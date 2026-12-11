@@ -23,6 +23,9 @@ Env:
   AUTH_CACHE_TTL  seconds a validated token is trusted, default 30
   RATE_LIMIT_RPM  requests/min per client IP, default 240
   TRUST_CF_IP     read CF-Connecting-IP for the client IP, default "1"
+  GATEWAY_CHAT_HOSTS  hostnames (comma-separated) that serve ONLY PAL's web
+                  chat: their / maps to the server's /webchat/, nothing else
+                  exists there, and /webchat is never reachable on other hosts.
 """
 from __future__ import annotations
 
@@ -55,6 +58,29 @@ ALLOW_PAIR_REDEEM = os.environ.get("GATEWAY_ALLOW_PAIR_REDEEM", "").strip().lowe
 # WWW-Authenticate itself, or Claude can't discover the auth server), and an
 # authorization can only be approved with a code shown on a PAL screen.
 ALLOW_MCP = os.environ.get("GATEWAY_ALLOW_MCP", "").strip().lower() in ("1", "true", "yes", "on")
+
+# Web chat hostnames (see the docstring). The chat authenticates with its own
+# cookie session server-side, so no pairing token is checked here.
+CHAT_HOSTS = {h.strip().lower() for h in os.environ.get("GATEWAY_CHAT_HOSTS", "").split(",") if h.strip()}
+CHAT_MAX_UPLOAD = 101 * 1024 * 1024
+_CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
+    ("GET",  r"^/$"),
+    ("GET",  r"^/chat\.(js|css)$"),
+    ("POST", r"^/api/login/start$"),
+    ("GET",  r"^/api/login/poll$"),
+    ("GET",  r"^/api/me$"),
+    ("POST", r"^/api/logout$"),
+    ("POST", r"^/api/upload$"),
+    ("GET",  r"^/api/upload/[0-9a-f]{12}$"),
+    ("POST", r"^/api/send$"),
+    ("GET",  r"^/api/thread$"),
+    ("POST", r"^/api/clear$"),
+    ("GET",  r"^/media/(in|out)-[0-9a-f]{12}(-f\d)?\.(jpg|mp4)$"),
+)]
+
+
+def _host(request) -> str:
+    return (request.host or "").split(":")[0].strip().lower()
 
 # Hop-by-hop headers that must not be forwarded verbatim.
 _HOP_HEADERS = {
@@ -145,6 +171,12 @@ _ALLOWLIST = [
     ("PUT",    r"^/api/settings(/persona)?$",           True,  False),
     ("DELETE", r"^/api/settings/persona$",              True,  False),
     ("POST",   r"^/api/settings/kiosk/reload$",         True,  False),
+    # Web chat: a paired app approves a browser's QR sign-in; the settings
+    # page lists / ends browser sessions (`webchat` / `agent` scope server-side).
+    ("GET",    r"^/api/webchat/request$",               True,  False),
+    ("POST",   r"^/api/webchat/request$",               True,  False),
+    ("GET",    r"^/api/webchat/admin$",                 True,  False),
+    ("POST",   r"^/api/webchat/admin/(decide|signout)$", True, False),
     # Native satellites (PAL Round firmware; `device` scope server-side).
     ("GET",    r"^/api/device/(info|orb|pages)$",       True,  False),
     ("GET",    r"^/api/device/orb/[0-9a-f]{20}\.palm$", True,  False),
@@ -337,6 +369,8 @@ class Gateway:
         ip = _client_ip(request)
         if not self._rl.allow(ip):
             return web.Response(status=429, text="rate limited")
+        if _host(request) in CHAT_HOSTS:
+            return await self._handle_chat(request, ip)
 
         # CORS preflight: the app's WebView origin (capacitor://localhost) differs
         # from the gateway host, so any fetch carrying an Authorization header is
@@ -388,6 +422,41 @@ class Gateway:
                 return web.Response(status=up.status, body=data, headers=out_headers)
         except Exception as e:
             log.warning(f"proxy {request.method} {request.path} failed: {type(e).__name__}: {e}")
+            return web.Response(status=502, text="bad gateway")
+
+    async def _handle_chat(self, request: web.Request, ip: str) -> web.StreamResponse:
+        """The web chat hostname: only the chat's own routes, mapped under
+        /webchat on the server. Everything else (API, /ws/ui, MCP) is absent."""
+        if not any(m == request.method and rx.match(request.path) for m, rx in _CHAT_ROUTES):
+            log.info(f"DENY chat {request.method} {request.path} from {ip}")
+            return web.Response(status=404, text="not found")
+        qs = request.query_string
+        target = f"{AI_SERVER_URL}/webchat{request.path}" + (f"?{qs}" if qs else "")
+        headers = _forward_headers(request)
+        headers["X-Forwarded-Host"] = request.host or ""
+        if TRUST_CF_IP and request.headers.get("CF-Connecting-IP"):
+            headers["X-Forwarded-Proto"] = "https"       # Cloudflare terminated TLS
+        session = await self._ensure_session()
+        if request.method == "POST" and request.path == "/api/upload":
+            return await self._proxy_upload(request, session, target, headers, CHAT_MAX_UPLOAD, 300)
+        body = await request.read() if request.body_exists else None
+        try:
+            async with session.request(request.method, target, headers=headers, data=body,
+                                       allow_redirects=False,
+                                       timeout=aiohttp.ClientTimeout(
+                                           total=None if request.path.startswith("/media/") else 60,
+                                           sock_read=60)) as up:
+                out = {k: v for k, v in up.headers.items() if k.lower() not in _HOP_HEADERS}
+                if request.path.startswith("/media/") and up.status == 200:
+                    resp = web.StreamResponse(status=up.status, headers=out)
+                    await resp.prepare(request)
+                    async for chunk in up.content.iter_chunked(65536):
+                        await resp.write(chunk)
+                    await resp.write_eof()
+                    return resp
+                return web.Response(status=up.status, body=await up.read(), headers=out)
+        except Exception as e:
+            log.warning(f"chat {request.method} {request.path} failed: {type(e).__name__}: {e}")
             return web.Response(status=502, text="bad gateway")
 
     async def _proxy_upload(self, request, session, target, headers,
@@ -466,6 +535,8 @@ class Gateway:
         ip = _client_ip(request)
         if not self._rl.allow(ip):
             return web.Response(status=429, text="rate limited")
+        if _host(request) in CHAT_HOSTS:
+            return web.Response(status=404, text="not found")
         # Public /ws/ui MUST present a valid token: tokenless connections are
         # LAN mirrors that receive every household broadcast — never exposed.
         token = _extract_token(request)

@@ -73,7 +73,7 @@ def _clip(text: str) -> str:
 
 
 def _title(kind: str) -> str:
-    return {"timer": "Timer", "image": "PAL", "speak": "PAL"}.get(kind, "PAL")
+    return {"timer": "Timer", "image": "PAL", "speak": "PAL", "webchat": "PAL web chat"}.get(kind, "PAL")
 
 
 def build_apns_payload(kind: str, text: str, image_url: str | None, category: str | None) -> dict:

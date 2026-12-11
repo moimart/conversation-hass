@@ -212,6 +212,16 @@ async def _dispatch_show_image(
     exclusion). Returns True if we got the message out — even if the kiosk
     websocket is closed (the UI broadcast is best-effort).
     """
+    # A web-chat turn is running: what PAL shows goes into that chat, not the hub.
+    sink = getattr(state, "webchat_sink", None)
+    if sink is not None:
+        try:
+            await sink.add_image(image_b64, mime, entity_id)
+            return True
+        except Exception as e:
+            log.warning(f"web chat image failed: {e}")
+            return False
+
     from .main import _record_user_activity, _stop_active_stream, _stop_active_video, broadcast_force_action
 
     _record_user_activity(state)
@@ -323,6 +333,15 @@ async def _dispatch_play_video(
     muted: bool = False,
 ) -> bool:
     """Push a play_video message to the kiosk. Clears any active stream first."""
+    sink = getattr(state, "webchat_sink", None)
+    if sink is not None:            # a web-chat turn: the video goes into the chat
+        if str(url).startswith("/"):           # PAL's own media route
+            url = f"http://127.0.0.1:{os.environ.get('PORT', '8765')}{url}"
+        if not str(url).startswith(("http://", "https://")):
+            return False
+        sink.add_video_url(url)
+        return True
+
     from .main import _record_user_activity, _stop_active_stream, broadcast_force_action
 
     _record_user_activity(state)

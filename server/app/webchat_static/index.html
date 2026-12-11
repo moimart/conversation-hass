@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0a0a0c">
+<meta name="robots" content="noindex, nofollow">
+<title>PAL</title>
+<link rel="stylesheet" href="chat.css">
+</head>
+<body>
+<main id="login" class="screen hidden">
+  <div class="login-card">
+    <div class="brand">PAL</div>
+    <h1>Sign in with your PAL app</h1>
+    <ol class="steps">
+      <li>Open the PAL app on a paired phone.</li>
+      <li>Settings → PAL → <b>Sign in a browser</b>.</li>
+      <li>Scan this code, check the details and allow it.</li>
+    </ol>
+    <div class="qr-wrap"><img id="qr" alt="Sign-in QR code"></div>
+    <div class="match-label">Or allow the request whose code is</div>
+    <div id="match" class="match">···-···</div>
+    <div id="login-status" class="status">Waiting for your app…</div>
+  </div>
+</main>
+
+<main id="chat" class="screen hidden">
+  <header class="top">
+    <div class="brand">PAL</div>
+    <div class="top-actions">
+      <button id="new" class="ghost" title="Start a new conversation">New</button>
+      <button id="signout" class="ghost" title="Sign out this browser">Sign out</button>
+    </div>
+  </header>
+  <section id="messages" class="messages" aria-live="polite"></section>
+  <div id="typing" class="typing hidden"><span></span><span></span><span></span></div>
+  <footer class="composer">
+    <div id="tray" class="tray hidden"></div>
+    <div class="row">
+      <label class="attach" title="Attach images or videos">
+        <input id="file" type="file" accept="image/*,video/*" multiple>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 6.5v10a4.5 4.5 0 0 1-9 0V5a3 3 0 0 1 6 0v10.5a1.5 1.5 0 0 1-3 0V6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </label>
+      <textarea id="text" rows="1" placeholder="Message PAL" autocomplete="off"></textarea>
+      <button id="send" class="send" title="Send" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </footer>
+</main>
+
+<div id="viewer" class="viewer hidden"><img alt=""></div>
+<div id="toast" class="toast"></div>
+<script src="chat.js"></script>
+</body>
+</html>

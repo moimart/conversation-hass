@@ -116,6 +116,8 @@ class AppState:
     # the theme's own state videos). Satellites may override locally.
     orbs: object | None = None
     current_orb: str = "default"
+    webchat: object | None = None       # webchat.WebChat
+    webchat_sink: object | None = None  # webchat.MediaSink while a web turn runs
     # Ollama ⇄ vLLM switch (vllm_backend.LLMBackendManager → pal-llm-control).
     llm_backend_manager: object | None = None
     # go2rtc REST client (lazy) used by stream_rtsp
@@ -621,6 +623,15 @@ async def lifespan(app: FastAPI):
         state.layouts.prune(state.pairing.public_id(t) for t in state.pairing._tokens)
     except Exception as e:
         log.warning(f"layout prune failed: {e}")
+
+    # Web chat (browser chat, QR login approved by a paired app).
+    from .webchat import WebChat
+    state.webchat = WebChat(os.path.dirname(runtime_config_path) or "/app/runtime")
+
+    async def _webchat_notify(kind: str, text: str) -> None:
+        if state.push is not None:
+            await state.push.dispatch(state, kind, text, category="webchat")
+    state.webchat.notify = _webchat_notify
 
     # Custom orbs: restore the global selection (falls back to the theme's
     # orb if the chosen one was deleted or has no media).
@@ -1369,6 +1380,7 @@ from .routes_device import router as _device_router  # noqa: E402
 from .routes_notes import router as _notes_router  # noqa: E402
 from .agent_llm import router as _agent_llm_router  # noqa: E402
 from .routes_agent import router as _agent_router  # noqa: E402
+from .routes_webchat import router as _webchat_router  # noqa: E402
 
 app.include_router(_ws_router)
 app.include_router(_http_router)
@@ -1379,6 +1391,7 @@ app.include_router(_device_router)
 app.include_router(_notes_router)
 app.include_router(_agent_llm_router)
 app.include_router(_agent_router)
+app.include_router(_webchat_router)
 from .oauth_mcp import router as _oauth_router  # noqa: E402
 app.include_router(_oauth_router)
 from .routes_phone import router as _phone_router  # noqa: E402

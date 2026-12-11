@@ -1,0 +1,664 @@
+"""PAL web chat: a browser chat with PAL (text, images, video both ways),
+reachable from the internet through the gateway on its own hostname.
+
+Login = a paired PAL app approves the browser (like WhatsApp Web):
+1. The browser asks for a login request. It gets a QR code carrying a random
+   256-bit request id, a short match code to compare by eye, and a cookie with
+   a separate 256-bit browser secret that ties the request to THIS browser.
+2. A paired app scans the QR (or someone checks the match code on the
+   settings page) and allows or denies it, seeing the browser's address and
+   device first.
+3. The browser, polling with its secret, receives its session: a 256-bit
+   token in an HttpOnly, SameSite=Strict cookie (Secure through the gateway).
+
+Why this holds up:
+- Nothing on the internet can be guessed: request ids, browser secrets and
+  session tokens are 256-bit `secrets` values (still 128-bit against Grover's
+  algorithm, so post-quantum). The match code is only compared by a person; it
+  is never accepted as a password.
+- Seeing someone's QR code approves *their* browser, never yours: the session
+  goes only to the browser holding the secret cookie.
+- The server keeps only SHA3-256 hashes of browser secrets and session tokens.
+- Requests expire after 2 minutes; sessions after 24 hours. "Sign out all
+  browsers" ends every session; each new login pushes a notification.
+- Remaining risk: being talked into approving someone else's QR. The app
+  shows the browser's address and device before you allow it.
+
+A web session can do everything PAL can (user decision): it runs PAL turns
+with all tools, on its own conversation thread. Uploads are never served back
+as sent: images are re-encoded by a separate Python process and videos by
+ffmpeg, both under CPU / memory / file-size limits and a timeout.
+
+State lives in runtime/webchat.json (0600) and runtime/webchat/<session>/.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import logging
+import os
+import secrets
+import shutil
+import sys
+import tempfile
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+log = logging.getLogger("hal.webchat")
+
+ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"          # match codes: no 0/O/1/I/L
+MATCH_LEN = 6
+QR_PREFIX = "PALCHAT1:"
+REQUEST_TTL_S = 120
+SESSION_TTL_S = 24 * 3600
+COOKIE = "pal_chat"
+REQUEST_COOKIE = "pal_chat_req"
+STARTS_PER_IP, START_WINDOW_S = 20, 10 * 60
+MAX_PENDING = 30
+MAX_UPLOAD = 100 * 1024 * 1024
+SESSION_QUOTA = 1024 * 1024 * 1024
+MAX_ATTACHMENTS = 6
+VIDEO_MAX_S = 180
+VIDEO_FRAMES = 6
+HISTORY_TURNS = 20
+
+WEB_NOTE = (
+    "This conversation is PAL's web chat: the user types in a browser and can "
+    "attach images and videos (videos arrive as a few still frames). Anything "
+    "you show with show_camera, show_image or play_video appears in this chat, "
+    "not on the hub. Live camera streams can't be shown here: use show_camera "
+    "for a snapshot. Replies are read, not spoken, so you may use short lists "
+    "and be a little more detailed than on voice.")
+
+
+def secret() -> str:
+    return secrets.token_urlsafe(32)                      # 256 bits
+
+
+def digest(value: str) -> str:
+    return hashlib.sha3_256(value.encode()).hexdigest()
+
+
+def public_id(value_hash: str) -> str:
+    return value_hash[:16]
+
+
+def match_code() -> str:
+    c = "".join(secrets.choice(ALPHABET) for _ in range(MATCH_LEN))
+    return f"{c[:3]}-{c[3:]}"
+
+
+def parse_qr(text: str) -> str | None:
+    """The request id from a scanned QR, or None if it isn't ours."""
+    t = (text or "").strip()
+    if not t.startswith(QR_PREFIX):
+        return None
+    rid = t[len(QR_PREFIX):]
+    return rid if 20 <= len(rid) <= 100 and rid.replace("-", "").replace("_", "").isalnum() else None
+
+
+def describe_agent(ua: str) -> str:
+    """'Chrome on Android' from a User-Agent, for the approval prompt."""
+    ua = ua or ""
+    browser = next((b for k, b in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"),
+                                   ("CriOS", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari"))
+                    if k in ua), "A browser")
+    system = next((o for k, o in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"),
+                                  ("Mac OS X", "Mac"), ("Windows", "Windows"), ("CrOS", "ChromeOS"),
+                                  ("Linux", "Linux")) if k in ua), "")
+    return f"{browser} on {system}" if system else browser
+
+
+# ---- store ------------------------------------------------------------------------
+
+@dataclass
+class Session:
+    hash: str
+    created: float
+    expires: float
+    ip: str = ""
+    agent: str = ""
+    approved_by: str = ""
+
+    @property
+    def id(self) -> str:
+        return public_id(self.hash)
+
+    def public(self) -> dict:
+        return {"id": self.id, "created": self.created, "expires": self.expires,
+                "ip": self.ip, "device": describe_agent(self.agent), "approved_by": self.approved_by}
+
+
+@dataclass
+class LoginRequest:
+    rid_hash: str                 # sha3(request id) — the id itself is only in the QR
+    browser_hash: str             # sha3(browser secret) — only the browser has it
+    match: str
+    ip: str
+    agent: str
+    expires: float
+    status: str = "pending"       # pending | allowed | denied
+    session_token: str = ""       # handed to the browser once, then cleared
+    approved_by: str = ""
+
+    @property
+    def id(self) -> str:
+        return public_id(self.rid_hash)
+
+    def public(self) -> dict:
+        return {"id": self.id, "match": self.match, "ip": self.ip,
+                "device": describe_agent(self.agent), "expires": self.expires}
+
+
+class WebChat:
+    """Login requests, sessions and per-session threads (state.webchat)."""
+
+    def __init__(self, runtime_dir: str, clock=time.time):
+        self.dir = runtime_dir
+        self.path = os.path.join(runtime_dir, "webchat.json")
+        self.media_root = os.path.join(runtime_dir, "webchat")
+        self.clock = clock
+        self.sessions: dict[str, Session] = {}
+        self.requests: dict[str, LoginRequest] = {}     # by rid_hash, memory only
+        self._starts: dict[str, deque] = {}
+        self.turn_lock = asyncio.Lock()
+        self.notify = None          # async (kind, text) → push to the phones
+        self._threads: dict[str, Thread] = {}
+        self._load()
+        self._purge()
+
+    # ---- persistence (sessions only; login requests live 2 min in memory) ----
+    def _load(self) -> None:
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            return
+        for h, s in (d.get("sessions") or {}).items():
+            try:
+                self.sessions[h] = Session(hash=h, **s)
+            except TypeError:
+                continue
+
+    def _save(self) -> None:
+        os.makedirs(self.dir, exist_ok=True)
+        data = {"sessions": {h: {k: v for k, v in s.__dict__.items() if k != "hash"}
+                             for h, s in self.sessions.items()}}
+        fd, tmp = tempfile.mkstemp(prefix=".webchat.", dir=self.dir)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, self.path)
+
+    def _drop(self, h: str) -> None:
+        s = self.sessions.pop(h, None)
+        if s is not None:
+            t = self._threads.pop(s.id, None)
+            if t is not None:
+                t.closed = True
+                t.touch()
+            shutil.rmtree(os.path.join(self.media_root, s.id), ignore_errors=True)
+
+    def _purge(self) -> None:
+        now = self.clock()
+        for h, s in list(self.sessions.items()):
+            if now >= s.expires:
+                self._drop(h)
+                self._save()
+        for h, r in list(self.requests.items()):
+            if now >= r.expires:
+                del self.requests[h]
+        # Media dirs left behind by sessions that no longer exist.
+        try:
+            live = {s.id for s in self.sessions.values()}
+            for name in os.listdir(self.media_root):
+                if name not in live:
+                    shutil.rmtree(os.path.join(self.media_root, name), ignore_errors=True)
+        except OSError:
+            pass
+
+    # ---- login requests ----
+    def start(self, ip: str, agent: str) -> tuple[str, dict] | None:
+        """A browser asks to log in → (browser secret, {qr, match, expires}),
+        or None when this address (or everyone) is asking too often."""
+        now = self.clock()
+        self._purge()
+        q = self._starts.setdefault(ip, deque())
+        while q and now - q[0] > START_WINDOW_S:
+            q.popleft()
+        pending = sum(1 for r in self.requests.values() if r.status == "pending")
+        if len(q) >= STARTS_PER_IP or pending >= MAX_PENDING:
+            return None
+        q.append(now)
+        rid, browser = secret(), secret()
+        r = LoginRequest(rid_hash=digest(rid), browser_hash=digest(browser), match=match_code(),
+                         ip=ip[:64], agent=(agent or "")[:300], expires=now + REQUEST_TTL_S)
+        self.requests[r.rid_hash] = r
+        return browser, {"qr": QR_PREFIX + rid, "match": r.match, "expires": r.expires}
+
+    def _request_by_browser(self, browser: str | None) -> LoginRequest | None:
+        if not browser or len(browser) > 200:
+            return None
+        h = digest(browser)
+        return next((r for r in self.requests.values() if r.browser_hash == h), None)
+
+    def poll(self, browser: str | None) -> tuple[str, str | None]:
+        """The waiting browser → (status, session token once allowed).
+        status: pending | allowed | denied | expired."""
+        self._purge()
+        r = self._request_by_browser(browser)
+        if r is None:
+            return "expired", None
+        if r.status == "allowed":
+            token, r.session_token = r.session_token, ""
+            del self.requests[r.rid_hash]                 # one-shot
+            return "allowed", token
+        if r.status == "denied":
+            del self.requests[r.rid_hash]
+            return "denied", None
+        return "pending", None
+
+    def lookup(self, request_id: str) -> LoginRequest | None:
+        """The pending request a scanned QR points at."""
+        self._purge()
+        r = self.requests.get(digest(request_id or ""))
+        return r if r is not None and r.status == "pending" else None
+
+    def decide(self, r: LoginRequest, allow: bool, by: str) -> None:
+        now = self.clock()
+        if not allow:
+            r.status = "denied"
+            log.info(f"[webchat] login {r.id} from {r.ip} denied by {by}")
+            return
+        token = secret()
+        s = Session(hash=digest(token), created=now, expires=now + SESSION_TTL_S,
+                    ip=r.ip, agent=r.agent, approved_by=by[:60])
+        self.sessions[s.hash] = s
+        self._save()
+        r.status, r.session_token, r.approved_by = "allowed", token, by
+        log.info(f"[webchat] browser {s.id} ({describe_agent(r.agent)}, {r.ip}) allowed by {by}")
+        self._notify(f"{describe_agent(r.agent)} ({r.ip}) signed in to PAL web chat, "
+                     f"allowed by {by}.")
+
+    def decide_by_id(self, public: str, allow: bool, by: str) -> bool:
+        """The settings page: allow / deny by the request's public id."""
+        self._purge()
+        r = next((r for r in self.requests.values()
+                  if r.id == public and r.status == "pending"), None)
+        if r is None:
+            return False
+        self.decide(r, allow, by)
+        return True
+
+    # ---- sessions ----
+    def session_for(self, token: str | None) -> Session | None:
+        if not token or len(token) > 200:
+            return None
+        s = self.sessions.get(digest(token))
+        if s is not None and self.clock() >= s.expires:
+            self._drop(s.hash)
+            self._save()
+            return None
+        return s
+
+    def logout(self, token: str | None) -> None:
+        if token and digest(token) in self.sessions:
+            self._drop(digest(token))
+            self._save()
+
+    def signout(self, public: str) -> bool:
+        for h, s in list(self.sessions.items()):
+            if s.id == public:
+                self._drop(h)
+                self._save()
+                return True
+        return False
+
+    def signout_all(self) -> int:
+        n = len(self.sessions)
+        for h in list(self.sessions):
+            self._drop(h)
+        self._save()
+        log.info(f"[webchat] signed out {n} browser(s)")
+        return n
+
+    def listing(self) -> dict:
+        self._purge()
+        return {"sessions": [s.public() for s in self.sessions.values()],
+                "pending": [r.public() for r in self.requests.values() if r.status == "pending"]}
+
+    def _notify(self, text: str) -> None:
+        if self.notify is not None:
+            try:
+                asyncio.get_running_loop().create_task(self.notify("webchat", text))
+            except RuntimeError:
+                pass
+
+    # ---- threads ----
+    def session_dir(self, s: Session) -> str:
+        d = os.path.join(self.media_root, s.id)
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def thread(self, s: Session) -> "Thread":
+        t = self._threads.get(s.id)
+        if t is None:
+            t = self._threads[s.id] = Thread(self.session_dir(s))
+        return t
+
+
+class Thread:
+    """One browser session's conversation: thread.json + its media files."""
+
+    def __init__(self, d: str):
+        self.dir = d
+        self.path = os.path.join(d, "thread.json")
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        self.messages: list[dict] = data.get("messages") or []
+        self.uploads: dict[str, dict] = data.get("uploads") or {}
+        self.busy = False                   # a turn never survives a restart
+        self.sticky = str(data.get("sticky") or "")
+        self.closed = False
+        self._changed = asyncio.Event()
+
+    def touch(self) -> None:
+        """Wake every browser long-polling this thread."""
+        ev, self._changed = self._changed, asyncio.Event()
+        ev.set()
+
+    async def wait(self, timeout: float) -> None:
+        try:
+            await asyncio.wait_for(self._changed.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+
+    def save(self) -> None:
+        if self.closed:
+            return
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"messages": self.messages, "uploads": self.uploads,
+                       "busy": self.busy, "sticky": self.sticky}, f)
+        os.replace(tmp, self.path)
+
+    def next_seq(self) -> int:
+        return (self.messages[-1]["seq"] + 1) if self.messages else 1
+
+    def add(self, role: str, text: str, media: list[dict] | None = None, **extra) -> dict:
+        m = {"seq": self.next_seq(), "role": role, "text": text, "media": media or [],
+             "ts": time.time(), **extra}
+        self.messages.append(m)
+        return m
+
+    def used_bytes(self) -> int:
+        total = 0
+        for name in os.listdir(self.dir):
+            try:
+                total += os.path.getsize(os.path.join(self.dir, name))
+            except OSError:
+                pass
+        return total
+
+    def clear(self) -> None:
+        for name in os.listdir(self.dir):
+            if name != "thread.json":
+                try:
+                    os.remove(os.path.join(self.dir, name))
+                except OSError:
+                    pass
+        self.messages, self.uploads, self.sticky = [], {}, ""
+        self.save()
+        self.touch()
+
+
+# ---- media processing (sandboxed subprocesses) --------------------------------------
+
+def _limits(cpu_s: int, mem: int, fsize: int):
+    def apply():
+        import resource
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
+        resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    return apply
+
+
+async def _run(args: list[str], timeout: float, cpu_s: int, mem: int = 3 << 30,
+               fsize: int = 300 << 20) -> tuple[int, bytes]:
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE, preexec_fn=_limits(cpu_s, mem, fsize))
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return -1, b"timed out"
+    return proc.returncode, (out or b"") + (err or b"")
+
+
+_IMAGE_SCRIPT = r"""
+import sys
+from PIL import Image, ImageOps
+Image.MAX_IMAGE_PIXELS = 60_000_000
+src, dst, edge = sys.argv[1], sys.argv[2], int(sys.argv[3])
+im = Image.open(src)
+im.load()
+im = ImageOps.exif_transpose(im)
+if im.mode not in ("RGB", "L"):
+    bg = Image.new("RGB", im.size, (255, 255, 255))
+    im = im.convert("RGBA")
+    bg.paste(im, mask=im.split()[-1])
+    im = bg
+im = im.convert("RGB")
+im.thumbnail((edge, edge))
+im.save(dst, "JPEG", quality=85)
+print(f"{im.width}x{im.height}")
+"""
+
+
+async def make_image(src: str, dst: str, edge: int = 1600) -> bool:
+    """Re-encode any image a person sends as a clean JPEG (≤ edge px)."""
+    rc, out = await _run([sys.executable, "-I", "-c", _IMAGE_SCRIPT, src, dst, str(edge)],
+                         timeout=60, cpu_s=40, mem=2 << 30)
+    if rc != 0:
+        log.info(f"[webchat] image rejected: {out[-200:]!r}")
+    return rc == 0 and os.path.isfile(dst) and os.path.getsize(dst) > 0
+
+
+_SCALE = "scale=w='min({e},iw)':h='min({e},ih)':force_original_aspect_ratio=decrease"
+
+
+async def make_video(src: str, dst: str, max_s: int = VIDEO_MAX_S) -> bool:
+    """Re-encode a video as H.264/AAC MP4, ≤720 px, ≤ max_s seconds."""
+    vf = _SCALE.format(e=720) + ",scale=trunc(iw/2)*2:trunc(ih/2)*2"
+    rc, out = await _run(
+        ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+         "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+         "-i", src, "-t", str(max_s), "-map", "0:v:0", "-map", "0:a:0?",
+         "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-threads", "2",
+         "-movflags", "+faststart", dst],
+        timeout=600, cpu_s=1200)
+    if rc != 0:
+        log.info(f"[webchat] video rejected: {out[-300:]!r}")
+    return rc == 0 and os.path.isfile(dst) and os.path.getsize(dst) > 0
+
+
+async def video_frames(src: str, prefix: str, n: int = VIDEO_FRAMES) -> tuple[list[str], float]:
+    """A few evenly spaced stills (768 px) so the model can see a video."""
+    rc, out = await _run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                          "-of", "default=nw=1:nk=1", src], timeout=30, cpu_s=20)
+    try:
+        duration = max(0.1, float(out.decode().strip().splitlines()[0]))
+    except (ValueError, IndexError):
+        duration = 1.0
+    frames = []
+    for i in range(n):
+        t = duration * (i + 0.5) / n
+        dst = f"{prefix}{i}.jpg"
+        rc, _ = await _run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                            "-ss", f"{t:.2f}", "-i", src, "-frames:v", "1",
+                            "-vf", _SCALE.format(e=768), dst], timeout=30, cpu_s=30)
+        if rc == 0 and os.path.isfile(dst):
+            frames.append(dst)
+    return frames, duration
+
+
+def data_url(path: str) -> str:
+    with open(path, "rb") as f:
+        return "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
+
+
+# ---- what PAL shows during a web turn -------------------------------------------------
+
+class MediaSink:
+    """Collects images / videos PAL's tools show while a web turn runs (set on
+    state.webchat_sink; media.py's dispatchers deliver here instead of the hub)."""
+
+    def __init__(self, thread: Thread):
+        self.thread = thread
+        self.media: list[dict] = []
+        self.tasks: list[asyncio.Task] = []
+
+    def _name(self, ext: str) -> str:
+        return f"out-{secrets.token_hex(6)}.{ext}"
+
+    async def add_image(self, image_b64: str, mime: str, label: str = "") -> None:
+        raw_fd, raw = tempfile.mkstemp(dir=self.thread.dir, suffix=".in")
+        with os.fdopen(raw_fd, "wb") as f:
+            f.write(base64.b64decode(image_b64))
+        name = self._name("jpg")
+        try:
+            if await make_image(raw, os.path.join(self.thread.dir, name), edge=1920):
+                self.media.append({"kind": "image", "name": name, "label": label})
+        finally:
+            os.remove(raw)
+
+    def add_video_url(self, url: str) -> None:
+        name = self._name("mp4")
+
+        async def fetch():
+            if await make_video(url, os.path.join(self.thread.dir, name), max_s=120):
+                self.media.append({"kind": "video", "name": name, "label": ""})
+        self.tasks.append(asyncio.create_task(fetch()))
+
+    async def finish(self) -> list[dict]:
+        if self.tasks:
+            await asyncio.wait(self.tasks, timeout=150)
+        return self.media
+
+
+# ---- the turn ---------------------------------------------------------------------------
+
+def _model_messages(history: list[dict], user_parts: list[dict]) -> list[dict]:
+    """Earlier messages (text only; their media become a short note) + this turn."""
+    out = []
+    for m in history[-HISTORY_TURNS * 2:]:
+        if m.get("role") not in ("user", "assistant") or m.get("pending"):
+            continue
+        text = m.get("text") or ""
+        media = m.get("media") or []
+        if media:
+            kinds = [x["kind"] for x in media]
+            note = ", ".join(f"{kinds.count(k)} {k}{'s' if kinds.count(k) > 1 else ''}"
+                             for k in dict.fromkeys(kinds))
+            text = f"{text}\n[{'sent' if m['role'] == 'user' else 'showed'} {note}]".strip()
+        out.append({"role": m["role"], "content": text})
+    out.append({"role": "user", "content": user_parts})
+    return out
+
+
+async def system_prompt(state, text: str) -> str:
+    from datetime import datetime
+
+    from .conversation import spoken_now
+    conv = state.conversation
+    prompt = (f"{conv._system_prompt}\n\nCurrent date and time: "
+              f"{spoken_now(datetime.now().astimezone())}\n\n{WEB_NOTE}")
+    memory = getattr(conv, "memory", None)
+    if memory is not None and getattr(memory, "available", False):
+        try:
+            found = await memory.recall(text, limit=3)
+            if found:
+                prompt += "\n\n" + memory.format_memories_for_prompt(found)
+        except Exception as e:
+            log.debug(f"[webchat] memory recall failed: {e}")
+    return prompt
+
+
+def choose_model(state, thread: Thread, text: str) -> tuple[str, str]:
+    """(model for Hermes, the text without a spoken engine cue)."""
+    from .engine_choice import CLOUD as CLOUD_MODE, LOCAL as LOCAL_MODE, parse as parse_engine_choice
+    conv = state.conversation
+    spoken = parse_engine_choice(text)
+    mode = spoken.mode
+    if spoken.sticky:
+        thread.sticky = spoken.mode or ""
+    elif spoken.mode:
+        text = spoken.text or text
+    mode = mode or thread.sticky or None
+    if mode == LOCAL_MODE:
+        return "pal-local", text
+    if mode == CLOUD_MODE:
+        cloud = conv._cloud_any()
+        if cloud is not None:
+            return f"cloud:{cloud[1]}", text
+    if conv.cloud_llm is not None and conv.cloud_llm_model:
+        return f"cloud:{conv.cloud_llm_model}", text
+    return "pal-local", text
+
+
+async def run_turn(state, session: Session, thread: Thread, text: str,
+                   attachments: list[dict]) -> dict:
+    """One PAL turn for a web session. The caller marked the thread busy."""
+    conv = state.conversation
+    model, text = choose_model(state, thread, text)
+    parts: list[dict] = [{"type": "text", "text": text or "(no message — see the attachments)"}]
+    for a in attachments:
+        if a["kind"] == "image":
+            parts.append({"type": "image_url", "image_url": {"url": data_url(os.path.join(thread.dir, a["name"]))}})
+        elif a["kind"] == "video":
+            parts.append({"type": "text", "text": f"[video, {a.get('duration', 0):.0f} s — "
+                                                  f"{len(a.get('frames', []))} frames follow]"})
+            for fr in a.get("frames", []):
+                parts.append({"type": "image_url", "image_url": {"url": data_url(os.path.join(thread.dir, fr))}})
+    async with state.webchat.turn_lock:
+        sink = MediaSink(thread)
+        state.webchat_sink = sink
+        try:
+            sys_prompt = await system_prompt(state, text)
+            messages = [{"role": "system", "content": sys_prompt}] + _model_messages(thread.messages[:-1], parts)
+            client = getattr(conv, "hermes", None)
+            if client is None:
+                reply = "PAL's agent is turned off, so the web chat can't answer right now."
+            else:
+                try:
+                    r = await client.chat(messages, model, session_key=f"webchat-{session.id}")
+                    reply = r.text or "I couldn't come up with an answer to that."
+                    log.info(f"[webchat] {session.id} {model} answered in {r.elapsed_s:.1f}s")
+                except Exception as e:
+                    log.error(f"[webchat] turn failed on {model}: {e}")
+                    reply = "Something went wrong reaching PAL's agent. Try again in a moment."
+        finally:
+            state.webchat_sink = None
+        media = await sink.finish()
+    logger = getattr(state, "conversation_event_logger", None)
+    if logger is not None:
+        try:
+            await logger("assistant", reply, source="Web chat")
+        except Exception:
+            pass
+    return {"text": reply, "media": media}
+
+
+def webchat_enabled(state) -> bool:
+    cfg = getattr(state, "runtime_config", None)
+    return bool(cfg.get("webchat_enabled", False)) if cfg is not None else False

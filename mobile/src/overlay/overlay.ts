@@ -8,6 +8,7 @@ import { clearWidget, refreshWidget } from "../platform/widget";
 import { getLayout, resetLayout } from "../layout/layout";
 import { startLayoutEditor } from "../layout/editor";
 import { mountOrbSection, ORB_SECTION_HTML } from "./orbs";
+import { openBrowserSignIn } from "./webchat-scan";
 import { mountRoundPages, ROUND_PAGES_HTML } from "./round-pages";
 import { sendCommand } from "./command";
 import { startListening, stopListening, isListening } from "./mic";
@@ -491,6 +492,7 @@ ${ROUND_PAGES_HTML}
         <button class="hal-switch" id="hal-cloud-toggle" role="switch" aria-checked="false" aria-label="Cloud LLM"></button>
       </div>
       <button class="hal-sheet-btn" id="hal-agent">Agent &amp; tools (MCP servers)</button>
+      <button class="hal-sheet-btn" id="hal-webchat-scan">Sign in a browser (web chat)</button>
       <button class="hal-sheet-btn danger" id="hal-repair">Re-pair / change server</button>
       </div>
     </div>`;
@@ -505,6 +507,7 @@ ${ROUND_PAGES_HTML}
     location.reload();   // boot.ts re-runs with no config → onboarding (code entry)
   });
   back.querySelector("#hal-agent")!.addEventListener("click", () => { close(); openAgentPage(cfg); });
+  back.querySelector("#hal-webchat-scan")!.addEventListener("click", () => { close(); openBrowserSignIn(cfg); });
   void mountDeviceRename(cfg, back);
   void mountCloudToggle(cfg, back);
   void mountVoicePicker(cfg, back);

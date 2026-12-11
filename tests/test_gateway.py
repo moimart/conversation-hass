@@ -641,3 +641,58 @@ async def test_remote_mcp_routes_when_enabled(upstream, monkeypatch):
         await cl.close()
     monkeypatch.delenv("GATEWAY_ALLOW_MCP", raising=False)
     _load_gateway()
+
+
+# --- web chat hostname ---------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_chat_host_serves_only_the_chat(client, monkeypatch):
+    """On the chat hostname only the chat's routes exist (mapped under
+    /webchat, no pairing token); on every other host /webchat is absent."""
+    cl, state = client
+    monkeypatch.setattr(gw_mod, "CHAT_HOSTS", {"palchat.example.com"})
+    chat = {"Host": "palchat.example.com", "CF-Connecting-IP": "203.0.113.9"}
+    r = await cl.get("/", headers=chat)
+    assert r.status == 200 and (await r.json())["path"] == "/webchat/"
+    for method, path in (("GET", "/chat.js"), ("POST", "/api/login/start"), ("GET", "/api/login/poll"),
+                         ("GET", "/api/thread"), ("POST", "/api/send"),
+                         ("GET", "/media/out-0123456789ab.jpg"), ("GET", "/media/in-0123456789ab-f2.jpg")):
+        r = await cl.request(method, path, headers=chat)
+        assert r.status == 200, path
+        assert (await r.json())["path"] == "/webchat" + path
+    # nothing else on the chat host: PAL's API, the satellite socket, the LAN MCP, traversal
+    for method, path in (("GET", "/api/agent/status"), ("POST", "/api/command"), ("GET", "/ws/ui"),
+                         ("GET", "/health"), ("GET", "/webchat/"), ("GET", "/media/../config.json"),
+                         ("GET", "/media/x.jpg"), ("DELETE", "/api/thread"), ("OPTIONS", "/api/send")):
+        r = await cl.request(method, path, headers={**chat, "Authorization": f"Bearer {GOOD}"})
+        assert r.status == 404, (method, path)
+    # and the chat doesn't exist on the main host
+    assert (await cl.get("/webchat/")).status == 404
+    assert (await cl.post("/webchat/api/login/start", headers=_auth())).status == 404
+
+
+@pytest.mark.asyncio
+async def test_chat_host_forwards_host_and_https(client, monkeypatch):
+    cl, state = client
+    monkeypatch.setattr(gw_mod, "CHAT_HOSTS", {"palchat.example.com"})
+    seen = {}
+    orig = gw_mod._forward_headers
+
+    def spy(request):
+        h = orig(request)
+        seen.update(h)
+        return h
+    monkeypatch.setattr(gw_mod, "_forward_headers", spy)
+    await cl.get("/api/me", headers={"Host": "palchat.example.com", "CF-Connecting-IP": "203.0.113.9"})
+    assert seen["X-Forwarded-For"] == "203.0.113.9"
+
+
+@pytest.mark.asyncio
+async def test_webchat_app_routes_token_gated(client):
+    cl, state = client
+    assert (await cl.get("/api/webchat/request?id=x")).status == 401
+    assert (await cl.get("/api/webchat/request?id=x", headers=_auth())).status == 200
+    assert (await cl.post("/api/webchat/request", headers=_auth())).status == 200
+    assert (await cl.get("/api/webchat/admin", headers=_auth())).status == 200
+    assert (await cl.post("/api/webchat/admin/signout", headers=_auth())).status == 200
+    assert (await cl.post("/api/webchat/admin/decide")).status == 401

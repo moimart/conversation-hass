@@ -111,6 +111,9 @@ body.framed { padding-top: max(64px, calc(env(safe-area-inset-top) + 56px)); }
 textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-height: 1.45; }
 .saved { color: var(--success); font-size: 12px; opacity: 0; transition: opacity .3s; }
 .saved.show { opacity: 1; }
+.wc-req { border: 1px solid rgba(var(--accent-rgb), .55); border-radius: 12px; padding: 12px 14px; margin-top: 12px;
+          background: rgba(var(--accent-rgb), .07); }
+.wc-match { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 20px; letter-spacing: .1em; }
 </style>
 </head>
 <body class="theme-{{THEME}}">
@@ -173,6 +176,22 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     <div class="card-b">
       <div data-group="phone"><div class="empty">Loading…</div></div>
       <div class="hint" id="phone-pass"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-h">
+      <div><div class="source mono">Web chat</div><div class="title">Chat with PAL from a browser</div></div>
+    </div>
+    <div class="card-b">
+      <div data-group="webchat"><div class="empty">Loading…</div></div>
+      <div id="wc-body" class="hidden">
+        <div class="hint" id="wc-url"></div>
+        <div id="wc-pending"></div>
+        <label>Signed-in browsers</label>
+        <div id="wc-sessions"><div class="empty">None.</div></div>
+        <div class="actions"><button class="danger" id="wc-signout-all">Sign out all browsers</button></div>
+      </div>
     </div>
   </section>
 
@@ -411,6 +430,7 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
       const res = await api('PUT', '/api/settings', { [key]: value });
       settings.values = res.values;
       flashSaved(row);
+      if (key === 'webchat_enabled') loadWebchat();
     } catch (e) {
       toast(e.message, true);
       renderSettings();                 // put the control back to the stored value
@@ -513,8 +533,56 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     catch (e) { toast(e.message, true); }
   };
 
+  // ---- web chat ------------------------------------------------------------
+  const when = (t) => new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  async function loadWebchat() {
+    let d;
+    try { d = await api('GET', '/api/webchat/admin'); } catch (_) { return; }
+    $('wc-body').classList.toggle('hidden', !d.enabled);
+    if (!d.enabled) return;
+    $('wc-url').innerHTML = d.url
+      ? `Open <a class="mono" href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.url)}</a> and scan its QR code with the PAL app (Settings → PAL → Sign in a browser).`
+      : 'On the home network: <span class="mono">/webchat/</span> on this server. Set PAL_WEBCHAT_URL to show the public address here.';
+    $('wc-pending').innerHTML = d.pending.map(r => `
+      <div class="wc-req">
+        <div class="set-top">
+          <div><div class="set-label">${esc(r.device)} wants to sign in</div>
+               <div class="set-help">From ${esc(r.ip)}. Allow it only if the browser shows <span class="wc-match">${esc(r.match)}</span></div></div>
+          <div class="set-ctl"><button data-wc-deny="${esc(r.id)}">Deny</button><button class="primary" data-wc-allow="${esc(r.id)}">Allow</button></div>
+        </div>
+      </div>`).join('');
+    $('wc-sessions').innerHTML = d.sessions.length ? d.sessions.map(s => `
+      <div class="srv">
+        <div class="srv-main"><div class="srv-name">${esc(s.device)}</div>
+          <div class="srv-url">${esc(s.ip)} · since ${esc(when(s.created))} · until ${esc(when(s.expires))} · allowed by ${esc(s.approved_by)}</div></div>
+        <button class="icon-btn" data-wc-signout="${esc(s.id)}">Sign out</button>
+      </div>`).join('') : '<div class="empty">None.</div>';
+    $('wc-signout-all').disabled = !d.sessions.length;
+  }
+  document.addEventListener('click', async (ev) => {
+    const t = ev.target;
+    try {
+      if (t.dataset.wcAllow || t.dataset.wcDeny) {
+        const allow = !!t.dataset.wcAllow;
+        await api('POST', '/api/webchat/admin/decide', { id: t.dataset.wcAllow || t.dataset.wcDeny, allow });
+        toast(allow ? 'Browser allowed' : 'Browser denied');
+      } else if (t.dataset.wcSignout) {
+        await api('POST', '/api/webchat/admin/signout', { id: t.dataset.wcSignout });
+        toast('Browser signed out');
+      } else return;
+    } catch (e) { toast(e.message, true); }
+    loadWebchat();
+  });
+  $('wc-signout-all').onclick = async () => {
+    try { const r = await api('POST', '/api/webchat/admin/signout', { all: true });
+          toast(`Signed out ${r.signed_out} browser${r.signed_out === 1 ? '' : 's'}`); }
+    catch (e) { toast(e.message, true); }
+    loadWebchat();
+  };
+  setInterval(() => { if (!document.hidden) loadWebchat(); }, 4000);
+
   load();
-  loadSettings();
+  loadSettings().then(loadWebchat);
 })();
 </script>
 </body>

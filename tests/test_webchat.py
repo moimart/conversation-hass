@@ -1,0 +1,371 @@
+"""PAL web chat: QR sign-in, sessions, chat turns with media both ways."""
+import asyncio
+import base64
+import io
+import json
+import os
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from server.app import media as media_mod, routes_webchat, webchat as wc
+from server.app.runtime_config import RuntimeConfig
+
+H = {"X-PAL-Chat": "1"}
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1_800_000_000.0
+
+    def __call__(self):
+        return self.t
+
+
+def png_bytes(color="red", size=(64, 48)) -> bytes:
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", size, color).save(b, "PNG")
+    return b.getvalue()
+
+
+# ---- the store ------------------------------------------------------------------------
+
+@pytest.fixture
+def store(tmp_path):
+    clock = Clock()
+    return wc.WebChat(str(tmp_path), clock=clock), clock, tmp_path
+
+
+def _rid(info):
+    return wc.parse_qr(info["qr"])
+
+
+def test_secrets_are_256_bit_and_match_codes_readable():
+    for _ in range(50):
+        assert len(base64.urlsafe_b64decode(wc.secret() + "=")) == 32
+        m = wc.match_code()
+        assert len(m) == 7 and m[3] == "-" and all(c in wc.ALPHABET for c in m.replace("-", ""))
+    assert wc.parse_qr("PALCHAT1:" + "a" * 43) == "a" * 43
+    assert wc.parse_qr("https://evil.example/x") is None
+    assert wc.parse_qr("PALCHAT1:<script>") is None
+
+
+@pytest.mark.asyncio
+async def test_allowed_browser_gets_exactly_one_session(store):
+    w, clock, d = store
+    browser, info = w.start("1.2.3.4", "Mozilla/5.0 (iPhone) Safari/605")
+    assert w.poll(browser) == ("pending", None)
+    r = w.lookup(_rid(info))
+    assert r.public()["device"] == "Safari on iPhone" and r.public()["match"] == info["match"]
+    w.decide(r, True, "Pixel")
+    status, token = w.poll(browser)
+    assert status == "allowed" and token
+    assert w.poll(browser) == ("expired", None)                  # handed over once
+    s = w.session_for(token)
+    assert s is not None and s.approved_by == "Pixel"
+    raw = (d / "webchat.json").read_text()
+    assert token not in raw and browser not in raw and _rid(info) not in raw   # hashes only
+    assert oct(os.stat(d / "webchat.json").st_mode)[-3:] == "600"
+
+
+def test_the_qr_alone_never_yields_a_session(store):
+    w, _, _ = store
+    browser, info = w.start("1.2.3.4", "")
+    w.decide(w.lookup(_rid(info)), True, "Pixel")
+    # Someone who saw the QR (the request id) but lacks the browser's secret cookie:
+    assert w.poll(_rid(info)) == ("expired", None)
+    assert w.poll(wc.secret()) == ("expired", None)
+    assert w.poll(browser)[0] == "allowed"
+
+
+def test_denied_and_expired_requests(store):
+    w, clock, _ = store
+    b1, i1 = w.start("1.1.1.1", "")
+    w.decide(w.lookup(_rid(i1)), False, "Pixel")
+    assert w.poll(b1) == ("denied", None)
+    b2, i2 = w.start("1.1.1.1", "")
+    clock.t += wc.REQUEST_TTL_S + 1
+    assert w.lookup(_rid(i2)) is None
+    assert w.poll(b2) == ("expired", None)
+
+
+def test_sessions_last_a_day_and_can_be_ended(store):
+    w, clock, d = store
+    tokens = []
+    for _ in range(3):
+        b, i = w.start("1.1.1.1", "")
+        w.decide(w.lookup(_rid(i)), True, "Pixel")
+        tokens.append(w.poll(b)[1])
+    s0 = w.session_for(tokens[0])
+    w.thread(s0).save()
+    assert (d / "webchat" / s0.id).is_dir()
+    assert w.signout(s0.id) and w.session_for(tokens[0]) is None
+    assert not (d / "webchat" / s0.id).exists()                  # its chat and media go too
+    clock.t += wc.SESSION_TTL_S + 1
+    assert w.session_for(tokens[1]) is None
+    assert w.signout_all() == 1 or w.listing()["sessions"] == []
+
+
+def test_starts_are_rate_limited(store):
+    w, _, _ = store
+    for _ in range(wc.STARTS_PER_IP):
+        assert w.start("6.6.6.6", "") is not None
+    assert w.start("6.6.6.6", "") is None
+    for i in range(wc.MAX_PENDING - wc.STARTS_PER_IP):
+        assert w.start(f"7.7.7.{i}", "") is not None
+    assert w.start("8.8.8.8", "") is None                        # too many waiting overall
+
+
+def test_settings_page_decides_by_public_id(store):
+    w, _, _ = store
+    b, i = w.start("1.1.1.1", "Mozilla/5.0 (Windows NT 10.0) Chrome/130")
+    pending = w.listing()["pending"]
+    assert pending[0]["device"] == "Chrome on Windows" and "qr" not in pending[0]
+    assert w.decide_by_id(pending[0]["id"], True, "the settings page")
+    assert w.poll(b)[0] == "allowed"
+    assert not w.decide_by_id("nope", True, "x")
+
+
+# ---- the routes -----------------------------------------------------------------------------
+
+class FakeHermes:
+    def __init__(self, state):
+        self.state = state
+        self.calls = []
+
+    async def chat(self, messages, model, session_key=""):
+        self.calls.append((messages, model, session_key))
+        last = messages[-1]["content"]
+        text = " ".join(p.get("text", "") for p in last if p.get("type") == "text")
+        if "camera" in text:                              # a tool shows an image mid-turn
+            await media_mod._dispatch_show_image(
+                self.state, base64.b64encode(png_bytes("blue")).decode(), "image/png", 30,
+                entity_id="camera.front_door")
+        return SimpleNamespace(text=f"echo: {text}", elapsed_s=0.1, usage={})
+
+
+@pytest.fixture
+def app(monkeypatch, tmp_path):
+    for k in ("HAL_REQUIRE_TOKEN", "PAL_WEBCHAT"):
+        monkeypatch.delenv(k, raising=False)
+    cfg = RuntimeConfig(str(tmp_path / "config.json"))
+    cfg.load()
+    cfg.set("webchat_enabled", True)
+    logged = []
+
+    async def logger(kind, text, **kw):
+        logged.append((kind, text, kw.get("source")))
+
+    state = SimpleNamespace(
+        runtime_config=cfg, webchat=wc.WebChat(str(tmp_path)), webchat_sink=None,
+        conversation=SimpleNamespace(_system_prompt="You are PAL.", memory=None, hermes=None,
+                                     cloud_llm=None, cloud_llm_model="",
+                                     _cloud_any=lambda: (None, "anthropic/opus")),
+        conversation_event_logger=logger,
+        pairing=SimpleNamespace(is_valid_token=lambda t: t in ("full", "watch"),
+                                scope_allows=lambda t, p: t == "full",
+                                device_name=lambda t: "Pixel"),
+        current_theme="dark", themes=SimpleNamespace(themes=[]))
+    state.conversation.hermes = FakeHermes(state)
+    monkeypatch.setitem(sys.modules, "server.app.main", SimpleNamespace(_get_state=lambda a: state))
+    api = FastAPI()
+    api.include_router(routes_webchat.router)
+    with TestClient(api, base_url="http://testserver") as client:   # one loop for background tasks
+        yield SimpleNamespace(client=client, state=state, logged=logged, dir=tmp_path)
+
+
+def _allow_via_app(app, rid_text):
+    c = app.client
+    r = c.get("/api/webchat/request", params={"id": rid_text}, headers={"Authorization": "Bearer full"})
+    assert r.status_code == 200
+    return c.post("/api/webchat/request", json={"id": rid_text, "allow": True},
+                  headers={"Authorization": "Bearer full"})
+
+
+@pytest.fixture
+def signed_in(app, monkeypatch):
+    original = wc.WebChat.start
+
+    def start(self, ip, agent):
+        got = original(self, ip, agent)
+        if got is not None:
+            app.last_qr = got[1]["qr"]
+        return got
+    monkeypatch.setattr(wc.WebChat, "start", start)
+    c = app.client
+    c.post("/webchat/api/login/start", headers=H)
+    assert _allow_via_app(app, app.last_qr).status_code == 200
+    r = c.get("/webchat/api/login/poll")
+    assert r.json()["status"] == "allowed"
+    cookie = r.headers["set-cookie"]
+    assert "pal_chat=" in cookie and "HttpOnly" in cookie and "samesite=strict" in cookie.lower()
+    return app
+
+
+def test_page_and_security_headers(app):
+    r = app.client.get("/webchat/")
+    assert r.status_code == 200 and "chat.js" in r.text
+    csp = r.headers["content-security-policy"]
+    assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp and "unsafe" not in csp
+    assert r.headers["x-content-type-options"] == "nosniff"
+    app.state.runtime_config.set("webchat_enabled", False)
+    assert app.client.get("/webchat/").status_code == 404
+    assert app.client.post("/webchat/api/login/start", headers=H).status_code == 404
+
+
+def test_csrf_guard(app):
+    assert app.client.post("/webchat/api/login/start").status_code == 403
+    r = app.client.post("/webchat/api/login/start", headers={**H, "Origin": "https://evil.example"})
+    assert r.status_code == 403
+    r = app.client.post("/webchat/api/login/start", headers={**H, "Origin": "http://testserver"})
+    assert r.status_code == 200
+
+
+def test_secure_cookie_behind_the_gateway(app, monkeypatch):
+    r = app.client.post("/webchat/api/login/start", headers={**H, "X-Forwarded-Proto": "https"})
+    assert "secure" in r.headers["set-cookie"].lower()
+
+
+def test_app_approval_needs_a_full_token(signed_in):
+    app = signed_in
+    app.client.cookies.clear()
+    app.client.post("/webchat/api/login/start", headers=H)
+    rid = app.last_qr
+    assert app.client.get("/api/webchat/request", params={"id": rid},
+                          headers={"Authorization": "Bearer watch"}).status_code == 403
+    assert app.client.post("/api/webchat/request", json={"id": rid, "allow": True},
+                           headers={"Authorization": "Bearer bogus"}).status_code == 401
+    assert app.client.post("/api/webchat/request", json={"id": wc.QR_PREFIX + "x" * 43, "allow": True},
+                           headers={"Authorization": "Bearer full"}).status_code == 404
+
+
+def test_signed_out_browser_is_refused(app):
+    assert app.client.get("/webchat/api/thread").status_code == 401
+    assert app.client.post("/webchat/api/send", json={"text": "hi"}, headers=H).status_code == 401
+    assert app.client.get("/webchat/media/in-0123456789ab.jpg").status_code == 404
+    assert app.client.get("/webchat/api/me").json()["signed_in"] is False
+
+
+async def _settle(cond, timeout=20.0):
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    while not cond():
+        if loop.time() - t0 > timeout:
+            raise AssertionError("timed out")
+        await asyncio.sleep(0.05)
+
+
+def test_chat_turn_with_image_both_ways(signed_in):
+    app = signed_in
+    c = app.client
+    assert c.get("/webchat/api/me").json()["signed_in"] is True
+    up = c.post("/webchat/api/upload", content=png_bytes(), headers={**H, "Content-Type": "image/png"})
+    assert up.status_code == 200
+    uid = up.json()["id"]
+    for _ in range(200):
+        st = c.get(f"/webchat/api/upload/{uid}").json()
+        if st["status"] != "processing":
+            break
+        import time
+        time.sleep(0.05)
+    assert st["status"] == "ready" and st["name"] == f"in-{uid}.jpg"
+    r = c.post("/webchat/api/send", json={"text": "show me the camera", "attachments": [uid]}, headers=H)
+    assert r.status_code == 200
+    for _ in range(200):
+        d = c.get("/webchat/api/thread?after=0").json()
+        if not d["busy"] and len(d["messages"]) == 2:
+            break
+        import time
+        time.sleep(0.05)
+    user, reply = d["messages"]
+    assert user["media"][0]["kind"] == "image"
+    assert reply["text"] == "echo: show me the camera"
+    assert reply["media"] and reply["media"][0]["kind"] == "image"          # shown in the chat
+    messages, model, key = app.state.conversation.hermes.calls[-1]
+    assert model == "pal-local" and key.startswith("webchat-")
+    parts = messages[-1]["content"]
+    assert any(p["type"] == "image_url" and p["image_url"]["url"].startswith("data:image/jpeg")
+               for p in parts)
+    assert "web chat" in messages[0]["content"]
+    m = c.get(f"/webchat/media/{reply['media'][0]['name']}")
+    assert m.status_code == 200 and m.headers["content-type"] == "image/jpeg"
+    assert m.headers["x-content-type-options"] == "nosniff"
+    assert ("user", "show me the camera [+1 attachment]", "Web chat") in app.logged
+    # follow-up: history carries a note instead of the old image
+    c.post("/webchat/api/send", json={"text": "and now?"}, headers=H)
+    for _ in range(200):
+        if len(c.get("/webchat/api/thread?after=0").json()["messages"]) == 4:
+            break
+        import time
+        time.sleep(0.05)
+    messages, _, _ = app.state.conversation.hermes.calls[-1]
+    assert "[sent 1 image]" in messages[1]["content"]
+    assert "[showed 1 image]" in messages[2]["content"]
+    assert sum(1 for m in messages for p in (m["content"] if isinstance(m["content"], list) else [])
+               if p.get("type") == "image_url") == 0
+
+
+def test_rejects_non_media_and_garbage(signed_in):
+    c = signed_in.client
+    assert c.post("/webchat/api/upload", content=b"<html>", headers={**H, "Content-Type": "text/html"}).status_code == 415
+    up = c.post("/webchat/api/upload", content=b"not an image at all", headers={**H, "Content-Type": "image/png"})
+    uid = up.json()["id"]
+    for _ in range(200):
+        st = c.get(f"/webchat/api/upload/{uid}").json()
+        if st["status"] != "processing":
+            break
+        import time
+        time.sleep(0.05)
+    assert st["status"] == "failed"
+    assert c.post("/webchat/api/send", json={"text": "x", "attachments": [uid]}, headers=H).status_code == 400
+    assert c.get("/webchat/media/../webchat.json").status_code == 404
+
+
+def test_cloud_cue_for_one_message(signed_in):
+    c = signed_in.client
+    c.post("/webchat/api/send", json={"text": "ask the cloud what is 2+2"}, headers=H)
+    for _ in range(200):
+        if signed_in.state.conversation.hermes.calls:
+            break
+        import time
+        time.sleep(0.05)
+    _, model, _ = signed_in.state.conversation.hermes.calls[-1]
+    assert model == "cloud:anthropic/opus"
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="ffmpeg missing")
+@pytest.mark.asyncio
+async def test_video_is_reencoded_with_frames(tmp_path):
+    src = tmp_path / "clip.mov"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10",
+                    "-t", "3", "-pix_fmt", "yuv420p", str(src)], check=True)
+    dst = tmp_path / "in-0123456789ab.mp4"
+    assert await wc.make_video(str(src), str(dst))
+    frames, duration = await wc.video_frames(str(dst), str(tmp_path / "in-0123456789ab-f"))
+    assert len(frames) == wc.VIDEO_FRAMES and 2.5 < duration < 3.5
+    assert not await wc.make_video(str(tmp_path / "missing.mov"), str(tmp_path / "x.mp4"))
+
+
+@pytest.mark.asyncio
+async def test_play_video_goes_into_the_chat(tmp_path, monkeypatch):
+    added = []
+    sink = SimpleNamespace(add_video_url=added.append)
+    state = SimpleNamespace(webchat_sink=sink)
+    assert await media_mod._dispatch_play_video(state, "/api/photo_frame/video") is True
+    assert added[0].startswith("http://127.0.0.1:") and added[0].endswith("/api/photo_frame/video")
+    assert await media_mod._dispatch_play_video(state, "file:///etc/passwd") is False
+
+
+def test_admin_routes(signed_in):
+    c = signed_in.client
+    d = c.get("/api/webchat/admin").json()
+    assert d["enabled"] is True and len(d["sessions"]) == 1
+    sid = d["sessions"][0]["id"]
+    assert c.get("/api/webchat/admin", headers={"Authorization": "Bearer watch"}).status_code == 403
+    assert c.post("/api/webchat/admin/signout", json={"id": sid}).json() == {"signed_out": 1}
+    assert c.get("/webchat/api/thread").status_code == 401
