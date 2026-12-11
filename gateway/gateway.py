@@ -74,6 +74,8 @@ _CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("POST", r"^/api/login/start$"),
     ("GET",  r"^/api/login/poll$"),
     ("GET",  r"^/api/me$"),
+    ("GET",  r"^/api/orb$"),
+    ("GET",  r"^/orb/(idle|listening|processing|speaking)$"),
     ("POST", r"^/api/logout$"),
     ("POST", r"^/api/upload$"),
     ("GET",  r"^/api/upload/[0-9a-f]{12}$"),

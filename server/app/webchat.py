@@ -771,16 +771,54 @@ def _luminance(color: str) -> float | None:
     return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
 
 
-def theme_css(state) -> str:
-    """The chat's colours from a PAL theme: only its core colour variables,
-    validated, as one :root block (no url()s, no imports). The chat's own
-    setting picks the theme; empty = whatever the hub shows now."""
+def chat_theme(state):
+    """The theme the chat wears: its own setting, else the hub's current one."""
     cfg = getattr(state, "runtime_config", None)
     name = str(cfg.get("webchat_theme", "") or "") if cfg is not None else ""
     registry = getattr(state, "themes", None)
     theme = registry.get(name) if (registry is not None and name) else None
     if theme is None and registry is not None:
         theme = registry.get(getattr(state, "current_theme", "") or "")
+    return theme
+
+
+ORB_STATES = ("idle", "listening", "processing", "speaking")
+_ORB_FALLBACK = {"listening": ("idle",), "processing": ("listening", "idle"), "speaking": ("idle",)}
+
+
+def orb_sources(state) -> dict:
+    """The orb the chat shows, like the hub: the selected custom orb, else the
+    chat theme's state clips, else none (the page draws one in the theme's
+    colours). → {"kind": "media"|"drawn", "states": {state: (path, "video"|"image", version)}}"""
+    found: dict[str, tuple[str, str, str]] = {}
+    store = getattr(state, "orbs", None)
+    orb_id = str(getattr(state, "current_orb", "default") or "default")
+    orb = store.get(orb_id) if (store is not None and orb_id != "default") else None
+    if orb and (orb.get("media") or {}).get("idle"):
+        version = str(int(orb.get("updated_at") or orb.get("created_at") or 0))
+        for st, m in orb["media"].items():
+            path = store.media_path(orb_id, m.get("file", "")) if st in ORB_STATES else None
+            if path and os.path.isfile(path):
+                found[st] = (path, "image" if m.get("kind") == "image" else "video", version)
+    else:
+        theme = chat_theme(state)
+        for st, fname in (getattr(theme, "state_videos", None) or ()):
+            path = os.path.join(theme.dir_path, fname)
+            if st in ORB_STATES and os.path.isfile(path):
+                found[st] = (path, "video", theme.fingerprint[:12])
+    if "idle" not in found:
+        return {"kind": "drawn", "states": {}}
+    for st, chain in _ORB_FALLBACK.items():
+        if st not in found:
+            found[st] = next(found[c] for c in chain if c in found)
+    return {"kind": "media", "states": found}
+
+
+def theme_css(state) -> str:
+    """The chat's colours from a PAL theme: only its core colour variables,
+    validated, as one :root block (no url()s, no imports). The chat's own
+    setting picks the theme; empty = whatever the hub shows now."""
+    theme = chat_theme(state)
     if theme is None:
         return "/* default colours */\n"
     try:

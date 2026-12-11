@@ -152,6 +152,60 @@
     box.appendChild(p);
   }
 
+  // ---- the orb --------------------------------------------------------------------
+  // Same orb as the hub: listening while you type, processing while PAL works,
+  // speaking for a moment when a reply lands, idle otherwise.
+  const orb = { el: null, media: null, state: 'idle', speakTimer: null, typeTimer: null };
+
+  async function loadOrb() {
+    orb.el = $('orb');
+    let d;
+    try { d = await api('GET', 'api/orb'); } catch (_) { return; }
+    orb.el.textContent = '';
+    if (d.kind !== 'media') { orb.el.classList.add('drawn'); orb.media = null; setOrb(orb.state, true); return; }
+    orb.el.classList.remove('drawn');
+    const byUrl = {};
+    orb.media = {};
+    for (const [st, m] of Object.entries(d.states)) {
+      if (!byUrl[m.url]) {
+        const el = document.createElement(m.type === 'image' ? 'img' : 'video');
+        if (m.type !== 'image') { el.muted = true; el.loop = true; el.playsInline = true; el.preload = 'auto'; el.setAttribute('muted', ''); }
+        el.src = m.url; el.alt = '';
+        orb.el.appendChild(el);
+        byUrl[m.url] = el;
+      }
+      orb.media[st] = byUrl[m.url];
+    }
+    setOrb(orb.state, true);
+  }
+
+  function setOrb(st, force) {
+    if (!orb.el || (st === orb.state && !force)) return;
+    orb.state = st;
+    orb.el.classList.remove('idle', 'listening', 'processing', 'speaking');
+    orb.el.classList.add(st);
+    if (!orb.media) return;
+    const on = orb.media[st] || orb.media.idle;
+    for (const el of new Set(Object.values(orb.media))) {
+      const active = el === on;
+      el.classList.toggle('on', active);
+      if (el.tagName === 'VIDEO') { if (active) el.play().catch(() => {}); else el.pause(); }
+    }
+  }
+
+  function orbFromChat(busy) {
+    if (busy) { clearTimeout(orb.speakTimer); orb.speakTimer = null; setOrb('processing'); return; }
+    if (orb.speakTimer) return;                         // still "speaking" a fresh reply
+    setOrb($('text').value.trim() && document.activeElement === $('text') ? 'listening' : 'idle');
+  }
+
+  function orbSpeak(text) {
+    clearTimeout(orb.speakTimer);
+    setOrb('speaking');
+    const ms = Math.min(9000, Math.max(1800, (text || '').length * 45));
+    orb.speakTimer = setTimeout(() => { orb.speakTimer = null; orbFromChat(false); }, ms);
+  }
+
   // ---- thread ------------------------------------------------------------------
   async function showChat() {
     $('login').classList.add('hidden');
@@ -163,6 +217,7 @@
       d.messages.forEach(render);
       $('typing').classList.toggle('hidden', !d.busy);
       scrollDown();
+      loadOrb().then(() => orbFromChat(d.busy));
     } catch (_) { return; }
     if (!polling) { polling = true; poll(); }
     updateSend();
@@ -174,6 +229,8 @@
         const d = await api('GET', 'api/thread?wait=1&after=' + lastSeq);
         if (d.messages.length) { d.messages.forEach(render); scrollDown(); }
         $('typing').classList.toggle('hidden', !d.busy);
+        const reply = d.messages.filter((m) => m.role === 'assistant').pop();
+        if (reply && !d.busy) orbSpeak(reply.text); else orbFromChat(d.busy);
         updateSend();
       } catch (e) {
         if (e.message === 'signed out') return;
@@ -252,6 +309,7 @@
       $('text').value = ''; autosize();
       pending = []; $('tray').textContent = ''; trayUpdate();
       $('typing').classList.remove('hidden');
+      orbFromChat(true);
     } catch (e) { if (e.message !== 'signed out') toast(e.message, true); }
     updateSend();
   }
@@ -259,7 +317,12 @@
   function autosize() { const t = $('text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; }
 
   // ---- wiring ----------------------------------------------------------------------
-  $('text').addEventListener('input', () => { autosize(); updateSend(); });
+  $('text').addEventListener('input', () => {
+    autosize(); updateSend(); orbFromChat(!$('typing').classList.contains('hidden'));
+    clearTimeout(orb.typeTimer);                       // a pause in typing → idle again
+    orb.typeTimer = setTimeout(() => { if (orb.state === 'listening') setOrb('idle'); }, 4000);
+  });
+  $('text').addEventListener('blur', () => orbFromChat(!$('typing').classList.contains('hidden')));
   $('text').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer: fine)').matches) { e.preventDefault(); send(); }
   });

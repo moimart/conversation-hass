@@ -188,6 +188,36 @@ async def theme(request: Request):
                     headers=_SECURITY_HEADERS)
 
 
+# ---- the orb ------------------------------------------------------------------------
+
+@router.get("/webchat/api/orb")
+async def orb_info(request: Request):
+    """Which orb to draw in the header. Signed-in only: a custom orb can be a
+    personal photo or video."""
+    state = _state(request)
+    if _session(request, state) is None:
+        return _err(401, "signed out")
+    src = wc.orb_sources(state)
+    return _json({"kind": src["kind"], "states": {
+        st: {"url": f"orb/{st}?v={version}", "type": kind}
+        for st, (_path, kind, version) in src["states"].items()}})
+
+
+@router.get("/webchat/orb/{orb_state}")
+async def orb_media(orb_state: str, request: Request):
+    state = _state(request)
+    if _session(request, state) is None or orb_state not in wc.ORB_STATES:
+        return _err(404, "not found")
+    got = wc.orb_sources(state)["states"].get(orb_state)
+    if got is None:
+        return _err(404, "not found")
+    path, kind, _ = got
+    headers = {k: v for k, v in _SECURITY_HEADERS.items() if k != "Cache-Control"}
+    headers["Cache-Control"] = "private, max-age=86400"
+    mt = "video/mp4" if kind == "video" else "image/jpeg"
+    return FileResponse(path, media_type=mt, headers=headers)
+
+
 # ---- login -------------------------------------------------------------------------
 
 def _qr_png(data: str) -> str:

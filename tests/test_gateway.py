@@ -663,7 +663,8 @@ async def test_chat_host_serves_only_the_chat(client, monkeypatch):
     # nothing else on the chat host: PAL's API, the satellite socket, the LAN MCP, traversal
     for method, path in (("GET", "/api/agent/status"), ("POST", "/api/command"), ("GET", "/ws/ui"),
                          ("GET", "/health"), ("GET", "/webchat/"), ("GET", "/media/../config.json"),
-                         ("GET", "/media/x.jpg"), ("DELETE", "/api/thread"), ("OPTIONS", "/api/send")):
+                         ("GET", "/media/x.jpg"), ("DELETE", "/api/thread"), ("OPTIONS", "/api/send"),
+                         ("GET", "/orb/../x"), ("GET", "/orb/dancing")):
         r = await cl.request(method, path, headers={**chat, "Authorization": f"Bearer {GOOD}"})
         assert r.status == 404, (method, path)
     # and the chat doesn't exist on the main host
@@ -708,7 +709,8 @@ async def test_chat_path_on_the_main_host(client, monkeypatch):
     assert r.status == 308 and r.headers["Location"] == "/chat/"
     r = await cl.get("/chat/")
     assert r.status == 200 and (await r.json())["path"] == "/webchat/"
-    for method, path in (("GET", "/chat/chat.js"), ("GET", "/chat/theme.css"), ("POST", "/chat/api/login/start"),
+    for method, path in (("GET", "/chat/chat.js"), ("GET", "/chat/theme.css"), ("GET", "/chat/api/orb"),
+                         ("GET", "/chat/orb/speaking"), ("POST", "/chat/api/login/start"),
                          ("GET", "/chat/api/thread"), ("GET", "/chat/media/out-0123456789ab.jpg")):
         r = await cl.request(method, path)
         assert r.status == 200 and (await r.json())["path"] == "/webchat" + path[len("/chat"):], path

@@ -98,3 +98,38 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .toast.show { opacity: 1; transform: translateX(-50%); }
 .toast.err { border-color: var(--accent); }
+
+/* ---- the orb in the header (same orb as the hub; drawn when it has none) ---- */
+.who { display: flex; align-items: center; gap: 12px; }
+.orb {
+  position: relative; width: 40px; height: 40px; border-radius: 50%; overflow: hidden; flex: 0 0 auto;
+  background: #000; box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 70%, var(--accent)),
+                                0 0 14px rgba(var(--accent-rgb), .35);
+  transition: box-shadow .4s ease;
+}
+.orb video, .orb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  opacity: 0; transition: opacity .35s ease; }
+.orb video.on, .orb img.on { opacity: 1; }
+.orb.listening, .orb.speaking { box-shadow: 0 0 0 1px var(--accent), 0 0 20px rgba(var(--accent-rgb), .6); }
+.orb.processing { box-shadow: 0 0 0 1px var(--accent), 0 0 18px rgba(var(--accent-rgb), .5); }
+
+/* drawn orb: an eye of light in the theme's accent */
+.orb.drawn {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255,255,255,.85) 0 7%, transparent 9%),
+    radial-gradient(circle at 50% 50%, var(--accent-glow) 0 22%, var(--accent) 38%,
+                    color-mix(in srgb, var(--accent) 45%, #000) 62%, #050505 78%);
+  animation: orb-breathe 4.5s ease-in-out infinite;
+}
+.orb.drawn::after {     /* glass highlight */
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, rgba(255,255,255,.35), transparent 32%);
+}
+.orb.drawn.listening { animation-duration: 2.2s; }
+.orb.drawn.processing { animation: orb-think 1.1s ease-in-out infinite; }
+.orb.drawn.speaking { animation: orb-speak .45s ease-in-out infinite alternate; }
+@keyframes orb-breathe { 0%, 100% { filter: brightness(.85); } 50% { filter: brightness(1.15); } }
+@keyframes orb-think { 0%, 100% { filter: brightness(.8) saturate(1); transform: scale(.96); }
+                       50% { filter: brightness(1.25) saturate(1.3); transform: scale(1); } }
+@keyframes orb-speak { from { filter: brightness(.95); transform: scale(.97); } to { filter: brightness(1.3); transform: scale(1.02); } }
+@media (prefers-reduced-motion: reduce) { .orb.drawn, .orb.drawn.listening, .orb.drawn.processing, .orb.drawn.speaking { animation: none; } }

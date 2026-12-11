@@ -633,3 +633,62 @@ def test_a_data_tool_satisfies_the_guard():
     called.add("get_conversation_log")
     assert wc._tool_was_used(tools, "show_conversation_log", 0)
     assert not wc._tool_was_used(SimpleNamespace(called_since=lambda n, t: False), "start_timer", 0)
+
+
+# ---- the orb in the header ------------------------------------------------------------------
+
+def _theme_with_videos(tmp_path):
+    from server.app.themes import ThemeRegistry
+    root = tmp_path / "vthemes"
+    d = root / "sunset"
+    d.mkdir(parents=True)
+    (d / "theme.css").write_text("body.theme-sunset { --bg: #2a1a2a; --accent: #ff8050; }")
+    (d / "idle.mp4").write_bytes(b"\0\0\0\x18ftypmp42idle")
+    (d / "speaking.mp4").write_bytes(b"\0\0\0\x18ftypmp42speak")
+    (d / "manifest.json").write_text(json.dumps({
+        "name": "sunset", "display_name": "Sunset", "kind": "dark", "version": "1",
+        "state_videos": {"idle": "idle.mp4", "speaking": "speaking.mp4"}}))
+    reg = ThemeRegistry(str(root))
+    reg.scan()
+    return reg
+
+
+def test_orb_sources(tmp_path):
+    cfg = RuntimeConfig(str(tmp_path / "c.json"))
+    cfg.load()
+    # a theme with clips: missing states fall back (processing → listening → idle)
+    state = SimpleNamespace(runtime_config=cfg, themes=_theme_with_videos(tmp_path),
+                            current_theme="sunset", orbs=None, current_orb="default")
+    src = wc.orb_sources(state)
+    assert src["kind"] == "media"
+    assert src["states"]["speaking"][0].endswith("speaking.mp4")
+    assert src["states"]["processing"][0].endswith("idle.mp4")
+    assert src["states"]["listening"][0].endswith("idle.mp4")
+    # a selected custom orb wins
+    img = tmp_path / "orbs" / "mine" / "idle.jpg"
+    img.parent.mkdir(parents=True)
+    img.write_bytes(png_bytes())
+    store = SimpleNamespace(get=lambda i: {"media": {"idle": {"file": "idle.jpg", "kind": "image"}},
+                                           "created_at": 5} if i == "mine" else None,
+                            media_path=lambda i, f: str(img))
+    state.orbs, state.current_orb = store, "mine"
+    src = wc.orb_sources(state)
+    assert src["states"]["speaking"] == (str(img), "image", "5")
+    # no clips and no custom orb → the page draws one
+    assert wc.orb_sources(SimpleNamespace(runtime_config=cfg, themes=None, current_theme="",
+                                          orbs=None, current_orb="default"))["kind"] == "drawn"
+
+
+def test_orb_routes_need_a_session(signed_in, tmp_path):
+    app = signed_in
+    app.state.themes = _theme_with_videos(tmp_path)
+    app.state.current_theme, app.state.orbs, app.state.current_orb = "sunset", None, "default"
+    d = app.client.get("/webchat/api/orb").json()
+    assert d["kind"] == "media" and d["states"]["idle"]["url"].startswith("orb/idle?v=")
+    r = app.client.get("/webchat/orb/speaking")
+    assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
+    assert r.content.endswith(b"speak")
+    assert app.client.get("/webchat/orb/dancing").status_code == 404          # only the four states
+    app.client.cookies.clear()
+    assert app.client.get("/webchat/api/orb").status_code == 401
+    assert app.client.get("/webchat/orb/idle").status_code == 404
