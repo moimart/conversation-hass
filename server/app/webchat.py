@@ -537,6 +537,11 @@ class MediaSink:
         self.tasks: list[asyncio.Task] = []
         from .webchat_cards import Tracker
         self.entities = Tracker()      # lights / switches / thermostats / players touched
+        self.extra_cards: list[dict] = []  # e.g. a calendar preview
+
+    def add_card(self, card: dict | None) -> None:
+        if card and len(self.extra_cards) < 4:
+            self.extra_cards.append(card)
 
     def note_tool(self, name: str, arguments, result) -> None:
         self.entities.note(name, arguments, result)
@@ -544,10 +549,10 @@ class MediaSink:
     async def cards(self, reply: str) -> list[dict]:
         from .webchat_cards import collect
         try:
-            return await collect(self.entities, reply, self.thread.dir, self._name)
+            return self.extra_cards + await collect(self.entities, reply, self.thread.dir, self._name)
         except Exception as e:
             log.warning(f"[webchat] entity cards failed: {e}")
-            return []
+            return list(self.extra_cards)
 
     def _name(self, ext: str) -> str:
         return f"out-{secrets.token_hex(6)}.{ext}"
@@ -600,9 +605,14 @@ _SCREEN_CLAIM = re.compile(r"\b(on (the )?(screen|orb|hub|kiosk)|(is|are) (now )
 # Web-only wording on top of the voice hints (conversation._INTENT_HINTS).
 _WEB_HINTS = [
     (re.compile(r"\b(show|open|display|bring up|pull up|see|list|give)\b.{0,40}\bactivity (log|history)\b", re.I),
-     "show_conversation_log"),
+     "show_conversation_log", {}),
     (re.compile(r"\b(show|open|display|bring up|pull up|see|list|what'?s (on|in))\b.{0,30}\b(my |the )?calendar\b", re.I),
-     "show_calendar"),
+     "show_calendar", {}),
+    # schedule questions: steer to the calendar (its card), but no forced call
+    (re.compile(r"\b(my |the )?(schedule|agenda|appointments?|meetings?|plans|events)\b.{0,30}"
+                r"\b(today|tonight|tomorrow|this|next|on (mon|tues|wednes|thurs|fri|satur|sun)day|weekend)\b"
+                r"|\bwhat (do|have) (i|we) (got |have )?(on |planned )?(for )?(today|tonight|tomorrow|this|next|on )", re.I),
+     "show_calendar", None),
 ]
 
 
@@ -612,9 +622,9 @@ def web_intent(text: str):
     hint = _match_intent_hint(text or "")
     if hint is not None:
         return hint.tool, hint.guard_args
-    for rx, tool in _WEB_HINTS:
+    for rx, tool, guard in _WEB_HINTS:
         if rx.search(text or ""):
-            return tool, {}
+            return tool, guard
     return None
 
 
@@ -632,6 +642,13 @@ def _tool_was_used(tools, tool: str, since: float) -> bool:
 
 
 def web_hint_note(tool: str) -> str:
+    if tool == "show_calendar":
+        return ("[system note for the assistant: call the show_calendar tool now, with the view "
+                "and anchor_date that fit the question (a single day → view day with that date; "
+                "this/next week → view week; a month → view month). In this web chat it puts a "
+                "detailed calendar card above your reply showing every event; so answer with a "
+                "short, friendly summary instead of repeating every event. Never say something "
+                "is on a screen.]")
     return (f"[system note for the assistant: call the {tool} tool now. In this web chat it "
             "returns the content instead of opening anything on a screen; put that content "
             "in your reply. Never say something is on a screen.]")
@@ -641,7 +658,9 @@ def _clean_tool_text(text: str) -> str:
     """A tool's web-chat answer as a reply: drop its notes to the model."""
     lines = [ln for ln in (text or "").splitlines()
              if not re.match(r"^\((Give|list) (these|them)", ln.strip(), re.I)]
-    return "\n".join(lines).strip()
+    text = "\n".join(lines)
+    text = re.sub(r"\s*\((?:a calendar preview|mention the ones|list them)[^)]*\)", "", text, flags=re.I)
+    return text.strip()
 
 
 def _model_messages(history: list[dict], user_parts: list[dict]) -> list[dict]:

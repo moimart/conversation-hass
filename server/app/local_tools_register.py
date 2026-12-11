@@ -1240,7 +1240,12 @@ def build_local_tools(state) -> LocalToolsClient:
         data = await calendar_events(state, args.get("view") or "month",
                                      args.get("calendar_name") or "", args.get("anchor_date") or "")
         events = data["events"]
-        head = f"{data['source_label']}, {data['title']}: "
+        sink = getattr(state, "webchat_sink", None)
+        if sink is not None:
+            from .webchat_cards import calendar_card
+            sink.add_card(calendar_card(data))
+        head = (f"{data['source_label']}, {data['title']} (a calendar preview is now in the chat "
+                f"above your answer, so keep the answer short): ")
         if not events:
             return head + "no events. Tell the user in the chat."
         lines = []
@@ -1248,7 +1253,7 @@ def build_local_tools(state) -> LocalToolsClient:
             when = e.get("start", "")
             lines.append(f"- {when}{' (all day)' if e.get('all_day') else ''}: {e.get('summary', '')}"
                          f" [{e.get('calendar_friendly_name', '')}]")
-        return (head + f"{len(events)} events (list them in the chat, readable):\n"
+        return (head + f"{len(events)} events (mention the ones that matter, briefly):\n"
                 + "\n".join(lines))
 
     async def web_log(args: dict) -> str:

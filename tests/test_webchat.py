@@ -432,7 +432,10 @@ def tools(monkeypatch):
 
     class Sink:
         def __init__(self):
-            self.images, self.clips = [], []
+            self.images, self.clips, self.cards = [], [], []
+
+        def add_card(self, card):
+            self.cards.append(card)
 
         async def add_image(self, b64, mime, label=""):
             self.images.append(label)
@@ -479,12 +482,20 @@ async def test_screen_tools_answer_in_the_web_chat(tools):
 async def test_web_calendar_lists_events(tools, monkeypatch):
     async def fake(state, view, name, anchor):
         return {"view": view, "title": "December 2026", "source_label": "Family",
-                "events": [{"start": "2026-12-24", "all_day": True, "summary": "Christmas Eve",
-                            "calendar_friendly_name": "Family"}]}
+                "range_start": "2026-12-01", "range_days": 31,
+                "events": [{"start": "2026-12-24", "end": "2026-12-25", "all_day": True,
+                            "summary": "Christmas Eve", "calendar_friendly_name": "Family", "color_idx": 2}]}
     monkeypatch.setattr("server.app.calendar_ha.calendar_events", fake)
-    tools.state.webchat_sink = tools.Sink()
+    sink = tools.state.webchat_sink = tools.Sink()
     out = await tools.tools.call_tool("show_calendar", {"view": "month"})
     assert "Christmas Eve" in out and "(all day)" in out and tools.pushed == []
+    assert "calendar preview is now in the chat" in out
+    [card] = sink.cards
+    assert card["domain"] == "calendar" and card["start"] == "2026-12-01" and card["days"] == 31
+    assert card["events"][0]["date"] == "2026-12-24" and card["events"][0]["c"] == 2
+    # the guard's reply (tool text) loses the notes meant for the model
+    clean = wc._clean_tool_text(out)
+    assert "preview" not in clean and "mention" not in clean and "Christmas Eve" in clean
 
 
 @pytest.mark.asyncio
@@ -692,3 +703,12 @@ def test_orb_routes_need_a_session(signed_in, tmp_path):
     app.client.cookies.clear()
     assert app.client.get("/webchat/api/orb").status_code == 401
     assert app.client.get("/webchat/orb/idle").status_code == 404
+
+
+def test_schedule_questions_steer_to_the_calendar_without_forcing():
+    assert wc.web_intent("what do I have tomorrow?") == ("show_calendar", None)
+    assert wc.web_intent("any meetings this week") == ("show_calendar", None)
+    assert wc.web_intent("what's on my calendar") == ("show_calendar", {})
+    assert wc.web_intent("tell me a joke") is None
+    note = wc.web_hint_note("show_calendar")
+    assert "anchor_date" in note and "every event" in note

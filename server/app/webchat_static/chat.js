@@ -132,6 +132,7 @@
     switch: 'M17 7H7a5 5 0 0 0 0 10h10a5 5 0 0 0 0-10zm0 8a3 3 0 1 1 0-6 3 3 0 0 1 0 6z',
     climate: 'M15 13V5a3 3 0 0 0-6 0v8a5 5 0 1 0 6 0zm-3-9a1 1 0 0 1 1 1v3h-2V5a1 1 0 0 1 1-1z',
     media_player: 'M12 3v10.6A4 4 0 1 0 14 17V7h4V3h-6z',
+    calendar: 'M7 2v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2H7zM5 9h14v11H5V9zm2 2v2h2v-2H7zm4 0v2h2v-2h-2zm4 0v2h2v-2h-2z',
   };
   function icon(domain) {
     const ns = 'http://www.w3.org/2000/svg';
@@ -140,7 +141,158 @@
     svg.appendChild(p);
     return svg;
   }
+
+  // ---- calendar preview: every event spelled out, nothing summarised ----
+  const DAY_MS = 86400000;
+  const ISO = /^\d{4}-\d{2}-\d{2}$/;
+  const HM = /^\d{2}:\d{2}$/;
+  function dayUTC(iso) { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); }
+  function isoOf(dt) { return dt.toISOString().slice(0, 10); }
+  function addDays(iso, n) { return isoOf(new Date(dayUTC(iso).getTime() + n * DAY_MS)); }
+  function localToday() { const n = new Date(); return [n.getFullYear(), String(n.getMonth() + 1).padStart(2, '0'), String(n.getDate()).padStart(2, '0')].join('-'); }
+  function fmtDay(iso, opts) { return dayUTC(iso).toLocaleDateString([], Object.assign({ timeZone: 'UTC' }, opts)); }
+  function fmtTime(hm) {
+    if (!HM.test(hm || '')) return '';
+    const [h, m] = hm.split(':').map(Number);
+    return new Date(Date.UTC(2024, 0, 1, h, m)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+  }
+  function lastDay(e) {           // the last calendar day an event occupies
+    let last = ISO.test(e.end_date || '') ? e.end_date : e.date;
+    if (e.all_day && last > e.date) last = addDays(last, -1);    // all-day ends are exclusive
+    if (!e.all_day && last > e.date && e.end_time === '00:00') last = addDays(last, -1);
+    return last < e.date ? e.date : last;
+  }
+  function duration(e) {
+    if (e.all_day || !HM.test(e.time || '') || !HM.test(e.end_time || '') || e.end_date !== e.date) return '';
+    const mins = (Number(e.end_time.slice(0, 2)) * 60 + Number(e.end_time.slice(3))) - (Number(e.time.slice(0, 2)) * 60 + Number(e.time.slice(3)));
+    if (mins <= 0) return '';
+    const h = Math.floor(mins / 60), m = mins % 60;
+    return (h ? h + ' h' : '') + (h && m ? ' ' : '') + (m ? m + ' min' : '');
+  }
+  function calIndex(c, days) {    // day → events on it (an event spanning days is on each)
+    const on = {}, first = {};
+    const inRange = new Set(days);
+    (c.events || []).forEach((e) => {
+      if (!ISO.test(e.date)) return;
+      const end = lastDay(e);
+      let firstSeen = null;
+      for (let d = e.date, i = 0; d <= end && i < 62; d = addDays(d, 1), i++) {
+        if (!inRange.has(d)) continue;
+        (on[d] = on[d] || []).push(e);
+        if (!firstSeen) { firstSeen = d; (first[d] = first[d] || []).push(e); }
+      }
+    });
+    return { on, first };
+  }
+  function calItem(e) {
+    const multi = lastDay(e) > e.date;
+    const row = el('div', 'cal-item cal-c' + ((e.c | 0) % 6));
+    const when = el('div', 'cal-when');
+    if (multi && e.all_day) {
+      when.append(el('span', 'cal-t1', fmtDay(e.date, { day: 'numeric', month: 'short' })),
+                  el('span', 'cal-t2', 'to ' + fmtDay(lastDay(e), { day: 'numeric', month: 'short' })));
+    } else if (e.all_day) {
+      when.appendChild(el('span', 'cal-t1', 'All day'));
+    } else {
+      when.appendChild(el('span', 'cal-t1', fmtTime(e.time)));
+      if (HM.test(e.end_time || '')) when.appendChild(el('span', 'cal-t2', (multi ? fmtDay(e.end_date, { day: 'numeric', month: 'short' }) + ', ' : '') + fmtTime(e.end_time)));
+    }
+    const what = el('div', 'cal-what');
+    what.appendChild(el('div', 'cal-sum', e.summary));
+    const meta = el('div', 'cal-meta');
+    const src = el('span', 'cal-src'); src.appendChild(el('i', 'cal-dot')); src.appendChild(document.createTextNode(e.calendar || 'Calendar'));
+    meta.appendChild(src);
+    const dur = duration(e);
+    if (dur) meta.appendChild(el('span', '', dur));
+    if (multi) meta.appendChild(el('span', '', (Math.round((dayUTC(lastDay(e)) - dayUTC(e.date)) / DAY_MS) + 1) + ' days'));
+    what.appendChild(meta);
+    if (e.location) {
+      const loc = el('div', 'cal-loc');
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 24 24');
+      const p = document.createElementNS(ns, 'path'); p.setAttribute('d', 'M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z');
+      svg.appendChild(p); loc.appendChild(svg); loc.appendChild(document.createTextNode(e.location));
+      what.appendChild(loc);
+    }
+    if (e.description) what.appendChild(el('div', 'cal-desc', e.description));
+    row.append(when, what);
+    return row;
+  }
+  function calDay(iso, events, today) {
+    const day = el('div', 'cal-day' + (iso === today ? ' today' : '') + (iso < today ? ' past' : ''));
+    day.dataset.day = iso;
+    const head = el('div', 'cal-dayhead');
+    head.appendChild(el('span', 'cal-dayname', fmtDay(iso, { weekday: 'long', day: 'numeric', month: 'long' })));
+    if (iso === today) head.appendChild(el('span', 'cal-badge', 'Today'));
+    else if (iso === addDays(today, 1)) head.appendChild(el('span', 'cal-badge soft', 'Tomorrow'));
+    day.appendChild(head);
+    if (!events.length) day.appendChild(el('div', 'cal-free', 'Nothing planned'));
+    events.forEach((e) => day.appendChild(calItem(e)));
+    return day;
+  }
+  function calendarEl(c) {
+    const card = el('div', 'ec ec-calendar calv-' + c.view);
+    const head = el('div', 'ec-head');
+    const badge = el('div', 'ec-icon');
+    badge.appendChild(icon('calendar'));
+    const info = el('div', 'ec-info');
+    info.append(el('div', 'ec-name', c.title || 'Calendar'), el('div', 'ec-sub', c.source || ''));
+    head.append(badge, info);
+    card.appendChild(head);
+    if (!ISO.test(c.start || '')) return card;
+    const days = [];
+    for (let i = 0; i < Math.min(42, (c.days | 0) || 1); i++) days.push(addDays(c.start, i));
+    const today = localToday();
+    const idx = calIndex(c, days);
+
+    const cals = new Map();
+    (c.events || []).forEach((e) => { if (e.calendar && !cals.has(e.calendar)) cals.set(e.calendar, (e.c | 0) % 6); });
+    if (cals.size > 1) {
+      const legend = el('div', 'cal-legend');
+      cals.forEach((ci, name) => { const k = el('span', 'cal-key cal-c' + ci); k.appendChild(el('i', 'cal-dot')); k.appendChild(document.createTextNode(name)); legend.appendChild(k); });
+      card.appendChild(legend);
+    }
+
+    const agenda = el('div', 'cal-agenda');
+    if (c.view === 'month') {
+      const grid = el('div', 'cal-grid');
+      for (let i = 0; i < 7; i++) grid.appendChild(el('div', 'cal-wd', fmtDay(isoOf(new Date(Date.UTC(2024, 0, 1 + i))), { weekday: 'short' })));
+      const lead = (dayUTC(days[0]).getUTCDay() + 6) % 7;
+      for (let i = 0; i < lead; i++) grid.appendChild(el('div', 'cal-cell blank'));
+      days.forEach((iso) => {
+        const list = idx.on[iso] || [];
+        const cell = el('button', 'cal-cell' + (iso === today ? ' today' : '') + (iso < today ? ' past' : '') + (list.length ? ' has' : ''));
+        cell.type = 'button';
+        cell.appendChild(el('span', 'cal-num', String(Number(iso.slice(8)))));
+        list.forEach((e) => {
+          const chip = el('span', 'cal-chip cal-c' + ((e.c | 0) % 6));
+          chip.appendChild(el('span', 'cal-chip-t', (e.all_day ? '' : fmtTime(e.time) + ' ') + e.summary));
+          chip.title = e.summary;
+          cell.appendChild(chip);
+        });
+        if (list.length) cell.addEventListener('click', () => {
+          const target = agenda.querySelector('[data-day="' + iso + '"]');
+          if (!target) return;
+          agenda.querySelectorAll('.cal-day.flash').forEach((x) => x.classList.remove('flash'));
+          target.classList.add('flash');
+          target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+        grid.appendChild(cell);
+      });
+      card.appendChild(grid);
+      const withEvents = days.filter((d) => (idx.first[d] || []).length);
+      if (!withEvents.length) agenda.appendChild(el('div', 'cal-free', 'Nothing planned this month'));
+      withEvents.forEach((d) => agenda.appendChild(calDay(d, idx.first[d], today)));
+    } else {
+      // week and day: every day of the range, free ones too, events on each day they cover
+      days.forEach((d) => agenda.appendChild(calDay(d, idx.on[d] || [], today)));
+    }
+    card.appendChild(agenda);
+    return card;
+  }
+
   function cardEl(c) {
+    if (c.domain === 'calendar') return calendarEl(c);
     const card = el('div', 'ec ec-' + c.domain);
     const head = el('div', 'ec-head');
     const badge = el('div', 'ec-icon');

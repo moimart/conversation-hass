@@ -166,6 +166,52 @@ def card_for(st: dict) -> dict | None:
     return card
 
 
+# ---- calendar preview ------------------------------------------------------------------
+
+_DATE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2}))?")
+MAX_EVENTS = 120
+
+
+def calendar_card(data: dict) -> dict | None:
+    """A calendar preview from calendar_ha.calendar_events (pure).
+
+    Dates and times are kept as Home Assistant gives them (the house's local
+    time), as plain YYYY-MM-DD / HH:MM strings; nothing else passes through."""
+    m = _DATE.match(str(data.get("range_start") or ""))
+    if not m:
+        return None
+    try:
+        days = max(1, min(42, int(data.get("range_days") or 1)))
+    except (TypeError, ValueError):
+        days = 1
+    events = []
+    for e in list(data.get("events") or [])[:MAX_EVENTS]:
+        s, en = _DATE.match(str(e.get("start") or "")), _DATE.match(str(e.get("end") or ""))
+        if not s:
+            continue
+        all_day = bool(e.get("all_day"))
+        try:
+            c = int(e.get("color_idx") or 0) % 6
+        except (TypeError, ValueError):
+            c = 0
+        events.append({
+            "summary": _txt(e.get("summary"), 140) or "(untitled)",
+            "date": s.group(1),
+            "end_date": en.group(1) if en else s.group(1),
+            "time": "" if all_day or not s.group(2) else f"{s.group(2)}:{s.group(3)}",
+            "end_time": "" if all_day or not en or not en.group(2) else f"{en.group(2)}:{en.group(3)}",
+            "all_day": all_day,
+            "calendar": _txt(e.get("calendar_friendly_name"), 60),
+            "location": _txt(e.get("location"), 160),
+            "description": _txt(e.get("description"), 400),
+            "c": c,
+        })
+    view = data.get("view") if data.get("view") in ("day", "week", "month") else "month"
+    return {"domain": "calendar", "view": view, "title": _txt(data.get("title"), 60),
+            "source": _txt(data.get("source_label"), 60), "start": m.group(1), "days": days,
+            "events": events, "more": max(0, len(data.get("events") or []) - MAX_EVENTS)}
+
+
 # ---- fetching ---------------------------------------------------------------------------
 
 def _ha():

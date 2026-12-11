@@ -225,6 +225,8 @@ def _normalize_event(raw: dict, entity_id: str, friendly: str, color_idx: int) -
         "calendar_entity": entity_id,
         "calendar_friendly_name": friendly,
         "color_idx": color_idx,
+        "location": str(raw.get("location") or "").strip()[:200],
+        "description": str(raw.get("description") or "").strip()[:600],
     }
 
 
@@ -312,7 +314,8 @@ async def calendar_events(state, view: str = "month", calendar_name: str = "",
     else:
         source_label = "All calendars"
     return {"view": view, "title": _format_range_title(view, start),
-            "source_label": source_label, "events": events}
+            "source_label": source_label, "events": events,
+            "range_start": start.date().isoformat(), "range_days": (end - start).days}
 
 
 async def _show_calendar(

@@ -160,3 +160,42 @@ def test_agent_mcp_notes_tools_during_a_web_turn():
         name="ha_call_service", arguments={"entity_id": "light.office"}))
     asyncio.run(handler(req))
     assert noted == [("ha_call_service", {"entity_id": "light.office"}, "done")]
+
+
+def test_calendar_card_keeps_house_time_and_sanitises():
+    data = {"view": "week", "title": "Dec 7 – 13", "source_label": "All calendars",
+            "range_start": "2026-12-07", "range_days": 7,
+            "events": [
+                {"summary": "Dentist", "start": "2026-12-09T15:30:00+01:00", "end": "2026-12-09T16:15:00+01:00",
+                 "all_day": False, "calendar_friendly_name": "Family", "color_idx": 7},
+                {"summary": "Trip", "start": "2026-12-11", "end": "2026-12-14", "all_day": True,
+                 "calendar_friendly_name": "Work", "color_idx": "x"},
+                {"summary": "broken", "start": "<script>", "all_day": False},
+                {"summary": "", "start": "2026-12-12T09:00:00Z", "end": "", "all_day": False},
+            ]}
+    c = wcc.calendar_card(data)
+    assert (c["domain"], c["view"], c["start"], c["days"]) == ("calendar", "week", "2026-12-07", 7)
+    d, t, x = c["events"][0], c["events"][1], c["events"][2]
+    assert (d["date"], d["time"], d["end_time"], d["c"]) == ("2026-12-09", "15:30", "16:15", 1)
+    assert (t["date"], t["end_date"], t["time"], t["all_day"], t["c"]) == ("2026-12-11", "2026-12-14", "", True, 0)
+    assert len(c["events"]) == 3 and x["summary"] == "(untitled)" and x["end_date"] == "2026-12-12"
+    assert wcc.calendar_card({"range_start": "nope"}) is None
+    big = wcc.calendar_card({"range_start": "2026-12-01", "range_days": 999, "view": "evil",
+                             "events": [{"start": "2026-12-01"}] * 130})
+    assert big["days"] == 42 and big["view"] == "month" and len(big["events"]) == wcc.MAX_EVENTS and big["more"] == 10
+
+
+def test_calendar_events_reports_its_range(monkeypatch):
+    from types import SimpleNamespace
+    from server.app import calendar_ha
+
+    async def cals():
+        return []
+
+    async def evs(ids, start, end):
+        return []
+    monkeypatch.setattr(calendar_ha, "list_calendars", cals)
+    monkeypatch.setattr(calendar_ha, "fetch_calendar_events", evs)
+    st = SimpleNamespace(runtime_config={})
+    out = asyncio.run(calendar_ha.calendar_events(st, "week", "", "2026-12-10"))
+    assert out["range_start"] == "2026-12-07" and out["range_days"] == 7
