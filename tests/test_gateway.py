@@ -696,3 +696,41 @@ async def test_webchat_app_routes_token_gated(client):
     assert (await cl.get("/api/webchat/admin", headers=_auth())).status == 200
     assert (await cl.post("/api/webchat/admin/signout", headers=_auth())).status == 200
     assert (await cl.post("/api/webchat/admin/decide")).status == 401
+
+
+@pytest.mark.asyncio
+async def test_chat_path_on_the_main_host(client, monkeypatch):
+    """GATEWAY_CHAT_PATH=/chat: <host>/chat/… is the chat (mapped to /webchat/…,
+    no pairing token); everything else on the host is unchanged."""
+    cl, state = client
+    monkeypatch.setattr(gw_mod, "CHAT_PATH", "/chat")
+    r = await cl.get("/chat", allow_redirects=False)
+    assert r.status == 308 and r.headers["Location"] == "/chat/"
+    r = await cl.get("/chat/")
+    assert r.status == 200 and (await r.json())["path"] == "/webchat/"
+    for method, path in (("GET", "/chat/chat.js"), ("POST", "/chat/api/login/start"),
+                         ("GET", "/chat/api/thread"), ("GET", "/chat/media/out-0123456789ab.jpg")):
+        r = await cl.request(method, path)
+        assert r.status == 200 and (await r.json())["path"] == "/webchat" + path[len("/chat"):], path
+    for method, path in (("GET", "/chat/api/agent/status"), ("GET", "/chat/../api/agent/status"),
+                         ("GET", "/chatty/"), ("GET", "/webchat/"), ("GET", "/chat/media/x.jpg")):
+        assert (await cl.request(method, path)).status in (401, 404), path
+    # the rest of the gateway still works (and still needs its token)
+    assert (await cl.get("/api/agent/status")).status == 401
+    assert (await cl.get("/api/agent/status", headers=_auth())).status == 200
+
+
+@pytest.mark.asyncio
+async def test_chat_path_tells_the_server_its_prefix(client, monkeypatch):
+    cl, state = client
+    monkeypatch.setattr(gw_mod, "CHAT_PATH", "/chat")
+    seen = {}
+    orig = gw_mod._forward_headers
+
+    def spy(request):
+        h = orig(request)
+        seen["h"] = h
+        return h
+    monkeypatch.setattr(gw_mod, "_forward_headers", spy)
+    await cl.get("/chat/api/me")
+    assert seen["h"]["X-Forwarded-Prefix"] == "/chat"

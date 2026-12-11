@@ -691,9 +691,11 @@ A browser chat with PAL (`webchat.py`, `routes_webchat.py`, page in
 - **Uploads** are never served back as sent: images are re-encoded by a
   separate Python process (Pillow), videos by ffmpeg (≤ 720 px, ≤ 180 s), each
   under CPU / memory / file-size rlimits and a timeout.
-- **Gateway**: a request whose Host is in `GATEWAY_CHAT_HOSTS` sees only the
-  chat routes, mapped to `/webchat/…`; `/webchat` is absent on every other
-  host. The page sends a strict CSP and renders replies as text nodes only.
+- **Gateway**: `GATEWAY_CHAT_PATH` (e.g. `/chat`) maps `<path>/…` on any host
+  to `/webchat/…`, and a Host in `GATEWAY_CHAT_HOSTS` sees only the chat
+  routes at its root. Only the chat's own routes pass either way; the
+  server's `/webchat` is never reachable directly. `X-Forwarded-Prefix` scopes
+  the cookies to the chat's path. The page sends a strict CSP and renders replies as text nodes only.
 
 ## Live runtime config
 

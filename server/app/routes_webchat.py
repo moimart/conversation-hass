@@ -87,9 +87,25 @@ def _secure(request: Request) -> bool:
         request.url.scheme == "https"
 
 
+_PREFIX_RE = re.compile(r"^/([a-z0-9_-]{1,32})?$")
+
+
+def _cookie_path(request: Request) -> str:
+    """Scope the cookies to where the chat lives: the gateway says so in
+    X-Forwarded-Prefix ("/" on the chat hostname, "/chat" for a path); a
+    direct LAN visit uses /webchat."""
+    prefix = request.headers.get("x-forwarded-prefix", "")
+    return prefix if _PREFIX_RE.match(prefix) else "/webchat"
+
+
 def _set_cookie(resp: Response, request: Request, name: str, value: str, max_age: int) -> None:
-    resp.set_cookie(name, value, max_age=max_age, path="/", httponly=True,
+    resp.set_cookie(name, value, max_age=max_age, path=_cookie_path(request), httponly=True,
                     secure=_secure(request), samesite="strict")
+
+
+def _clear_cookie(resp: Response, request: Request, name: str) -> None:
+    resp.delete_cookie(name, path=_cookie_path(request), httponly=True,
+                       secure=_secure(request), samesite="strict")
 
 
 def _same_origin(request: Request) -> bool:
@@ -184,7 +200,7 @@ async def login_poll(request: Request):
     status, token = state.webchat.poll(request.cookies.get(wc.REQUEST_COOKIE))
     resp = _json({"status": status})
     if status != "pending":
-        resp.delete_cookie(wc.REQUEST_COOKIE, path="/")
+        _clear_cookie(resp, request, wc.REQUEST_COOKIE)
     if token:
         _set_cookie(resp, request, wc.COOKIE, token, wc.SESSION_TTL_S)
     return resp
@@ -207,7 +223,7 @@ async def logout(request: Request):
     if state.webchat is not None:
         state.webchat.logout(request.cookies.get(wc.COOKIE))
     resp = _json({"ok": True})
-    resp.delete_cookie(wc.COOKIE, path="/")
+    _clear_cookie(resp, request, wc.COOKIE)
     return resp
 
 

@@ -23,9 +23,11 @@ Env:
   AUTH_CACHE_TTL  seconds a validated token is trusted, default 30
   RATE_LIMIT_RPM  requests/min per client IP, default 240
   TRUST_CF_IP     read CF-Connecting-IP for the client IP, default "1"
+  GATEWAY_CHAT_PATH   a path on every host (e.g. /chat) that serves PAL's web
+                  chat: <path>/… maps to the server's /webchat/…
   GATEWAY_CHAT_HOSTS  hostnames (comma-separated) that serve ONLY PAL's web
-                  chat: their / maps to the server's /webchat/, nothing else
-                  exists there, and /webchat is never reachable on other hosts.
+                  chat at their root; nothing else exists there.
+  The server's own /webchat is never reachable through the gateway.
 """
 from __future__ import annotations
 
@@ -62,6 +64,9 @@ ALLOW_MCP = os.environ.get("GATEWAY_ALLOW_MCP", "").strip().lower() in ("1", "tr
 # Web chat hostnames (see the docstring). The chat authenticates with its own
 # cookie session server-side, so no pairing token is checked here.
 CHAT_HOSTS = {h.strip().lower() for h in os.environ.get("GATEWAY_CHAT_HOSTS", "").split(",") if h.strip()}
+CHAT_PATH = os.environ.get("GATEWAY_CHAT_PATH", "").strip().rstrip("/")
+if CHAT_PATH and not re.match(r"^/[a-z0-9_-]{1,32}$", CHAT_PATH):
+    raise SystemExit(f"GATEWAY_CHAT_PATH must look like /chat, got {CHAT_PATH!r}")
 CHAT_MAX_UPLOAD = 101 * 1024 * 1024
 _CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET",  r"^/$"),
@@ -370,7 +375,11 @@ class Gateway:
         if not self._rl.allow(ip):
             return web.Response(status=429, text="rate limited")
         if _host(request) in CHAT_HOSTS:
-            return await self._handle_chat(request, ip)
+            return await self._handle_chat(request, ip, request.path, "/")
+        if CHAT_PATH and (request.path == CHAT_PATH or request.path.startswith(CHAT_PATH + "/")):
+            if request.path == CHAT_PATH:
+                return web.Response(status=308, headers={"Location": CHAT_PATH + "/"})
+            return await self._handle_chat(request, ip, request.path[len(CHAT_PATH):], CHAT_PATH)
 
         # CORS preflight: the app's WebView origin (capacitor://localhost) differs
         # from the gateway host, so any fetch carrying an Authorization header is
@@ -424,30 +433,33 @@ class Gateway:
             log.warning(f"proxy {request.method} {request.path} failed: {type(e).__name__}: {e}")
             return web.Response(status=502, text="bad gateway")
 
-    async def _handle_chat(self, request: web.Request, ip: str) -> web.StreamResponse:
-        """The web chat hostname: only the chat's own routes, mapped under
-        /webchat on the server. Everything else (API, /ws/ui, MCP) is absent."""
-        if not any(m == request.method and rx.match(request.path) for m, rx in _CHAT_ROUTES):
+    async def _handle_chat(self, request: web.Request, ip: str, path: str,
+                           prefix: str) -> web.StreamResponse:
+        """The web chat (its hostname, or CHAT_PATH on any host): only the
+        chat's own routes, mapped under /webchat on the server. `path` is the
+        request path below `prefix`; the server scopes its cookies to `prefix`."""
+        if not any(m == request.method and rx.match(path) for m, rx in _CHAT_ROUTES):
             log.info(f"DENY chat {request.method} {request.path} from {ip}")
             return web.Response(status=404, text="not found")
         qs = request.query_string
-        target = f"{AI_SERVER_URL}/webchat{request.path}" + (f"?{qs}" if qs else "")
+        target = f"{AI_SERVER_URL}/webchat{path}" + (f"?{qs}" if qs else "")
         headers = _forward_headers(request)
         headers["X-Forwarded-Host"] = request.host or ""
+        headers["X-Forwarded-Prefix"] = prefix
         if TRUST_CF_IP and request.headers.get("CF-Connecting-IP"):
             headers["X-Forwarded-Proto"] = "https"       # Cloudflare terminated TLS
         session = await self._ensure_session()
-        if request.method == "POST" and request.path == "/api/upload":
+        if request.method == "POST" and path == "/api/upload":
             return await self._proxy_upload(request, session, target, headers, CHAT_MAX_UPLOAD, 300)
         body = await request.read() if request.body_exists else None
         try:
             async with session.request(request.method, target, headers=headers, data=body,
                                        allow_redirects=False,
                                        timeout=aiohttp.ClientTimeout(
-                                           total=None if request.path.startswith("/media/") else 60,
+                                           total=None if path.startswith("/media/") else 60,
                                            sock_read=60)) as up:
                 out = {k: v for k, v in up.headers.items() if k.lower() not in _HOP_HEADERS}
-                if request.path.startswith("/media/") and up.status == 200:
+                if path.startswith("/media/") and up.status == 200:
                     resp = web.StreamResponse(status=up.status, headers=out)
                     await resp.prepare(request)
                     async for chunk in up.content.iter_chunked(65536):

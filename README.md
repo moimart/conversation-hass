@@ -307,16 +307,18 @@ security notes.
 
 Turn it on with the *Web chat* switch on the settings page. On the home
 network it's at `http://<ai-server-ip>:8765/webchat/`. To use it from
-anywhere, give it **its own hostname** on your Cloudflare tunnel, pointing at
-the gateway (`http://<server>:8766`), and set in `.env`:
+anywhere through the gateway, set in `.env` and recreate `ai-server` and
+`gateway`:
 
 ```bash
-PAL_WEBCHAT_HOSTS=palchat.example.com          # the gateway serves only the chat there
-PAL_WEBCHAT_URL=https://palchat.example.com     # shown on the settings page
+PAL_WEBCHAT_PATH=/chat                          # https://<gateway>/chat/
+PAL_WEBCHAT_URL=https://pal.example.com/chat/   # shown on the settings page
 ```
 
-then recreate `ai-server` and `gateway`. On that hostname nothing but the chat
-exists, and the chat exists nowhere else on the gateway.
+Or give it **its own hostname** (a second Cloudflare hostname pointing at the
+gateway) with `PAL_WEBCHAT_HOSTS=palchat.example.com`: nothing but the chat
+exists there, which keeps it apart from PAL's other public pages in the
+browser. Either way the chat's cookies are scoped to where it lives.
 
 ## Integrations & extension points
 

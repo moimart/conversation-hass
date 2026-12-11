@@ -446,8 +446,10 @@ a PAL Round's *Cloud AI* turns → local.
 ## Web chat
 
 The browser chat (`webchat.py`, `routes_webchat.py`). Browser routes live under
-`/webchat/`; on the gateway's chat hostname (`GATEWAY_CHAT_HOSTS`) the same
-routes are served from `/` and nothing else exists there. Browser calls use the
+`/webchat/`; through the gateway they are served under `GATEWAY_CHAT_PATH`
+(e.g. `/chat/…`) and/or from `/` on a chat-only hostname
+(`GATEWAY_CHAT_HOSTS`). The gateway sends `X-Forwarded-Prefix` so the cookies
+are scoped to that path. Browser calls use the
 `pal_chat` session cookie (HttpOnly, SameSite=Strict, Secure behind the
 gateway); state-changing calls also need the header `X-PAL-Chat: 1` and a
 same-host `Origin`.

@@ -369,3 +369,15 @@ def test_admin_routes(signed_in):
     assert c.get("/api/webchat/admin", headers={"Authorization": "Bearer watch"}).status_code == 403
     assert c.post("/api/webchat/admin/signout", json={"id": sid}).json() == {"signed_out": 1}
     assert c.get("/webchat/api/thread").status_code == 401
+
+
+def test_cookies_are_scoped_to_where_the_chat_lives(app):
+    c = app.client
+    r = c.post("/webchat/api/login/start", headers=H)
+    assert "Path=/webchat" in r.headers["set-cookie"]                 # direct on the LAN
+    r = c.post("/webchat/api/login/start", headers={**H, "X-Forwarded-Prefix": "/chat"})
+    assert "Path=/chat" in r.headers["set-cookie"]                    # pal.example.com/chat/
+    r = c.post("/webchat/api/login/start", headers={**H, "X-Forwarded-Prefix": "/"})
+    assert "Path=/;" in r.headers["set-cookie"]                       # its own hostname
+    r = c.post("/webchat/api/login/start", headers={**H, "X-Forwarded-Prefix": "/a;b"})
+    assert "Path=/webchat" in r.headers["set-cookie"]                 # junk → default
