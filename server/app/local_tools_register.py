@@ -1237,6 +1237,9 @@ def build_local_tools(state) -> LocalToolsClient:
 
     async def web_calendar(args: dict) -> str:
         from .calendar_ha import calendar_events
+        hint = getattr(getattr(state, "webchat_sink", None), "calendar_hint", None)
+        if hint:     # the question named its time ("next week"): that wins over the model's pick
+            args = {**args, **hint}
         data = await calendar_events(state, args.get("view") or "month",
                                      args.get("calendar_name") or "", args.get("anchor_date") or "")
         events = data["events"]

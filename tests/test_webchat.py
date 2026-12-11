@@ -764,7 +764,8 @@ def _turn_state(tmp_path, reply_text, agent_tools=()):
     return w_state, thread, calls
 
 
-def test_any_calendar_tool_gets_the_card_and_keeps_the_answer(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+async def test_any_calendar_tool_gets_the_card_and_keeps_the_answer(tmp_path, monkeypatch):
     import asyncio as _a
     from server.app import calendar_ha
     fetched = []
@@ -787,7 +788,7 @@ def test_any_calendar_tool_gets_the_card_and_keeps_the_answer(tmp_path, monkeypa
                                          {"entity_id": cal, "start": "2026-12-14T00:00:00", "end": "2026-12-21T00:00:00"}, "[]")
         return SimpleNamespace(text="Next week is quiet: recycling on Thursday.", elapsed_s=0.1)
     state.conversation.hermes = SimpleNamespace(chat=chat)
-    out = _a.run(wc.run_turn(state, SimpleNamespace(id="s"), thread, "What's my calendar for next week?", []))
+    out = await wc.run_turn(state, SimpleNamespace(id="s"), thread, "What's my calendar for next week?", [])
     assert calls == []                                        # no second fetch through show_calendar
     assert out["text"] == "Next week is quiet: recycling on Thursday."
     card = out["cards"][0]
@@ -815,12 +816,36 @@ def test_calendar_reads_window():
     assert _range_title("2026-12-28", 7, "week") == "Dec 28, 2026 – Jan 3, 2027"
 
 
-def test_calendar_guard_introduces_the_card_when_the_model_did_not_look(tmp_path):
+@pytest.mark.asyncio
+async def test_calendar_guard_introduces_the_card_when_the_model_did_not_look(tmp_path):
     import asyncio as _a
     state, thread, calls = _turn_state(tmp_path, "It's displayed on screen now.")
     thread.add("assistant", "Next week is quiet.")
     thread.add("user", "Show it to me")
-    out = _a.run(wc.run_turn(state, SimpleNamespace(id="s"), thread, "Show it to me", []))
+    out = await wc.run_turn(state, SimpleNamespace(id="s"), thread, "Show it to me", [])
     assert calls[0][0] == "show_calendar"
     assert out["text"] == "Here's your calendar for Dec 14 – 20, 2026."
     assert out["cards"][0]["title"] == "Dec 14 – 20, 2026"
+
+
+def test_calendar_hint_only_when_the_question_names_a_time():
+    import datetime as dt
+    fri = dt.date(2026, 12, 11)
+    assert wc.calendar_hint("What's my calendar for next week?", fri) == {"view": "week", "anchor_date": "2026-12-18"}
+    assert wc.calendar_hint("what's on my calendar", fri) is None
+    assert wc.calendar_hint("my calendar for December 24", fri) is None
+
+
+@pytest.mark.asyncio
+async def test_web_calendar_uses_the_time_the_question_named(tools, monkeypatch):
+    seen = []
+
+    async def fake(state, view, name, anchor):
+        seen.append((view, anchor))
+        return {"view": view, "title": "t", "source_label": "All", "range_start": "2026-12-14",
+                "range_days": 7, "events": []}
+    monkeypatch.setattr("server.app.calendar_ha.calendar_events", fake)
+    sink = tools.state.webchat_sink = tools.Sink()
+    sink.calendar_hint = {"view": "week", "anchor_date": "2026-12-18"}
+    await tools.tools.call_tool("show_calendar", {"view": "week", "anchor_date": "2026-12-07"})
+    assert seen == [("week", "2026-12-18")]

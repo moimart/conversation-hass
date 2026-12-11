@@ -539,6 +539,7 @@ class MediaSink:
         self.entities = Tracker()      # lights / switches / thermostats / players touched
         self.extra_cards: list[dict] = []  # e.g. a calendar preview
         self.tool_names: list[str] = []    # MCP tools the agent called this turn
+        self.calendar_hint: dict | None = None  # the time the question names
         from .webchat_cards import CalendarReads
         self.calendar_reads = CalendarReads()
 
@@ -637,6 +638,16 @@ _CALENDAR_ASK = re.compile(
 _SHOW_IT = re.compile(r"^\W*(please\W+)?(show|display|let me see|can i see|could you show|open|"
                       r"put it up|i want to see)\b.{0,20}$", re.I)
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def calendar_hint(text: str, today=None) -> dict | None:
+    """calendar_args only when the question names its time (today, next week,
+    a weekday, next month…); None when it doesn't say."""
+    t = (text or "").lower()
+    if not re.search(r"\b(today|tonight|tomorrow|yesterday|weekend|week|(next|last) month|"
+                     r"(mon|tues|wednes|thurs|fri|satur|sun)day)\b", t):
+        return None
+    return calendar_args(text, today)
 
 
 def calendar_args(text: str, today=None) -> dict:
@@ -801,11 +812,15 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
                 parts.append({"type": "image_url", "image_url": {"url": data_url(os.path.join(thread.dir, fr))}})
     previous = next((m.get("text", "") for m in reversed(thread.messages[:-1]) if m.get("role") == "user"), "")
     intent = web_intent(text, previous)
+    cal_hint = None
+    if intent is not None and intent[0] == "show_calendar":
+        cal_hint = calendar_hint(text) or (calendar_hint(previous) if previous and _SHOW_IT.search(text or "") else None)
     if intent is not None:
         parts[0] = {"type": "text", "text": f"{parts[0]['text']}\n\n{web_hint_note(intent[0])}"}
     tools = getattr(state, "local_tools", None)
     async with state.webchat.turn_lock:
         sink = MediaSink(thread)
+        sink.calendar_hint = cal_hint
         state.webchat_sink = sink
         t0 = time.monotonic()
         try:
