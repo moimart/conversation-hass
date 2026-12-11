@@ -39,6 +39,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -685,3 +686,61 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
 def webchat_enabled(state) -> bool:
     cfg = getattr(state, "runtime_config", None)
     return bool(cfg.get("webchat_enabled", False)) if cfg is not None else False
+
+
+# ---- theme ---------------------------------------------------------------------------
+
+_THEME_VARS = ("bg", "surface", "border", "text", "text-dim", "accent", "accent-rgb",
+               "accent-glow", "success")
+# Colours only: #hex, rgb()/hsl() with numbers, "r, g, b" triples, or a colour name.
+_SAFE_VALUE = re.compile(
+    r"^(#[0-9a-fA-F]{3,8}|(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)"
+    r"|\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}|[a-zA-Z]{3,20})$")
+
+
+def _luminance(color: str) -> float | None:
+    m = re.match(r"^#([0-9a-fA-F]{6})$", color.strip())
+    if not m:
+        return None
+    r, g, b = (int(m.group(1)[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def theme_css(state) -> str:
+    """The chat's colours from a PAL theme: only its core colour variables,
+    validated, as one :root block (no url()s, no imports). The chat's own
+    setting picks the theme; empty = whatever the hub shows now."""
+    cfg = getattr(state, "runtime_config", None)
+    name = str(cfg.get("webchat_theme", "") or "") if cfg is not None else ""
+    registry = getattr(state, "themes", None)
+    theme = registry.get(name) if (registry is not None and name) else None
+    if theme is None and registry is not None:
+        theme = registry.get(getattr(state, "current_theme", "") or "")
+    if theme is None:
+        return "/* default colours */\n"
+    try:
+        with open(os.path.join(theme.dir_path, "theme.css"), encoding="utf-8") as f:
+            css = f.read()
+    except OSError:
+        return "/* default colours */\n"
+    found = {}
+    for var in _THEME_VARS:
+        m = re.search(rf"--{re.escape(var)}\s*:\s*([^;}}]+);", css)
+        if m:
+            value = re.sub(r"/\*.*?\*/", "", m.group(1)).strip()
+            if _SAFE_VALUE.match(value):
+                found[var] = value
+    lines = [f"  --{k}: {v};" for k, v in found.items()]
+    if "text-dim" in found:
+        lines.append(f"  --dim: {found['text-dim']};")
+    if "success" in found:
+        lines.append(f"  --ok: {found['success']};")
+    lum = _luminance(found.get("accent", ""))
+    if lum is not None:
+        # whichever of black / white contrasts more with the accent (WCAG ratio)
+        lines.append(f"  --on-accent: {'#000' if (lum + 0.05) / 0.05 > 1.05 / (lum + 0.05) else '#fff'};")
+    lum_bg = _luminance(found.get("bg", ""))
+    if lum_bg is not None:
+        lines.append(f"  color-scheme: {'light' if lum_bg > 0.4 else 'dark'};")
+    return f"/* PAL theme: {theme.name} */\n:root {{\n" + "\n".join(lines) + "\n}\n"

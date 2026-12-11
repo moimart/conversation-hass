@@ -70,7 +70,7 @@ if CHAT_PATH and not re.match(r"^/[a-z0-9_-]{1,32}$", CHAT_PATH):
 CHAT_MAX_UPLOAD = 101 * 1024 * 1024
 _CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET",  r"^/$"),
-    ("GET",  r"^/chat\.(js|css)$"),
+    ("GET",  r"^/(chat\.(js|css)|theme\.css)$"),
     ("POST", r"^/api/login/start$"),
     ("GET",  r"^/api/login/poll$"),
     ("GET",  r"^/api/me$"),

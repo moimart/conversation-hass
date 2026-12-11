@@ -80,6 +80,7 @@ DEFAULT_KEYS: dict[str, tuple[str, Any]] = {
     "sendspin_pause_during_tts": ("SENDSPIN_PAUSE_DURING_TTS", False),
     "sendspin_player_entity":    ("SENDSPIN_PLAYER_ENTITY", ""),
     "webchat_enabled":           ("PAL_WEBCHAT", False),
+    "webchat_theme":             ("PAL_WEBCHAT_THEME", ""),
 }
 
 

@@ -446,6 +446,11 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     if (s.kind === 'choice')
       return `<div class="seg">${s.choices.map(c =>
         `<button data-key="${s.key}" data-value="${esc(c.value)}" class="${c.value === v ? 'on' : ''}">${esc(c.label)}</button>`).join('')}</div>`;
+    if (s.kind === 'theme') {
+      const themes = settings.themes || [];
+      return `<select data-key="${s.key}"><option value="" ${!v ? 'selected' : ''}>Same as the hub</option>${themes.map(t =>
+        `<option value="${esc(t.name)}" ${t.name === v ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>`;
+    }
     if (s.kind === 'voice') {
       const voices = settings.voices || [];
       const opts = [''].concat(voices.includes(v) || !v ? voices : [v].concat(voices));

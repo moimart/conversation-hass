@@ -252,6 +252,15 @@ async def test_server(request: Request):
 
 # --- PAL settings (settings.py) ----------------------------------------------
 
+def _theme_choices(state) -> list[dict]:
+    registry = getattr(state, "themes", None)
+    try:
+        themes = sorted(registry.themes, key=lambda t: t.display_name.lower()) if registry else []
+    except Exception:
+        themes = []
+    return [{"name": t.name, "label": t.display_name or t.name} for t in themes]
+
+
 def _settings_payload(state) -> dict:
     from . import settings as st
     persona, edited = st.load_persona(state)
@@ -259,6 +268,7 @@ def _settings_payload(state) -> dict:
         "schema": st.schema(),
         "values": st.values(state.runtime_config),
         "voices": list(getattr(state, "voice_options", None) or []),
+        "themes": _theme_choices(state),
         "phone": {"line_password": bool(os.environ.get("PAL_PHONE_KEY", "").strip())},
         "persona": {"text": persona, "edited": edited, "max": st.PERSONA_MAX},
         "kiosk": {"connected": getattr(state, "audio_websocket", None) is not None},

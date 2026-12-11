@@ -512,3 +512,57 @@ async def test_tool_images_reach_the_chat(monkeypatch):
 
 def test_web_note_forbids_the_screen():
     assert "cannot see the hub screen" in wc.WEB_NOTE and "Never say something" in wc.WEB_NOTE
+
+
+# ---- theme -------------------------------------------------------------------------------
+
+def _themes(tmp_path):
+    from server.app.themes import ThemeRegistry
+    root = tmp_path / "themes"
+    for name, css in {
+        "dark": "body.theme-dark { --bg: #0a0a0c; --surface: #111114; --border: #1a1a20; --text: #e8e8ec;"
+                " --text-dim: #6b6b78; --accent: #ff2d2d; --accent-rgb: 255, 45, 45; --success: #22c55e; }",
+        "birch": "body.theme-birch {\n  --bg: #d6c69e;  /* beige */\n  --surface: #c9b88c;\n --text: #2c1f10;\n"
+                 "  --text-dim: #6b5b42;\n  --accent: #d0a050;\n  --accent-rgb: 208, 160, 80;\n"
+                 "  --border: url(evil.png);\n  background: url(x.jpg);\n}",
+    }.items():
+        (root / name).mkdir(parents=True)
+        (root / name / "theme.css").write_text(css)
+        (root / name / "manifest.json").write_text(json.dumps(
+            {"name": name, "display_name": name.title(), "kind": "dark", "version": "1"}))
+    reg = ThemeRegistry(str(root))
+    reg.scan()
+    return reg
+
+
+def test_theme_css_takes_only_safe_colours(tmp_path):
+    reg = _themes(tmp_path)
+    cfg = RuntimeConfig(str(tmp_path / "c.json"))
+    cfg.load()
+    state = SimpleNamespace(runtime_config=cfg, themes=reg, current_theme="dark")
+    css = wc.theme_css(state)                                   # follows the hub
+    assert "PAL theme: dark" in css and "--accent: #ff2d2d;" in css
+    assert "--on-accent: #000;" in css                         # bright red: black reads better (WCAG)
+    assert "color-scheme: dark" in css
+    cfg.set("webchat_theme", "birch")
+    css = wc.theme_css(state)
+    assert "PAL theme: birch" in css and "--bg: #d6c69e;" in css and "/*" not in css.split("\n", 1)[1]
+    assert "url(" not in css and "--border" not in css          # url() values are dropped
+    assert "--on-accent: #000;" in css and "color-scheme: light" in css
+    cfg.set("webchat_theme", "gone")
+    assert "PAL theme: dark" in wc.theme_css(state)             # unknown → the hub's
+
+
+def test_theme_setting_and_route(tmp_path, app):
+    from server.app import settings as st
+    with pytest.raises(st.SettingError):
+        st.validate("webchat_theme", "nope", themes=["dark", "birch"])
+    assert st.validate("webchat_theme", "birch", themes=["dark", "birch"]) == "birch"
+    assert st.validate("webchat_theme", "", themes=["dark"]) == ""
+    app.state.themes = _themes(tmp_path)
+    app.state.runtime_config.set("webchat_theme", "birch")
+    r = app.client.get("/webchat/theme.css")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/css")
+    assert "--bg: #d6c69e;" in r.text and r.headers["x-content-type-options"] == "nosniff"
+    page = app.client.get("/webchat/").text
+    assert page.index("chat.css") < page.index("theme.css")    # the theme overrides the defaults

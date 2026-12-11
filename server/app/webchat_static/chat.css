@@ -1,7 +1,11 @@
 :root {
   --bg: #0a0a0c; --surface: #131317; --surface-2: #1b1b21; --border: #24242c;
   --text: #ececf0; --dim: #8a8a96; --accent: #ff3b3b; --accent-rgb: 255, 59, 59;
-  --user: #2a1517; --ok: #22c55e;
+  --accent-glow: #ff8a8a; --on-accent: #fff; --ok: #22c55e;
+  /* derived, so every PAL theme (theme.css, loaded after this) gets them too */
+  --surface-2: color-mix(in srgb, var(--surface) 88%, var(--text));
+  --user: color-mix(in srgb, var(--surface) 72%, var(--accent));
+  --bar: color-mix(in srgb, var(--bg) 85%, transparent);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -15,6 +19,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .hidden { display: none !important; }
 .screen { height: 100dvh; display: flex; flex-direction: column; }
 .brand { font-weight: 700; letter-spacing: .32em; font-size: 13px; color: var(--accent); }
+.qr-wrap { box-shadow: 0 0 0 1px var(--border); }
 
 /* ---- login ---- */
 #login { align-items: center; justify-content: center; padding: 24px; }
@@ -37,7 +42,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .top {
   display: flex; align-items: center; justify-content: space-between;
   padding: max(12px, env(safe-area-inset-top)) 16px 12px; border-bottom: 1px solid var(--border);
-  background: rgba(10,10,12,.8); backdrop-filter: blur(10px);
+  background: var(--bar); backdrop-filter: blur(10px);
 }
 .top-actions { display: flex; gap: 8px; }
 .ghost { background: none; border: 1px solid var(--border); border-radius: 10px; padding: 6px 12px; font-size: 13.5px; }
@@ -50,7 +55,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .bubble { padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }
 .msg.user .bubble { background: var(--user); border: 1px solid rgba(var(--accent-rgb), .25); border-bottom-right-radius: 6px; }
 .msg.assistant .bubble { background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 6px; }
-.bubble a { color: #ff8a8a; }
+.bubble a { color: var(--accent-glow); }
 .bubble code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .media { display: flex; flex-wrap: wrap; gap: 6px; }
 .msg.user .media { justify-content: flex-end; }
@@ -70,7 +75,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .attach input { display: none; }
 .attach svg, .send svg { width: 21px; height: 21px; }
-.send { background: rgba(var(--accent-rgb), .85); border-color: transparent; }
+.send { background: rgba(var(--accent-rgb), .9); border-color: transparent; color: var(--on-accent); }
 .send:disabled { opacity: .35; cursor: default; }
 #text {
   flex: 1 1 auto; resize: none; max-height: 40vh; min-height: 42px; font: inherit; color: var(--text);
@@ -80,9 +85,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tray { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
 .chip { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; flex: 0 0 auto; background: var(--surface-2); border: 1px solid var(--border); }
 .chip img, .chip video { width: 100%; height: 100%; object-fit: cover; }
-.chip .state { position: absolute; inset: auto 0 0 0; font-size: 10px; text-align: center; background: rgba(0,0,0,.65); padding: 1px 0; }
+.chip .state { position: absolute; inset: auto 0 0 0; font-size: 10px; text-align: center; background: rgba(0,0,0,.65); color: #fff; padding: 1px 0; }
 .chip.failed { border-color: var(--accent); }
-.chip button { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: rgba(0,0,0,.7); font-size: 12px; line-height: 20px; padding: 0; }
+.chip button { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: rgba(0,0,0,.7); color: #fff; font-size: 12px; line-height: 20px; padding: 0; }
 
 .viewer { position: fixed; inset: 0; background: rgba(0,0,0,.92); display: grid; place-items: center; z-index: 10; cursor: zoom-out; }
 .viewer img { max-width: 96vw; max-height: 96vh; }

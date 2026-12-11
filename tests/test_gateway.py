@@ -708,7 +708,7 @@ async def test_chat_path_on_the_main_host(client, monkeypatch):
     assert r.status == 308 and r.headers["Location"] == "/chat/"
     r = await cl.get("/chat/")
     assert r.status == 200 and (await r.json())["path"] == "/webchat/"
-    for method, path in (("GET", "/chat/chat.js"), ("POST", "/chat/api/login/start"),
+    for method, path in (("GET", "/chat/chat.js"), ("GET", "/chat/theme.css"), ("POST", "/chat/api/login/start"),
                          ("GET", "/chat/api/thread"), ("GET", "/chat/media/out-0123456789ab.jpg")):
         r = await cl.request(method, path)
         assert r.status == 200 and (await r.json())["path"] == "/webchat" + path[len("/chat"):], path

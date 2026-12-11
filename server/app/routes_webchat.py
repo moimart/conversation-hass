@@ -181,6 +181,13 @@ async def style():
     return _static("chat.css", "text/css; charset=utf-8")
 
 
+@router.get("/webchat/theme.css")
+async def theme(request: Request):
+    """The chosen PAL theme's colours for the chat (settings page: Chat theme)."""
+    return Response(wc.theme_css(_state(request)), media_type="text/css; charset=utf-8",
+                    headers=_SECURITY_HEADERS)
+
+
 # ---- login -------------------------------------------------------------------------
 
 def _qr_png(data: str) -> str:

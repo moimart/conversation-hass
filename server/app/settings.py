@@ -6,7 +6,7 @@ env var on first boot), validated here and applied live — no restart:
   listening  end_of_speech_s, followup_window_s, reply_length
   phone      phone_greeting, phone_barge_in, phone_idle_s, phone_voice
   kiosk      kiosk_snapshot_s, sendspin_pause_during_tts, sendspin_player_entity
-  webchat    webchat_enabled
+  webchat    webchat_enabled, webchat_theme
 
 Plus the persona (PAL's system prompt): an edited copy is kept in
 runtime/persona.txt; resetting deletes it and the shipped prompt comes back.
@@ -76,6 +76,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("webchat_enabled", "webchat", "bool", "Web chat",
             "Chat with PAL from a browser, with photos and videos. A browser signs in "
             "by scanning its QR code with a paired PAL app."),
+    Setting("webchat_theme", "webchat", "theme", "Chat theme",
+            "The colours of the web chat. Same as the hub follows whatever theme the "
+            "hub shows (including its day / night switch). Reload the chat to see a change."),
     Setting("sendspin_player_entity", "kiosk", "entity", "Music player to pause",
             "The Home Assistant media player for the hub speaker, e.g. media_player.hub_speaker."),
 )
@@ -86,7 +89,8 @@ class SettingError(ValueError):
     pass
 
 
-def validate(key: str, value: Any, voices: list[str] | None = None) -> Any:
+def validate(key: str, value: Any, voices: list[str] | None = None,
+             themes: list[str] | None = None) -> Any:
     """Return the value to store, or raise SettingError with a readable message."""
     s = BY_KEY.get(key)
     if s is None:
@@ -116,6 +120,8 @@ def validate(key: str, value: Any, voices: list[str] | None = None) -> Any:
     v = " ".join(value.split())
     if len(v) > s.max_len:
         raise SettingError(f"{s.label}: at most {s.max_len} characters")
+    if s.kind == "theme" and v and themes is not None and v not in themes:
+        raise SettingError(f"{s.label}: unknown theme")
     if s.kind == "voice" and v and voices and v not in voices:
         raise SettingError(f"{s.label}: unknown voice")
     if s.kind == "entity" and v and not _ENTITY_RE.match(v):
@@ -172,7 +178,10 @@ async def update(state, changes: dict) -> dict:
     if not isinstance(changes, dict) or not changes:
         raise SettingError("nothing to change")
     voices = list(getattr(state, "voice_options", None) or [])
-    clean = {k: validate(k, v, voices) for k, v in changes.items()}
+    registry = getattr(state, "themes", None)
+    names = getattr(registry, "names", None)
+    themes = list(names()) if callable(names) else None
+    clean = {k: validate(k, v, voices, themes) for k, v in changes.items()}
     state.runtime_config.update(**clean)
     for k, v in clean.items():
         apply_local(state, k, v)
