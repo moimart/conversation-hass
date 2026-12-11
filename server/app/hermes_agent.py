@@ -98,6 +98,8 @@ def clean_server(raw: dict) -> dict:
         raise ServerError("name: lowercase letters, digits, - or _ (max 32)")
     if name == PAL_SERVER:
         raise ServerError("'pal' is PAL's own tools and can't be changed")
+    if name == "browser":
+        raise ServerError("'browser' is PAL's own browser; pick another name")
     url = str(raw.get("url", "")).strip()
     if not URL_RE.match(url) or len(url) > 500:
         raise ServerError("url must be an http(s) URL")
@@ -239,7 +241,11 @@ def write_config(servers: list[dict] | None = None, *, home: str | None = None) 
     import yaml
     home = home or hermes_home()
     os.makedirs(home, exist_ok=True)
-    cfg = render_config(load_servers() if servers is None else servers,
+    from .pal_browser import spec as browser_spec
+    servers = load_servers() if servers is None else servers
+    if browser_spec() and not any(s["name"] == "browser" for s in servers):
+        servers = servers + [browser_spec()]          # PAL's own browser, relayed too
+    cfg = render_config(servers,
                         pal_base=pal_base_for_hermes(), key=api_key(),
                         context_length=int(os.environ.get("HERMES_CONTEXT_LENGTH", "0") or 0))
     path = os.path.join(home, "config.yaml")

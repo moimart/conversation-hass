@@ -109,6 +109,7 @@ code with the PAL app, the way WhatsApp Web works. There's no password.
 - 👁️ **A small live orb** in the header: the hub's own orb (your custom one,
   or the theme's), which listens while you type, thinks while PAL works and
   speaks when the reply lands.
+- 🌐 **PAL's own browser** — PAL browses sites for you; you sign in yourself in a live view, and buying, paying or sending waits for your yes. See [PAL's own browser](#pals-own-browser).
 - 🎨 **Any PAL theme.** Pick the chat's theme on the settings page, or let it
   follow the hub.
 
@@ -133,6 +134,30 @@ There is no password anyone could guess:
 - only that browser receives its 256-bit session.
 
 All of these stay 128-bit strong even against a quantum computer (Grover). The server keeps only SHA3-256 hashes of them. The page renders replies as plain text under a strict Content-Security-Policy. See `server/app/webchat.py` for the full security notes.
+
+### PAL's own browser
+
+PAL can browse the web for you from the web chat or the PAL app on a paired
+phone: look something up on a site, check an order, fill in a form. It uses
+**its own Chromium** in a container on the AI server, never your desktop
+browser. Screenshots it takes appear in the chat.
+
+- **Signing in stays with you.** Tap **Browser** at the top of the web chat to
+  see PAL's browser live, and sign in to a site there yourself, 2FA included.
+  What you type goes straight to the page, never to the model. PAL stays signed
+  in afterwards; when a site asks again, PAL tells you to open Browser.
+- **Your yes first.** Clicking something that buys, pays, sends, posts, deletes
+  or books is held until your next message says yes.
+- **Who can use it.** The web chat and the PAL app on a paired phone only, not
+  voices at home, house phones or watches.
+- **Signed-in sites.** The settings page lists the sites PAL's browser is signed
+  in to, with a *Sign out* button for each.
+- **No risky tools.** Running JavaScript and uploading files are left out.
+
+Turn it on: start the container with
+`docker compose -f docker-compose.server-ghcr.yml --profile browser up -d pal-browser`,
+set `PAL_BROWSER_URL=http://pal-browser:8931/mcp` in `.env` and recreate
+`ai-server` (and rebuild the gateway so the live view works remotely).
 
 ### Setting it up
 

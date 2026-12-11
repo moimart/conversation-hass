@@ -89,9 +89,21 @@ async def upstream():
                 await wsr.send_str(f"echo:{msg.data}")
         return wsr
 
+    async def live_ws(request):
+        state["live_headers"] = dict(request.headers)
+        if "pal_chat=good" not in request.headers.get("Cookie", ""):
+            return web.Response(status=403)
+        wsr = web.WebSocketResponse(protocols=("binary",))
+        await wsr.prepare(request)
+        async for msg in wsr:
+            if msg.type == web.WSMsgType.BINARY:
+                await wsr.send_bytes(b"screen:" + msg.data)
+        return wsr
+
     app = web.Application()
     app.router.add_get("/api/pair/status", pair_status)
     app.router.add_get("/ws/ui", ws)
+    app.router.add_get("/webchat/live/ws", live_ws)
     app.router.add_route("*", "/{tail:.*}", echo)
     server = TestServer(app)
     await server.start_server()
@@ -736,3 +748,30 @@ async def test_chat_path_tells_the_server_its_prefix(client, monkeypatch):
     monkeypatch.setattr(gw_mod, "_forward_headers", spy)
     await cl.get("/chat/api/me")
     assert seen["h"]["X-Forwarded-Prefix"] == "/chat"
+
+
+@pytest.mark.asyncio
+async def test_chat_path_serves_the_browser_live_view(client, monkeypatch):
+    """The live view's page, assets and screen WebSocket pass on the chat path
+    (the server checks the chat session); nothing else under /live does."""
+    cl, state = client
+    monkeypatch.setattr(gw_mod, "CHAT_PATH", "/chat")
+    for path in ("/chat/live/", "/chat/live/live.js", "/chat/live/live.css",
+                 "/chat/live/novnc/core/rfb.js", "/chat/live/novnc/vendor/pako/lib/zlib/inflate.js"):
+        r = await cl.get(path)
+        assert r.status == 200 and (await r.json())["path"] == "/webchat" + path[len("/chat"):], path
+    for path in ("/chat/live/novnc/../../api/agent/status", "/chat/live/novnc/core/x.html",
+                 "/chat/live/novnc/app/ui.js", "/chat/live/other"):
+        assert (await cl.get(path)).status == 404, path
+    # the screen socket: relayed with the cookie, refused without it
+    ws = await cl.ws_connect("/chat/live/ws", protocols=("binary",),
+                             headers={"Cookie": "pal_chat=good", "Origin": "http://x"})
+    await ws.send_bytes(b"key")
+    msg = await ws.receive()
+    assert msg.data == b"screen:key"
+    await ws.close()
+    assert state["live_headers"]["X-Forwarded-Prefix"] == "/chat"
+    with pytest.raises(Exception):
+        await cl.ws_connect("/chat/live/ws", protocols=("binary",))
+    # not on the main host's other paths
+    assert (await cl.get("/webchat/live/")).status == 404

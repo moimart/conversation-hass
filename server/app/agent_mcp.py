@@ -114,16 +114,44 @@ async def _ext_client(state, ext: str):
 
 async def _ext_tools(state, ext: str) -> list:
     import mcp.types as types
+    from . import pal_browser
     c = await _ext_client(state, ext)
-    return [types.Tool(name=t["name"], description=t.get("description") or "",
-                       inputSchema=t.get("input_schema") or {"type": "object", "properties": {}})
-            for t in c._tools]
+    out = []
+    for t in c._tools:
+        desc = t.get("description") or ""
+        if ext == pal_browser.NAME:
+            if t["name"] in pal_browser.EXCLUDED:
+                continue
+            if t["name"] in ("browser_navigate", "browser_snapshot", "browser_click", "browser_type"):
+                desc = f"{desc}\n\n{pal_browser.LOGIN_NOTE}"
+        out.append(types.Tool(name=t["name"], description=desc,
+                              inputSchema=t.get("input_schema") or {"type": "object", "properties": {}}))
+    return out
+
+
+def _browser_gate(state, name: str, arguments: dict) -> None:
+    """PAL's browser: who may use it, no excluded tools, confirm consequential actions."""
+    from . import pal_browser
+    why = pal_browser.refusal(state)
+    if why:
+        raise RuntimeError(why)
+    if name in pal_browser.EXCLUDED:
+        raise RuntimeError(f"{name} isn't available in PAL's browser")
+    conf = getattr(state, "browser_confirmations", None)
+    if conf is None:
+        conf = state.browser_confirmations = pal_browser.Confirmations()
+    ask = conf.check(state, name, arguments)
+    if ask:
+        raise RuntimeError(ask)
 
 
 async def _ext_call(state, ext: str, name: str, arguments: dict) -> list:
     """Forward a call; pictures in the result also go into the web chat."""
     import mcp.types as types
     log.info(f"[agent-mcp] {ext}/{name}({json.dumps(arguments)[:200]})")
+    from . import pal_browser
+    if ext == pal_browser.NAME:
+        _browser_gate(state, name, arguments)
     c = await _ext_client(state, ext)
     result = await c.call_tool_result(name, arguments)
     content = list(result.content or [])

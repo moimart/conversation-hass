@@ -65,6 +65,8 @@ services:
       - HERMES_API_KEY=${HERMES_API_KEY:-}
       - VLLM_SERVED_NAME=${VLLM_SERVED_NAME:-qwen4-35b-a3b}
       - HERMES_CONTEXT_LENGTH=${HERMES_CONTEXT_LENGTH:-1048576}
+      # PAL's own browser (the pal-browser service, profile "browser"); empty = off
+      - PAL_BROWSER_URL=${PAL_BROWSER_URL:-}
       # Persistent conversation log. Empty password disables the feature
       # cleanly (the server degrades to warn+drop).
       - CONVERSATION_LOG_DSN=${CONVERSATION_LOG_DSN:-postgresql://hal:${POSTGRES_PASSWORD:-}@postgres:5432/hal}
@@ -234,6 +236,18 @@ services:
       - ${LLM_OLLAMA_COMPOSE_DIR:-./llm/state}:/srv/ai_storage
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  # PAL's own browser (Chromium + Playwright MCP + live view). Off unless
+  # started with --profile browser and PAL_BROWSER_URL=http://pal-browser:8931/mcp
+  # in .env. No published ports: PAL relays it.
+  pal-browser:
+    image: ghcr.io/moimart/conversation-hass/pal-browser:latest
+    container_name: pal-browser
+    profiles: ["browser"]
+    restart: unless-stopped
+    shm_size: "1gb"
+    volumes:
+      - ./server/runtime/browser:/data
 
 volumes:
   huggingface-cache:

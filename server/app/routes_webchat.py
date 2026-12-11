@@ -273,7 +273,9 @@ async def me(request: Request):
     s = _session(request, state)
     if s is None:
         return _json({"signed_in": False, "enabled": _enabled(state)})
-    return _json({"signed_in": True, "expires": s.expires, "device": wc.describe_agent(s.agent)})
+    from .pal_browser import enabled as browser_enabled
+    return _json({"signed_in": True, "expires": s.expires, "device": wc.describe_agent(s.agent),
+                  "browser": browser_enabled()})
 
 
 @router.post("/webchat/api/logout")

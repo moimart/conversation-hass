@@ -83,7 +83,12 @@ _CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET",  r"^/api/thread$"),
     ("POST", r"^/api/clear$"),
     ("GET",  r"^/media/(in|out)-[0-9a-f]{12}(-f\d)?\.(jpg|mp4)$"),
+    # PAL's browser, live (the server checks the chat session on each)
+    ("GET",  r"^/live/?$"),
+    ("GET",  r"^/live/live\.(js|css)$"),
+    ("GET",  r"^/live/novnc/(core|vendor)/[A-Za-z0-9_/-]+(\.[A-Za-z0-9_-]+)*\.js$"),
 )]
+_CHAT_WS = "/live/ws"
 
 
 def _host(request) -> str:
@@ -440,7 +445,10 @@ class Gateway:
         """The web chat (its hostname, or CHAT_PATH on any host): only the
         chat's own routes, mapped under /webchat on the server. `path` is the
         request path below `prefix`; the server scopes its cookies to `prefix`."""
-        if not any(m == request.method and rx.match(path) for m, rx in _CHAT_ROUTES):
+        if path == _CHAT_WS and request.method == "GET" and \
+                request.headers.get("Upgrade", "").lower() == "websocket":
+            return await self._chat_ws(request, ip, prefix)
+        if ".." in path or not any(m == request.method and rx.match(path) for m, rx in _CHAT_ROUTES):
             log.info(f"DENY chat {request.method} {request.path} from {ip}")
             return web.Response(status=404, text="not found")
         qs = request.query_string
@@ -576,6 +584,37 @@ class Gateway:
             if not client_ws.closed:
                 await client_ws.close()
             log.info(f"WS close {ip}")
+        return client_ws
+
+    async def _chat_ws(self, request: web.Request, ip: str, prefix: str) -> web.StreamResponse:
+        """The browser live view's WebSocket (web chat path/host only). The
+        server checks the chat session cookie and the Origin before relaying."""
+        headers = {k: v for k, v in request.headers.items()
+                   if k.lower() in ("cookie", "origin", "user-agent")}
+        headers["X-Forwarded-Host"] = request.host or ""
+        headers["X-Forwarded-Prefix"] = prefix
+        headers["X-Forwarded-For"] = ip
+        if TRUST_CF_IP and request.headers.get("CF-Connecting-IP"):
+            headers["X-Forwarded-Proto"] = "https"
+        session = await self._ensure_session()
+        up_url = f"{AI_SERVER_URL.replace('http', 'ws', 1)}/webchat{_CHAT_WS}"
+        try:
+            up_ws = await session.ws_connect(up_url, headers=headers, protocols=("binary",),
+                                             heartbeat=30, max_msg_size=0)
+        except Exception as e:
+            log.info(f"chat WS refused for {ip}: {type(e).__name__}")
+            return web.Response(status=403, text="forbidden")
+        client_ws = web.WebSocketResponse(protocols=("binary",), heartbeat=30, max_msg_size=0)
+        await client_ws.prepare(request)
+        log.info(f"chat WS open {ip} (browser live view)")
+        try:
+            await asyncio.gather(self._pump(client_ws, up_ws), self._pump(up_ws, client_ws))
+        finally:
+            if not up_ws.closed:
+                await up_ws.close()
+            if not client_ws.closed:
+                await client_ws.close()
+            log.info(f"chat WS close {ip}")
         return client_ws
 
     @staticmethod

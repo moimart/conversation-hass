@@ -720,6 +720,36 @@ A browser chat with PAL (`webchat.py`, `routes_webchat.py`, page in
   server's `/webchat` is never reachable directly. `X-Forwarded-Prefix` scopes
   the cookies to the chat's path. The page sends a strict CSP and renders replies as text nodes only.
 
+## PAL's browser
+
+`browser/` = the `pal-browser` container (compose profile `browser`):
+- Xvfb + openbox + Playwright's Chromium, with a persistent profile in
+  `runtime/browser/profile` and CDP on localhost;
+- Playwright MCP attached to that Chromium over CDP (`:8931/mcp`);
+- x11vnc + websockify/noVNC (`:6080`) for the live view;
+- CDP re-exposed on `:9223` for PAL's signed-in sites list.
+
+No ports are published.
+
+PAL relays the browser as the built-in ext server `browser` (`pal_browser.py`,
+when `PAL_BROWSER_URL` is set), through the same `/agent-mcp/ext/<name>/mcp`
+path as the user's servers. `_browser_gate` in `agent_mcp.py` adds the rules:
+- **who:** a web turn or a paired `full` token;
+- **tools:** `EXCLUDED` tools are hidden and refused;
+- **confirmation:** a consequential click or submit is refused until a *later*
+  user message says yes (`Confirmations`, keyed on tool + element
+  description, 10 min).
+
+The live view (`routes_browser.py`, `webchat_static/live.*`) needs a web chat
+session and is never open to tokenless LAN access, because it is also reachable
+through the gateway's chat path. The page loads noVNC's modules from the
+container through PAL; `/webchat/live/ws` relays the VNC stream after checking
+the session cookie and the Origin. The gateway passes `<chat>/live/…` and that
+WebSocket only.
+
+Signed-in sites: `Storage.getCookies` grouped by site. "Sign out" expires
+that site's cookies (`Storage.setCookies`, expires 1) and clears its storage.
+
 ## Live runtime config
 
 A handful of settings can be changed from HA without restarting the
@@ -843,6 +873,7 @@ conversation-hass/
 │       ├── engine_choice.py / routes_agent.py      # spoken local/cloud cues; the /agent settings page (+ agent_page.html)
 │       ├── settings.py                             # settings only on that page: listening, persona, phone, kiosk (applied live)
 │       ├── webchat.py / routes_webchat.py          # browser chat: QR sign-in approved by a paired app, threads, media both ways (+ webchat_static/)
+│       ├── pal_browser.py / routes_browser.py      # PAL's own browser: who may use it, confirmations, live view, signed-in sites
 │       ├── webchat_cards.py                        # web chat cards for the lights / switches / thermostats / players a turn touched
 │       ├── round_cloud.py / vllm_backend.py        # per-device cloud turns; PAL's own vLLM client
 │       ├── openclaw_client.py / cloud_llm.py       # legacy agentic path + cloud transport

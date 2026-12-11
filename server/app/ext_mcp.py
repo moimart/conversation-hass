@@ -32,6 +32,9 @@ class ExtRelay:
 
     async def sync(self, servers: list[dict]) -> None:
         """Follow the saved list: connect new / changed servers, drop removed ones."""
+        from .pal_browser import spec as browser_spec
+        builtin = browser_spec()
+        servers = list(servers) + ([builtin] if builtin else [])
         wanted = {s["name"]: self._spec(s) for s in servers if s.get("enabled", True)}
         for name in list(self.clients):
             if name not in wanted or wanted[name] != self.specs.get(name):

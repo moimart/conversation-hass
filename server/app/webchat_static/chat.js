@@ -612,6 +612,6 @@
   });
 
   fetch('api/me', { credentials: 'same-origin' }).then((r) => r.json()).then((d) => {
-    if (d.signed_in) showChat(); else showLogin();
+    if (d.signed_in) { $('browser').classList.toggle('hidden', !d.browser); showChat(); } else showLogin();
   }).catch(() => showLogin());
 })();

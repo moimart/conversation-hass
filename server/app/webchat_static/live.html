@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>PAL · Browser</title>
+<link rel="stylesheet" href="../chat.css">
+<link rel="stylesheet" href="../theme.css">
+<link rel="stylesheet" href="live.css">
+</head>
+<body>
+<div class="live">
+  <header class="top">
+    <div class="who"><div class="brand">PAL</div><div class="live-title">Browser</div></div>
+    <div class="top-actions">
+      <span id="status" class="live-status">Connecting…</span>
+      <a class="ghost" href="../">Back to chat</a>
+    </div>
+  </header>
+  <div class="live-note">This is PAL's own browser. Sign in to sites here yourself: what you type goes
+    straight to the page, never to PAL. PAL stays signed in afterwards; you can sign it out of a site
+    on the settings page.</div>
+  <div id="screen" class="live-screen"></div>
+  <div class="live-keys">
+    <input id="typer" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+           enterkeyhint="send" placeholder="Tap the page field, then type here">
+    <button id="k-enter" class="ghost" type="button">Enter</button>
+    <button id="k-back" class="ghost" type="button">⌫</button>
+    <button id="k-tab" class="ghost" type="button">Tab</button>
+  </div>
+</div>
+<script type="module" src="live.js"></script>
+</body>
+</html>

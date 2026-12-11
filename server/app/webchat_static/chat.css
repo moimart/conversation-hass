@@ -46,6 +46,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .top-actions { display: flex; gap: 8px; }
 .ghost { background: none; border: 1px solid var(--border); border-radius: 10px; padding: 6px 12px; font-size: 13.5px; }
+a.ghost { text-decoration: none; color: var(--text); display: inline-flex; align-items: center; }
 .ghost:hover { background: rgba(var(--accent-rgb), .08); }
 .messages { flex: 1 1 auto; overflow-y: auto; padding: 18px 14px 8px; display: flex; flex-direction: column; gap: 12px; }
 .empty-hint { margin: auto; color: var(--dim); text-align: center; max-width: 320px; font-size: 14px; }

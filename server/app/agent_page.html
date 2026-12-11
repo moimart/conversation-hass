@@ -196,6 +196,20 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     </div>
   </section>
 
+  <section class="card hidden" id="br-card">
+    <div class="card-h">
+      <div><div class="source mono">Browser</div><div class="title">PAL's own browser</div></div>
+    </div>
+    <div class="card-b">
+      <div class="hint">PAL can browse the web for you from the web chat and the PAL app on your phone.
+        To let it use a site as you, open the web chat, tap <b>Browser</b> and sign in there yourself:
+        PAL never sees your password. Buying, paying, sending, posting, deleting and booking always
+        wait for your yes in the chat.</div>
+      <label>Signed in to</label>
+      <div id="br-sites"><div class="empty">Loading…</div></div>
+    </div>
+  </section>
+
   <section class="card">
     <div class="card-h">
       <div><div class="source mono">Kiosk</div><div class="title">The hub screen and speaker</div></div>
@@ -585,6 +599,29 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     catch (e) { toast(e.message, true); }
     loadWebchat();
   };
+  // ---- PAL's browser ---------------------------------------------------------
+  const day = (t) => new Date(t * 1000).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  async function loadBrowser() {
+    let d;
+    try { d = await api('GET', '/api/browser'); } catch (_) { return; }
+    $('br-card').classList.toggle('hidden', !d.enabled);
+    if (!d.enabled) return;
+    $('br-sites').innerHTML = d.error ? `<div class="empty">${esc(d.error)}</div>`
+      : d.sites.length ? d.sites.map(x => `
+      <div class="srv">
+        <div class="srv-main"><div class="srv-name">${esc(x.site)}</div>
+          <div class="srv-url">${x.cookies} cookie${x.cookies === 1 ? '' : 's'}${x.expires ? ' · until ' + esc(day(x.expires)) : ' · until the browser restarts'}</div></div>
+        <button class="icon-btn" data-br-forget="${esc(x.site)}">Sign out</button>
+      </div>`).join('') : '<div class="empty">No sites yet.</div>';
+  }
+  document.addEventListener('click', async (ev) => {
+    const site = ev.target.dataset && ev.target.dataset.brForget;
+    if (!site) return;
+    try { await api('POST', '/api/browser/forget', { site }); toast(`PAL's browser signed out of ${site}`); }
+    catch (e) { toast(e.message, true); }
+    loadBrowser();
+  });
+  loadBrowser();
   setInterval(() => { if (!document.hidden) loadWebchat(); }, 4000);
 
   load();

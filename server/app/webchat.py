@@ -77,7 +77,9 @@ WEB_NOTE = (
     "few still frames). Replies are read, not spoken: short lists and a little "
     "more detail than on voice are fine. Only touch the hub itself (its theme, "
     "photo frame, display power, speaking out loud) when the user asks for "
-    "that, and then say it happened at home.")
+    "that, and then say it happened at home. PAL's own browser (browser_* tools) "
+    "works from here: when a site needs the user to sign in, verify or solve a "
+    "captcha, tell them to tap Browser at the top of the chat and do it there.")
 
 
 def secret() -> str:

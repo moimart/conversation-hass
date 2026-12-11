@@ -1386,6 +1386,7 @@ from .routes_notes import router as _notes_router  # noqa: E402
 from .agent_llm import router as _agent_llm_router  # noqa: E402
 from .routes_agent import router as _agent_router  # noqa: E402
 from .routes_webchat import router as _webchat_router  # noqa: E402
+from .routes_browser import router as _browser_router  # noqa: E402
 
 app.include_router(_ws_router)
 app.include_router(_http_router)
@@ -1397,6 +1398,7 @@ app.include_router(_notes_router)
 app.include_router(_agent_llm_router)
 app.include_router(_agent_router)
 app.include_router(_webchat_router)
+app.include_router(_browser_router)
 from .oauth_mcp import router as _oauth_router  # noqa: E402
 app.include_router(_oauth_router)
 from .routes_phone import router as _phone_router  # noqa: E402
