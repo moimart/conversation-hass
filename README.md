@@ -286,6 +286,38 @@ The values live in `runtime/config.json`; `END_OF_SPEECH_S`,
 `SENDSPIN_PAUSE_DURING_TTS`, `SENDSPIN_PLAYER_ENTITY` and the `PAL_PHONE_*`
 variables only seed them on first boot.
 
+### Web chat
+
+A chat with PAL in any browser, from anywhere: text plus photos and videos in
+both directions. PAL can see what you attach (videos as a few stills), and
+what it shows (cameras, images, videos) appears in the chat. A web chat can do
+everything PAL can, on its own conversation thread.
+
+**Signing in works like WhatsApp Web.** The page shows a QR code. In the PAL
+app open Settings → PAL → **Sign in a browser**, scan it, check which browser
+is asking, and allow it. No phone camera at hand: Settings → PAL → *Agent &
+tools* → *Web chat* lists the request with the short code the browser shows.
+A sign-in lasts 24 hours. The settings page lists signed-in browsers and signs
+them out, and every new sign-in sends a push notification.
+
+There is no password anyone could guess: the QR holds a one-time 256-bit
+request id, the browser keeps a separate 256-bit secret, and only that browser
+receives its 256-bit session. See `server/app/webchat.py` for the full
+security notes.
+
+Turn it on with the *Web chat* switch on the settings page. On the home
+network it's at `http://<ai-server-ip>:8765/webchat/`. To use it from
+anywhere, give it **its own hostname** on your Cloudflare tunnel, pointing at
+the gateway (`http://<server>:8766`), and set in `.env`:
+
+```bash
+PAL_WEBCHAT_HOSTS=palchat.example.com          # the gateway serves only the chat there
+PAL_WEBCHAT_URL=https://palchat.example.com     # shown on the settings page
+```
+
+then recreate `ai-server` and `gateway`. On that hostname nothing but the chat
+exists, and the chat exists nowhere else on the gateway.
+
 ## Integrations & extension points
 
 | Doc                                       | What's in it                                                                                                       |

@@ -36,6 +36,7 @@ the hub UI.
   - [`POST /api/speak`](#post-apispeak)
   - [`GET /api/conversation/log`](#get-apiconversationlog)
 - [Agent (Hermes)](#agent-hermes)
+- [Web chat](#web-chat)
 - [Voice notes](#voice-notes)
   - [`POST /api/satellite/note`](#post-apisatellitenote)
   - [`GET /api/notes`](#get-apinotes)
@@ -441,6 +442,45 @@ apps and the PAL Round. Order of precedence: spoken choice → Cloud Override �
 a PAL Round's *Cloud AI* turns → local.
 
 ---
+
+## Web chat
+
+The browser chat (`webchat.py`, `routes_webchat.py`). Browser routes live under
+`/webchat/`; on the gateway's chat hostname (`GATEWAY_CHAT_HOSTS`) the same
+routes are served from `/` and nothing else exists there. Browser calls use the
+`pal_chat` session cookie (HttpOnly, SameSite=Strict, Secure behind the
+gateway); state-changing calls also need the header `X-PAL-Chat: 1` and a
+same-host `Origin`.
+
+| Route | |
+|---|---|
+| `GET /webchat/` | The page (+ `chat.js`, `chat.css`); strict CSP, no inline script. 404 when the chat is off |
+| `POST /webchat/api/login/start` | → `{qr_png, match, expires, ttl}` and a `pal_chat_req` cookie (the browser's secret). 429 when asked too often |
+| `GET /webchat/api/login/poll` | → `{status: pending\|allowed\|denied\|expired}`; `allowed` sets `pal_chat` (once) |
+| `GET /webchat/api/me` | → `{signed_in, expires, device}` |
+| `POST /webchat/api/logout` | Ends this browser's session |
+| `POST /webchat/api/upload` | Raw image/* or video/* body (≤ 100 MB) → `{id, kind, status:"processing"}` |
+| `GET /webchat/api/upload/{id}` | → `{status: processing\|ready\|failed, kind, name, poster, duration}` |
+| `POST /webchat/api/send` | `{text, attachments:[id…]}` (≤ 6) → `{seq}`; 409 while PAL is answering |
+| `GET /webchat/api/thread?after=N&wait=1` | → `{messages:[{seq, role, text, media:[{kind, name, poster}], ts}], busy}`; `wait=1` long-polls ≤ 25 s |
+| `POST /webchat/api/clear` | Start a new conversation (drops its media) |
+| `GET /webchat/media/{name}` | This session's media (`in-…`/`out-…` `.jpg`/`.mp4`); Range works for video |
+
+Approving a sign-in (Bearer pairing token with the `webchat` permission —
+watch tokens are refused; tokenless on the trusted LAN):
+
+| Route | |
+|---|---|
+| `GET /api/webchat/request?id=PALCHAT1:…` | What a scanned QR asks for → `{id, match, ip, device, expires}`; 404 once expired |
+| `POST /api/webchat/request` | `{id, allow}` → `{ok, allowed}` |
+
+Settings page (`agent` scope, like `/api/settings`):
+
+| Route | |
+|---|---|
+| `GET /api/webchat/admin` | `{enabled, url, sessions:[{id, created, expires, ip, device, approved_by}], pending:[{id, match, ip, device, expires}]}` |
+| `POST /api/webchat/admin/decide` | `{id, allow}` — allow/deny a waiting browser by its public id |
+| `POST /api/webchat/admin/signout` | `{id}` or `{all:true}` → `{signed_out}` |
 
 ## Voice notes
 

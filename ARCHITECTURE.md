@@ -26,6 +26,7 @@ and [`MQTT.md`](./MQTT.md). For theme authoring see
 - [Satellite gateway (remote access)](#satellite-gateway-remote-access)
 - [Push notifications](#push-notifications)
 - [House phones (Asterisk)](#house-phones-asterisk)
+- [Web chat](#web-chat)
 - [Live runtime config](#live-runtime-config)
 - [Sendspin (multi-room audio)](#sendspin-multi-room-audio)
 - [Self-healing behaviour](#self-healing-behaviour)
@@ -662,6 +663,38 @@ caller audio ─► Endpointer (Silero VAD, 32 ms windows; 0.7 s of silence, or
 
 ---
 
+## Web chat
+
+A browser chat with PAL (`webchat.py`, `routes_webchat.py`, page in
+`webchat_static/`), reachable from the internet on its own gateway hostname.
+
+- **Sign-in** (QR, approved by a paired app): the browser asks for a login
+  request and gets a QR holding a one-time 256-bit request id, a 6-symbol
+  match code, and a cookie with a separate 256-bit browser secret. The app
+  (`mobile/src/overlay/webchat-scan.ts`, jsQR / BarcodeDetector) scans the QR,
+  looks the request up with its pairing token, shows device + address + match
+  code, and allows or denies it. The settings page can do the same by match
+  code. The browser, polling with its secret, receives a 256-bit session
+  cookie once. Requests live 2 min in memory; sessions 24 h, stored as
+  SHA3-256 hashes in `runtime/webchat.json` (0600). Seeing a QR approves only
+  the browser that showed it.
+- **Turns**: each browser has its own thread (`runtime/webchat/<id>/`). A turn
+  builds PAL's persona + time + memories + a web-chat note, the thread's last
+  20 messages (older media become a short note) and this message with its
+  images as `image_url` parts (videos as 6 stills), and runs it on Hermes with
+  all tools — local, or the cloud on a cue or with the override on. Web turns
+  run one at a time (`turn_lock`).
+- **Media out**: while a web turn runs, `state.webchat_sink` is set, and
+  `media._dispatch_show_image` / `_dispatch_play_video` deliver into the chat
+  instead of the hub (videos are fetched and re-encoded server-side). Live
+  camera streams can't be shown there; the model is told to use snapshots.
+- **Uploads** are never served back as sent: images are re-encoded by a
+  separate Python process (Pillow), videos by ffmpeg (≤ 720 px, ≤ 180 s), each
+  under CPU / memory / file-size rlimits and a timeout.
+- **Gateway**: a request whose Host is in `GATEWAY_CHAT_HOSTS` sees only the
+  chat routes, mapped to `/webchat/…`; `/webchat` is absent on every other
+  host. The page sends a strict CSP and renders replies as text nodes only.
+
 ## Live runtime config
 
 A handful of settings can be changed from HA without restarting the
@@ -784,6 +817,7 @@ conversation-hass/
 │       ├── hermes_agent.py / agent_llm.py / agent_mcp.py  # Hermes client + config, its model proxy, its tools
 │       ├── engine_choice.py / routes_agent.py      # spoken local/cloud cues; the /agent settings page (+ agent_page.html)
 │       ├── settings.py                             # settings only on that page: listening, persona, phone, kiosk (applied live)
+│       ├── webchat.py / routes_webchat.py          # browser chat: QR sign-in approved by a paired app, threads, media both ways (+ webchat_static/)
 │       ├── round_cloud.py / vllm_backend.py        # per-device cloud turns; PAL's own vLLM client
 │       ├── openclaw_client.py / cloud_llm.py       # legacy agentic path + cloud transport
 │       ├── mcp_client.py / mcp_server.py / local_tools*.py          # MCP + in-process LocalTools
