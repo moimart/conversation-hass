@@ -188,11 +188,10 @@ def render_config(servers: list[dict], *, pal_base: str, key: str,
     for s in servers:
         if not s.get("enabled", True):
             continue
-        entry: dict = {"url": s["url"], "timeout": 120}
-        if s.get("transport") == "sse":
-            entry["transport"] = "sse"
-        if s.get("headers"):
-            entry["headers"] = dict(s["headers"])
+        # PAL relays it (ext_mcp.py): Hermes talks to PAL, PAL to the server,
+        # so its pictures reach the web chat and its secrets stay with PAL.
+        entry: dict = {"url": f"{pal_base}/agent-mcp/ext/{s['name']}/mcp", "timeout": 120,
+                       "headers": {"Authorization": f"Bearer {key}"}}
         tools = {}
         if s.get("include"):
             tools["include"] = list(s["include"])

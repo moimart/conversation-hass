@@ -31,8 +31,12 @@ _LLM_HIDDEN_TOOLS = {"ha_get_camera_image"}
 class MCPClient:
     """Manages a persistent connection to an MCP server (HTTP or stdio)."""
 
-    def __init__(self, server_url: str = "", command: str = "", args: list[str] | None = None, env: dict[str, str] | None = None):
+    def __init__(self, server_url: str = "", command: str = "", args: list[str] | None = None,
+                 env: dict[str, str] | None = None, headers: dict[str, str] | None = None,
+                 transport: str = "http"):
         self.server_url = server_url
+        self.headers = dict(headers or {})
+        self.http_transport = transport
         self.command = command
         self.args = args or []
         self.env = env or {}
@@ -76,8 +80,11 @@ class MCPClient:
                 args=self.args,
                 env=full_env,
             ))
-        log.info(f"Connecting to HTTP MCP server at {self.server_url}...")
-        return streamablehttp_client(self.server_url)
+        log.info(f"Connecting to {self.http_transport.upper()} MCP server at {self.server_url}...")
+        if self.http_transport == "sse":
+            from mcp.client.sse import sse_client
+            return sse_client(self.server_url, headers=self.headers or None)
+        return streamablehttp_client(self.server_url, headers=self.headers or None)
 
     def _store_tools(self, tools_result) -> None:
         self._tools = []
@@ -220,6 +227,16 @@ class MCPClient:
             error_msg = f"Error calling tool {name}: {e}"
             log.error(error_msg)
             return error_msg
+
+    async def call_tool_result(self, name: str, arguments: dict[str, Any] | None = None):
+        """The raw CallToolResult (content + isError). Raises when not connected."""
+        if not self._session:
+            raise RuntimeError("not connected")
+        return await self._session.call_tool(name, arguments or {})
+
+    @property
+    def connected(self) -> bool:
+        return self._session is not None
 
     async def call_tool_content(self, name: str, arguments: dict[str, Any] | None = None) -> list:
         """Like call_tool, but returns the raw MCP content list.

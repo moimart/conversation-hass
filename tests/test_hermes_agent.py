@@ -1,4 +1,5 @@
 """Hermes agent: MCP server list, config rendering, client, proxy, page API."""
+import base64
 import json
 import sys
 from types import SimpleNamespace
@@ -65,6 +66,10 @@ def test_render_config():
     assert cfg["mcp_servers"]["pal"] == {"url": "http://ai-server:8765/agent-mcp/mcp", "timeout": 120,
                                          "headers": {"Authorization": "Bearer " + "k" * 20}}
     assert cfg["mcp_servers"]["gh"]["tools"] == {"include": ["get_*"]}
+    # user servers are relayed by PAL: Hermes gets PAL's URL + key, never the server's secrets
+    assert cfg["mcp_servers"]["gh"]["url"] == "http://ai-server:8765/agent-mcp/ext/gh/mcp"
+    assert cfg["mcp_servers"]["gh"]["headers"] == {"Authorization": "Bearer " + "k" * 20}
+    assert "b" not in str(cfg["mcp_servers"]["gh"])
     assert "terminal" in cfg["agent"]["disabled_toolsets"]
     assert cfg["memory"]["memory_enabled"] is False
     assert cfg["fallback_providers"][0]["model"] == "pal-local"
@@ -254,7 +259,9 @@ async def test_server_crud_restarts_the_agent(page):
     assert r["applied"] and r["server"]["headers"] == {"Authorization": ""}
     assert (await routes_agent.create_server(_req("full", body))).status_code == 409
     cfg = yaml.safe_load(open(page.dir / "hermes" / "config.yaml"))
-    assert cfg["mcp_servers"]["gh"]["headers"] == {"Authorization": "secret"}
+    assert cfg["mcp_servers"]["gh"]["url"].endswith("/agent-mcp/ext/gh/mcp")
+    assert "secret" not in open(page.dir / "hermes" / "config.yaml").read()
+    assert ha.load_servers()[0]["headers"] == {"Authorization": "secret"}
     # toggle off, keeping the stored header
     r = await routes_agent.update_server("gh", _req("full", {**body, "headers": {"Authorization": ""},
                                                               "enabled": False}))
@@ -366,3 +373,89 @@ async def test_proxy_records_calls_and_asks_vllm_for_stream_usage(proxy):
                                                       "stream": True}))
     assert "stream_options" not in proxy[-1][2]                   # cloud bodies untouched
     agent_llm.CALLS.clear()
+
+
+@pytest.mark.asyncio
+async def test_relayed_server_through_agent_mcp_puts_pictures_in_the_chat():
+    """Hermes → /agent-mcp/ext/<name>/mcp → PAL → the user's server: tools are
+    listed and called through PAL, images reach the web chat and the model."""
+    from contextlib import AsyncExitStack
+
+    import mcp.types as types
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+    from starlette.applications import Starlette
+
+    from server.app import agent_mcp
+    from server.app.ext_mcp import ExtRelay
+
+    png = base64.b64encode(b"\x89PNG fake").decode()
+
+    class Upstream:
+        connected = False
+        tool_names = ["screenshot", "boom"]
+        _tools = [{"name": "screenshot", "description": "see the desktop", "input_schema": {"type": "object"}},
+                  {"name": "boom", "description": "fails", "input_schema": {"type": "object"}}]
+
+        def __init__(self, spec):
+            self.spec = spec
+
+        async def connect(self, timeout=20):
+            self.connected = True
+
+        async def disconnect(self):
+            self.connected = False
+
+        async def call_tool_result(self, name, args):
+            if name == "boom":
+                return SimpleNamespace(isError=True, content=[types.TextContent(type="text", text="it broke")])
+            return SimpleNamespace(isError=False, content=[
+                types.TextContent(type="text", text="DP-1"),
+                types.ImageContent(type="image", data=png, mimeType="image/png")])
+    made = []
+    relay = ExtRelay(client_factory=lambda spec: made.append(spec) or Upstream(spec))
+    await relay.sync([{"name": "caelestia", "url": "http://desk:8095/mcp", "headers": {"Authorization": "Bearer t"}},
+                      {"name": "off", "url": "http://x/mcp", "enabled": False}])
+    assert made == [{"url": "http://desk:8095/mcp", "transport": "http", "headers": {"Authorization": "Bearer t"}}]
+    shown, noted = [], []
+
+    class Sink:
+        async def add_image(self, data, mime, label=""):
+            shown.append((mime, label))
+
+        def note_tool(self, name, args, text):
+            noted.append(name)
+    st = SimpleNamespace(conversation=SimpleNamespace(mcp=SimpleNamespace(tools_for_llm=[], call_tool=None)),
+                         ext_mcp=relay, webchat_sink=Sink())
+    app = Starlette()
+    async with AsyncExitStack() as stack:
+        assert await agent_mcp.mount_agent_mcp(app, st, stack, "k" * 20)
+        transport = httpx.ASGITransport(app=app)
+
+        def factory(headers=None, timeout=None, auth=None):
+            return httpx.AsyncClient(transport=transport, headers=headers, timeout=timeout, auth=auth,
+                                     base_url="http://pal")
+        async with streamablehttp_client("http://pal/agent-mcp/ext/caelestia/mcp",
+                                         headers={"Authorization": "Bearer " + "k" * 20},
+                                         httpx_client_factory=factory) as (r, w, _):
+            async with ClientSession(r, w) as s:
+                await s.initialize()
+                assert [t.name for t in (await s.list_tools()).tools] == ["screenshot", "boom"]
+                res = await s.call_tool("screenshot", {"monitor": "DP-1"})
+                kinds = [c.type for c in res.content]
+                assert kinds == ["text", "image", "text"] and "now in the chat" in res.content[2].text
+                bad = await s.call_tool("boom", {})
+                assert bad.isError and "it broke" in bad.content[0].text
+        # an unknown / disabled server isn't reachable
+        async with streamablehttp_client("http://pal/agent-mcp/ext/off/mcp",
+                                         headers={"Authorization": "Bearer " + "k" * 20},
+                                         httpx_client_factory=factory) as (r, w, _):
+            async with ClientSession(r, w) as s:
+                await s.initialize()
+                with pytest.raises(Exception):
+                    await s.list_tools()
+    assert shown == [("image/png", "caelestia: screenshot")]
+    assert noted == ["screenshot", "boom"]
+    # removing it from the list drops the connection
+    await relay.sync([])
+    assert relay.clients == {}

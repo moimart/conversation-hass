@@ -157,8 +157,14 @@ async def _body(request: Request) -> dict:
     return data
 
 
-async def _apply() -> dict:
-    """Re-render Hermes' config and restart it."""
+async def _apply(state=None) -> dict:
+    """Re-render Hermes' config, follow the change in PAL's relay, restart Hermes."""
+    relay = getattr(state, "ext_mcp", None)
+    if relay is not None:
+        try:
+            await relay.sync(ha.load_servers())
+        except Exception as e:
+            log.warning(f"MCP relay sync: {e}")
     try:
         ha.write_config()
     except Exception as e:
@@ -187,7 +193,7 @@ async def create_server(request: Request):
     servers.append(new)
     ha.save_servers(servers)
     log.info(f"agent: MCP server {new['name']!r} added ({new['url']})")
-    return {"server": ha.public_server(new), **await _apply()}
+    return {"server": ha.public_server(new), **await _apply(state)}
 
 
 @router.put("/api/agent/servers/{name}")
@@ -210,7 +216,7 @@ async def update_server(name: str, request: Request):
     servers = [new if s["name"] == name else s for s in servers]
     ha.save_servers(servers)
     log.info(f"agent: MCP server {name!r} updated")
-    return {"server": ha.public_server(new), **await _apply()}
+    return {"server": ha.public_server(new), **await _apply(state)}
 
 
 @router.delete("/api/agent/servers/{name}")
@@ -223,7 +229,7 @@ async def delete_server(name: str, request: Request):
         return _err(404, "no such server")
     ha.save_servers([s for s in servers if s["name"] != name])
     log.info(f"agent: MCP server {name!r} removed")
-    return {"deleted": name, **await _apply()}
+    return {"deleted": name, **await _apply(state)}
 
 
 @router.post("/api/agent/servers/test")

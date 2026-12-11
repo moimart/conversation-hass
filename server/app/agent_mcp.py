@@ -58,10 +58,16 @@ def build_server(state):
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:
+        ext = _ext_name(server)
+        if ext is not None:
+            return await _ext_tools(state, ext)
         return [types.Tool(**d) for d in tool_defs(state)]
 
     @server.call_tool(validate_input=False)
-    async def call_tool(name: str, arguments: dict) -> list[types.TextContent]:
+    async def call_tool(name: str, arguments: dict) -> list:
+        ext = _ext_name(server)
+        if ext is not None:
+            return await _ext_call(state, ext, name, arguments or {})
         conv = state.conversation
         if conv is None or conv.mcp is None:
             raise RuntimeError("PAL's tools are not ready")
@@ -80,6 +86,69 @@ def build_server(state):
         return [types.TextContent(type="text", text=result if isinstance(result, str) else str(result))]
 
     return server
+
+
+# ---- user MCP servers, relayed (ext_mcp.py) ---------------------------------------
+
+_EXT_PATH = re.compile(r"/agent-mcp/ext/([a-z0-9_-]{1,32})/mcp/?$")
+
+
+def _ext_name(server) -> str | None:
+    """The user server a request is for (/agent-mcp/ext/<name>/mcp), else None."""
+    try:
+        req = server.request_context.request
+    except LookupError:
+        return None
+    path = getattr(getattr(req, "url", None), "path", "") or ""
+    m = _EXT_PATH.search(path)
+    return m.group(1) if m else None
+
+
+async def _ext_client(state, ext: str):
+    relay = getattr(state, "ext_mcp", None)
+    c = await relay.client(ext) if relay is not None else None
+    if c is None:
+        raise RuntimeError(f"the MCP server {ext!r} is not reachable right now")
+    return c
+
+
+async def _ext_tools(state, ext: str) -> list:
+    import mcp.types as types
+    c = await _ext_client(state, ext)
+    return [types.Tool(name=t["name"], description=t.get("description") or "",
+                       inputSchema=t.get("input_schema") or {"type": "object", "properties": {}})
+            for t in c._tools]
+
+
+async def _ext_call(state, ext: str, name: str, arguments: dict) -> list:
+    """Forward a call; pictures in the result also go into the web chat."""
+    import mcp.types as types
+    log.info(f"[agent-mcp] {ext}/{name}({json.dumps(arguments)[:200]})")
+    c = await _ext_client(state, ext)
+    result = await c.call_tool_result(name, arguments)
+    content = list(result.content or [])
+    texts = [getattr(i, "text", "") for i in content if getattr(i, "text", None)]
+    sink = getattr(state, "webchat_sink", None)
+    if sink is not None:
+        try:
+            sink.note_tool(name, arguments, "\n".join(texts))
+        except Exception as e:
+            log.debug(f"[agent-mcp] entity note failed: {e}")
+        shown = 0
+        for item in content:
+            data = getattr(item, "data", None)
+            if data and str(getattr(item, "mimeType", "") or "").startswith("image/") and shown < 6:
+                try:
+                    await sink.add_image(data, item.mimeType, f"{ext}: {name}")
+                    shown += 1
+                except Exception as e:
+                    log.warning(f"[agent-mcp] chat image from {ext}/{name} failed: {e}")
+        if shown:
+            content.append(types.TextContent(
+                type="text", text=f"[{shown} image{'s' if shown != 1 else ''} from this tool now in the chat]"))
+    if result.isError:
+        raise RuntimeError("\n".join(texts) or f"{name} failed")
+    return content
 
 
 # Tools whose results can carry pictures (e.g. Home Assistant's
