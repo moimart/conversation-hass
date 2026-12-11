@@ -23,7 +23,7 @@
 - 🖼️ **Photo frame mode** — ambient full-screen image from a configurable HA `image.*` entity, white drop-shadow clock + Ken-Burns zoom, auto-crossfades when HA rotates the photo, dismisses on any hub action; **optional auto-activate after N minutes of inactivity**
 - 💤 **Display power (DPMS)** — actually powers the panel off (not just a black overlay), with optional idle auto-blank; wakes automatically on the next wake word / PTT / TTS / takeover. Same code path on RPi (Wayland) and x86 (Wayland or X11).
 - 🎯 **Wake word** *or* **Push-to-Talk** — your choice per situation (PTT triggerable from HA, an HTTP call, a WebSocket, or the desktop popup app)
-- 💬 **Web chat from any browser** — the whole of PAL in a chat page, reachable from anywhere and signed in by scanning a QR code with the app. Photos and videos go both ways, and live cards show the lights, thermostats, players and switches a reply touched. See [Web chat](#web-chat).
+- 💬 **Web chat from any browser** — the whole of PAL in a chat page, reachable from anywhere and signed in by scanning a QR code with the app. Photos and videos go both ways, calendar answers come with a full calendar preview, and live cards show the lights, thermostats, players and switches a reply touched. See [Web chat](#web-chat).
 - 📱 **Companion app (iOS + Android)** — pair a phone as a **satellite**: talk to PAL by text or tap-to-talk voice (on-device speech, with an automatic server-side STT fallback for devices whose recognizer PAL can't use) and hear replies in PAL's own server voice, while household broadcasts (spoken announcements, theme changes, live cameras/RTSP) get pushed to your screen — all sharing the hub's conversation, history, and memory. Each satellite can override its own theme and photo-frame display locally. Capacitor app that reuses the hub display verbatim. See [`mobile/`](./mobile/README.md).
 - 🎵 **Multi-room audio** via an optional Music-Assistant Sendspin sidecar with PulseAudio role-ducking
 - 🔌 **Speaks every protocol your house already speaks** — REST, MQTT, WebSocket — and HA auto-discovers it as a single device with sensors, switches, selects, text inputs, and buttons
@@ -93,6 +93,14 @@ code with the PAL app, the way WhatsApp Web works. There's no password.
   - thermostats: current and target temperature, plus heating or cooling;
   - media players: what's playing, with album artwork and volume;
   - switches: on or off.
+- 📅 **Calendar previews.** Ask what's on this month, this week, today or
+  tomorrow, and a calendar card comes with the answer.
+  - **Month:** a grid with every event named in its day (thin coloured bars on a phone).
+  - **Every event in full:** start and end times, duration, calendar, location and notes. An event spanning several days is shown once, with its dates.
+  - **Week and day:** every day listed, free days included.
+  - **Today and tomorrow** are marked.
+
+  <img src="docs/webchat/calendar.jpg" width="560" alt="Calendar preview in the web chat: a month grid with every event named, then each event with times, duration, calendar, location and notes">
 - 🖼️ **Photos and videos both ways.**
   - **Sending:** attach a picture or clip and PAL looks at it (videos as a few stills).
   - **Receiving:** camera snapshots, an 8-second clip of a camera's live stream, generated images and videos land in the chat instead of on the hub's screen.

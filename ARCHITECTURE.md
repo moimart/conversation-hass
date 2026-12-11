@@ -701,6 +701,13 @@ A browser chat with PAL (`webchat.py`, `routes_webchat.py`, page in
   kelvin, and a player's artwork is fetched from HA and re-encoded like any
   image. Cards are stored on the assistant message (≤ 6), and the page draws
   them with DOM nodes only.
+- **Calendar preview**: in a web turn, `show_calendar`'s chat version
+  (`local_tools_register.web_calendar`) adds `webchat_cards.calendar_card(data)`
+  to the sink. That card holds the range and every event as plain
+  dates/times in the house's local time, with location and notes. The tool
+  tells the model the card is in the chat, so its answer stays short.
+  Schedule questions ("what do I have tomorrow") get a hint toward the
+  calendar tool, but the guard doesn't force a call.
 - **Header orb**: `GET /webchat/api/orb` lists the hub's orb media (custom
   orb, else the chat theme's `state_videos`, else a CSS-drawn orb); the page
   switches listening / processing / speaking from the chat's own activity.
