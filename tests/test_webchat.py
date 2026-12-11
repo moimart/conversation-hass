@@ -623,3 +623,13 @@ def test_guard_answers_when_the_model_skips_the_tool(signed_in):
     assert calls == ["show_notes"]
     assert reply.startswith("2 voice note(s)") and "buy milk" in reply
     assert "screen" not in reply and "Give these" not in reply
+
+
+def test_a_data_tool_satisfies_the_guard():
+    called = {"list_notes"}
+    tools = SimpleNamespace(called_since=lambda name, t0: name in called)
+    assert wc._tool_was_used(tools, "show_notes", 0)
+    assert not wc._tool_was_used(tools, "show_conversation_log", 0)
+    called.add("get_conversation_log")
+    assert wc._tool_was_used(tools, "show_conversation_log", 0)
+    assert not wc._tool_was_used(SimpleNamespace(called_since=lambda n, t: False), "start_timer", 0)

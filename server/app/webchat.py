@@ -605,6 +605,19 @@ def web_intent(text: str):
     return None
 
 
+# A screen tool's request is also met when the model read the same content
+# with the matching data tool.
+_SAME_CONTENT = {
+    "show_conversation_log": ("show_conversation_log", "get_conversation_log"),
+    "show_notes": ("show_notes", "list_notes", "get_note"),
+    "show_calendar": ("show_calendar",),
+}
+
+
+def _tool_was_used(tools, tool: str, since: float) -> bool:
+    return any(tools.called_since(t, since) for t in _SAME_CONTENT.get(tool, (tool,)))
+
+
 def web_hint_note(tool: str) -> str:
     return (f"[system note for the assistant: call the {tool} tool now. In this web chat it "
             "returns the content instead of opening anything on a screen; put that content "
@@ -717,7 +730,7 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
             # Guard (as on voice): the request maps to a tool the model didn't
             # call — call it here (its web-chat version) and answer with that.
             if (intent is not None and intent[1] is not None and tools is not None
-                    and client is not None and not tools.called_since(intent[0], t0)):
+                    and client is not None and not _tool_was_used(tools, intent[0], t0)):
                 log.info(f"[webchat] {intent[0]} wasn't called; calling it directly")
                 result = _clean_tool_text(await tools.call_tool(intent[0], intent[1]))
                 if result:
