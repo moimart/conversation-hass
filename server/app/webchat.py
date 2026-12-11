@@ -664,7 +664,7 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
                 reply = "PAL's agent is turned off, so the web chat can't answer right now."
             else:
                 try:
-                    r = await client.chat(messages, model, session_key=f"webchat-{session.id}")
+                    r = await client.chat(messages, model)   # stateless, like voice turns
                     reply = r.text or "I couldn't come up with an answer to that."
                     log.info(f"[webchat] {session.id} {model} answered in {r.elapsed_s:.1f}s")
                 except Exception as e:

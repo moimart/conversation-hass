@@ -287,7 +287,7 @@ def test_chat_turn_with_image_both_ways(signed_in):
     assert reply["text"] == "echo: show me the camera"
     assert reply["media"] and reply["media"][0]["kind"] == "image"          # shown in the chat
     messages, model, key = app.state.conversation.hermes.calls[-1]
-    assert model == "pal-local" and key.startswith("webchat-")
+    assert model == "pal-local" and key == ""      # stateless on the agent side
     parts = messages[-1]["content"]
     assert any(p["type"] == "image_url" and p["image_url"]["url"].startswith("data:image/jpeg")
                for p in parts)
