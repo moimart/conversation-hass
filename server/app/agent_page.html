@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>PAL · Agent</title>
+<title>PAL · Settings</title>
 <link rel="stylesheet" href="/themes/{{THEME}}/theme.css">
 <style>
 /* Defaults = the kiosk's base palette (rpi/web/style.css); the active theme's
@@ -94,6 +94,23 @@ input:focus, select:focus, textarea:focus { border-color: rgba(var(--accent-rgb)
 .hidden { display: none !important; }
 body.framed { padding-top: max(64px, calc(env(safe-area-inset-top) + 56px)); }
 .empty { color: var(--text-dim); padding: 8px 0; }
+.set { padding: 12px 0; border-top: 1px solid var(--border); }
+.set:first-child { border-top: 0; padding-top: 2px; }
+.set-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.set-label { font-weight: 500; }
+.set-help { color: var(--text-dim); font-size: 13px; margin-top: 3px; }
+.set-ctl { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
+.set-ctl input[type=number] { width: 92px; text-align: right; }
+.set-ctl select { width: auto; min-width: 140px; }
+.set-wide { margin-top: 8px; }
+.unit { color: var(--text-dim); font-size: 13px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 7px 12px; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: rgba(var(--accent-rgb), 0.22); }
+textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-height: 1.45; }
+.saved { color: var(--success); font-size: 12px; opacity: 0; transition: opacity .3s; }
+.saved.show { opacity: 1; }
 </style>
 </head>
 <body class="theme-{{THEME}}">
@@ -124,6 +141,47 @@ body.framed { padding-top: max(64px, calc(env(safe-area-inset-top) + 56px)); }
       <button class="primary" id="add">Add server</button>
     </div>
     <div class="card-b" id="servers"><div class="empty">Loading…</div></div>
+  </section>
+
+  <section class="card">
+    <div class="card-h">
+      <div><div class="source mono">Listening &amp; replies</div><div class="title">How PAL listens and answers</div></div>
+    </div>
+    <div class="card-b" data-group="listening"><div class="empty">Loading…</div></div>
+  </section>
+
+  <section class="card">
+    <div class="card-h">
+      <div><div class="source mono">Persona</div><div class="title">Who PAL is</div></div>
+      <span class="chip" id="persona-state"></span>
+    </div>
+    <div class="card-b">
+      <div class="set-help" style="margin-top:0">PAL's personality and standing instructions. Changes apply from the next question.</div>
+      <textarea id="persona" class="persona set-wide" spellcheck="false"></textarea>
+      <div class="actions">
+        <button class="primary" id="persona-save">Save persona</button>
+        <button id="persona-reset">Reset to original</button>
+        <span class="unit" id="persona-count"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-h">
+      <div><div class="source mono">Phone calls</div><div class="title">When a house phone calls PAL</div></div>
+    </div>
+    <div class="card-b">
+      <div data-group="phone"><div class="empty">Loading…</div></div>
+      <div class="hint" id="phone-pass"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-h">
+      <div><div class="source mono">Kiosk</div><div class="title">The hub screen and speaker</div></div>
+      <button id="kiosk-reload">Reload screen</button>
+    </div>
+    <div class="card-b" data-group="kiosk"><div class="empty">Loading…</div></div>
   </section>
 
   <section class="card hidden" id="editor">
@@ -338,7 +396,125 @@ body.framed { padding-top: max(64px, calc(env(safe-area-inset-top) + 56px)); }
     } catch (e) { toast(e.message, true); ev.target.checked = !ev.target.checked; }
   });
 
+  // ---- PAL settings ------------------------------------------------------
+  let settings = null;
+
+  function flashSaved(el) {
+    const tag = el && el.querySelector('.saved');
+    if (!tag) return;
+    tag.classList.add('show'); clearTimeout(tag._t);
+    tag._t = setTimeout(() => tag.classList.remove('show'), 1600);
+  }
+
+  async function saveSetting(key, value, row) {
+    try {
+      const res = await api('PUT', '/api/settings', { [key]: value });
+      settings.values = res.values;
+      flashSaved(row);
+    } catch (e) {
+      toast(e.message, true);
+      renderSettings();                 // put the control back to the stored value
+    }
+  }
+
+  function control(s, v) {
+    if (s.kind === 'bool')
+      return `<label class="toggle"><input type="checkbox" data-key="${s.key}" ${v ? 'checked' : ''}><span></span></label>`;
+    if (s.kind === 'number')
+      return `<input type="number" data-key="${s.key}" value="${esc(v)}" min="${s.min}" max="${s.max}" step="${s.step}">` +
+             (s.unit ? `<span class="unit">${esc(s.unit)}</span>` : '');
+    if (s.kind === 'choice')
+      return `<div class="seg">${s.choices.map(c =>
+        `<button data-key="${s.key}" data-value="${esc(c.value)}" class="${c.value === v ? 'on' : ''}">${esc(c.label)}</button>`).join('')}</div>`;
+    if (s.kind === 'voice') {
+      const voices = settings.voices || [];
+      const opts = [''].concat(voices.includes(v) || !v ? voices : [v].concat(voices));
+      return `<select data-key="${s.key}">${opts.map(o =>
+        `<option value="${esc(o)}" ${o === (v || '') ? 'selected' : ''}>${o ? esc(o) : 'Same as the hub'}</option>`).join('')}</select>`;
+    }
+    return '';
+  }
+
+  function renderSettings() {
+    if (!settings) return;
+    document.querySelectorAll('[data-group]').forEach(box => {
+      const rows = settings.schema.filter(s => s.group === box.dataset.group);
+      box.innerHTML = rows.map(s => {
+        const v = settings.values[s.key];
+        const wide = s.kind === 'text' || s.kind === 'entity';
+        return `<div class="set">
+          <div class="set-top">
+            <div><div class="set-label">${esc(s.label)} <span class="saved">saved</span></div>
+                 <div class="set-help">${esc(s.help)}</div></div>
+            ${wide ? '' : `<div class="set-ctl">${control(s, v)}</div>`}
+          </div>
+          ${wide ? `<input class="set-wide${s.kind === 'entity' ? ' mono' : ''}" data-key="${s.key}" value="${esc(v)}"
+                     autocomplete="off" autocapitalize="off" spellcheck="false"
+                     placeholder="${s.kind === 'entity' ? 'media_player.…' : ''}">` : ''}
+        </div>`;
+      }).join('');
+    });
+    $('phone-pass').textContent = settings.phone.line_password
+      ? 'Calls must present the line password set on the server.'
+      : 'No line password: any phone on the home network can reach PAL.';
+    $('kiosk-reload').disabled = !settings.kiosk.connected;
+    $('kiosk-reload').title = settings.kiosk.connected ? 'Reload the hub screen' : 'The hub screen is not connected';
+  }
+
+  function renderPersona(p) {
+    $('persona').value = p.text;
+    $('persona-state').textContent = p.edited ? 'edited' : 'original';
+    $('persona-reset').disabled = !p.edited;
+    $('persona-count').textContent = `${p.text.length.toLocaleString()} characters`;
+  }
+
+  async function loadSettings() {
+    try {
+      settings = await api('GET', '/api/settings');
+      renderSettings(); renderPersona(settings.persona);
+    } catch (e) { toast('Could not load settings: ' + e.message, true); }
+  }
+
+  document.addEventListener('change', (ev) => {
+    const t = ev.target, key = t.dataset && t.dataset.key;
+    if (!key || !settings) return;
+    const s = settings.schema.find(x => x.key === key);
+    const row = t.closest('.set');
+    if (s.kind === 'bool') saveSetting(key, t.checked, row);
+    else if (s.kind === 'number') saveSetting(key, Number(t.value), row);
+    else saveSetting(key, t.value, row);
+  });
+  document.addEventListener('click', (ev) => {
+    const t = ev.target;
+    if (t.tagName !== 'BUTTON' || !t.dataset.key || t.dataset.value === undefined) return;
+    t.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === t));
+    saveSetting(t.dataset.key, t.dataset.value, t.closest('.set'));
+  });
+  $('persona').addEventListener('input', () => {
+    $('persona-count').textContent = `${$('persona').value.length.toLocaleString()} characters`;
+  });
+  $('persona-save').onclick = async () => {
+    const btn = $('persona-save'); btn.disabled = true;
+    try {
+      const p = await api('PUT', '/api/settings/persona', { text: $('persona').value });
+      renderPersona(p); toast('Persona saved — it applies from the next question');
+    } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
+  };
+  $('persona-reset').onclick = async () => {
+    const btn = $('persona-reset');
+    if (btn.dataset.confirm !== '1') { btn.dataset.confirm = '1'; btn.textContent = 'Tap again to reset';
+      setTimeout(() => { btn.dataset.confirm = ''; btn.textContent = 'Reset to original'; }, 3000); return; }
+    btn.dataset.confirm = ''; btn.textContent = 'Reset to original';
+    try { renderPersona(await api('DELETE', '/api/settings/persona')); toast('Persona back to the original'); }
+    catch (e) { toast(e.message, true); }
+  };
+  $('kiosk-reload').onclick = async () => {
+    try { await api('POST', '/api/settings/kiosk/reload'); toast('Hub screen reloading'); }
+    catch (e) { toast(e.message, true); }
+  };
+
   load();
+  loadSettings();
 })();
 </script>
 </body>

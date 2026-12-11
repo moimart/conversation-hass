@@ -232,6 +232,24 @@ async def test_agent_page_routes_token_gated(client):
 
 
 @pytest.mark.asyncio
+async def test_settings_routes_token_gated(client):
+    """PAL settings (same page) need a token remotely; nothing else under
+    /api/settings is proxied."""
+    cl, state = client
+    assert (await cl.get("/settings")).status == 401
+    assert (await cl.get(f"/settings?token={GOOD}")).status == 200
+    assert (await cl.get("/api/settings")).status == 401
+    assert (await cl.get("/api/settings", headers=_auth())).status == 200
+    assert (await cl.put("/api/settings", headers=_auth())).status == 200
+    assert (await cl.put("/api/settings/persona", headers=_auth())).status == 200
+    assert (await cl.delete("/api/settings/persona", headers=_auth())).status == 200
+    assert (await cl.post("/api/settings/kiosk/reload", headers=_auth())).status == 200
+    assert (await cl.put("/api/settings/persona")).status == 401
+    assert (await cl.delete("/api/settings", headers=_auth())).status == 404
+    assert (await cl.post("/api/settings/other", headers=_auth())).status == 404
+
+
+@pytest.mark.asyncio
 async def test_native_device_routes_token_gated(client):
     """PAL Round (ESP32 firmware) reaches its device routes through the gateway."""
     cl, state = client

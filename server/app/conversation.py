@@ -388,8 +388,13 @@ class ConversationManager:
 
         # Follow-up: when the LLM asks a question, stay in listening mode
         # so the user can answer without repeating the wake word
-        self._followup_window = 30.0  # seconds — generous for thinking time
+        # After PAL asks a question it takes the answer without the wake word
+        # for this long (settings page: followup_window_s; 0 = never).
+        self.followup_window = 30.0
         self._awaiting_followup = False
+        self._followup_since = 0.0
+        # Extra reply-length instruction (settings page: reply_length).
+        self.reply_hint = ""
 
         # When the LLM uses speak_verbatim during this turn we suppress the
         # final TTS for the model's text response (otherwise we'd speak twice).
@@ -493,6 +498,8 @@ class ConversationManager:
         # (mounted from host) — automatically handles DST, works on any distro,
         # no timezone name detection needed
         prompt = f"{self._system_prompt}\n\nCurrent date and time: {spoken_now(datetime.now().astimezone())}"
+        if self.reply_hint:
+            prompt += f"\n\n{self.reply_hint}"
         if self._context_summary:
             prompt += (
                 "\n\n[Earlier in this conversation (summarized):]\n"
@@ -531,6 +538,11 @@ class ConversationManager:
             self._command_buffer.append(text)
             await self._set_state("listening")
             return
+
+        if (self._awaiting_followup and not self._wake_detected
+                and time.monotonic() - self._followup_since > self.followup_window):
+            self._awaiting_followup = False
+            log.info("Follow-up window passed — the wake word is needed again")
 
         if not self.in_conversation:
             # Look for wake word to start a conversation
@@ -759,8 +771,9 @@ class ConversationManager:
                     log.debug(f"event_logger(assistant) failed: {e}")
 
             # If the LLM asked a question, stay in conversation for a follow-up
-            if response_text.rstrip().endswith("?"):
+            if response_text.rstrip().endswith("?") and self.followup_window > 0:
                 self._awaiting_followup = True
+                self._followup_since = time.monotonic()
                 log.info("LLM asked a question — awaiting follow-up")
 
             task_total_s = time.monotonic() - t_task_start

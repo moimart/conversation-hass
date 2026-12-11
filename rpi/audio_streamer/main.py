@@ -103,6 +103,13 @@ class AudioManager:
         # Last set_orb (the selected custom orb, or "default" = the theme's),
         # replayed on web-client connect: the kiosk page has no copy of its own.
         self.last_orb: dict | None = None
+        # Hub screen snapshot interval (s; 0 = off). Seeded from the env,
+        # then set live by the server's kiosk_settings (settings page).
+        try:
+            self.snapshot_interval = max(0, int(os.environ.get("SNAPSHOT_INTERVAL_S", "60")))
+        except ValueError:
+            self.snapshot_interval = 60
+        self._snapshot_changed = asyncio.Event()
         # Last photo-frame SHOW message (image/video) for the open frame, cached +
         # replayed so a reloaded page re-mounts the frame (the server only re-sends
         # `update`s while the session is active, which a fresh page drops). Stored
@@ -653,6 +660,22 @@ class AudioManager:
         elif msg_type == "set_orientation":
             await self.broadcast_to_ui(msg)
 
+        elif msg_type == "kiosk_settings":
+            # Not forwarded: settings the RPi itself applies.
+            try:
+                interval = max(0, int(msg.get("snapshot_interval_s", 60)))
+            except (TypeError, ValueError):
+                interval = self.snapshot_interval
+            if interval and interval < 5:
+                interval = 5
+            if interval != self.snapshot_interval:
+                log.info(f"Hub screen snapshot: {'every %ds' % interval if interval else 'off'}")
+                self.snapshot_interval = interval
+                self._snapshot_changed.set()
+
+        elif msg_type == "kiosk_reload":
+            asyncio.create_task(self._reload_kiosk())
+
     def handle_binary_data(self, data: bytes):
         """Handle binary data from the AI server (audio chunks)."""
         if self.chime_receiving:
@@ -1102,28 +1125,40 @@ class AudioManager:
         comes straight from the running Chromium's compositor, so live
         video frames, animations, custom fonts, masks, and filters are
         all rendered exactly as the user sees them. Disabled when
-        CHROMIUM_DEBUG_URL is unset.
+        CHROMIUM_DEBUG_URL is unset; paused while snapshot_interval is 0.
         """
         from .cdp_snapshot import capture_screenshot
         debug_url = os.environ.get("CHROMIUM_DEBUG_URL", "").strip()
         if not debug_url:
             log.info("CDP snapshot disabled (CHROMIUM_DEBUG_URL not set)")
             return
-        try:
-            interval = max(5, int(os.environ.get("SNAPSHOT_INTERVAL_S", "60")))
-        except ValueError:
-            interval = 60
-        log.info(f"CDP snapshot loop: {debug_url} every {interval}s")
+        log.info(f"CDP snapshot loop: {debug_url} every {self.snapshot_interval}s")
         # Brief startup delay so the kiosk page has time to settle.
         await asyncio.sleep(5)
         while True:
+            self._snapshot_changed.clear()
+            if self.snapshot_interval:
+                try:
+                    jpeg = await capture_screenshot(debug_url)
+                    if jpeg:
+                        await self._upload_snapshot(jpeg)
+                except Exception as e:
+                    log.debug(f"cdp snapshot iteration failed: {e}")
             try:
-                jpeg = await capture_screenshot(debug_url)
-                if jpeg:
-                    await self._upload_snapshot(jpeg)
-            except Exception as e:
-                log.debug(f"cdp snapshot iteration failed: {e}")
-            await asyncio.sleep(interval)
+                await asyncio.wait_for(self._snapshot_changed.wait(),
+                                       timeout=self.snapshot_interval or None)
+            except asyncio.TimeoutError:
+                pass
+
+    async def _reload_kiosk(self):
+        """Reload the kiosk page (settings page → "Reload the hub screen")."""
+        from .cdp_snapshot import reload_page
+        debug_url = os.environ.get("CHROMIUM_DEBUG_URL", "").strip()
+        if not debug_url:
+            log.warning("kiosk reload: CHROMIUM_DEBUG_URL not set")
+            return
+        ok = await reload_page(debug_url)
+        log.info(f"kiosk reload: {'done' if ok else 'failed'}")
 
     @staticmethod
     @web.middleware

@@ -35,7 +35,7 @@ def phone_allowed(headers, query) -> bool:
 @router.websocket("/ws/phone")
 async def ws_phone(websocket: WebSocket):
     from .main import _get_state
-    from .phone import PhoneCall, phone_settings, run_private_turn, silero_prob
+    from .phone import PhoneCall, phone_settings, phone_voice, run_private_turn, silero_prob
     state = _get_state(websocket.app)
     if not phone_allowed(websocket.headers, websocket.query_params):
         await websocket.close(code=1008)
@@ -64,7 +64,7 @@ async def ws_phone(websocket: WebSocket):
 
     async def synthesize(text: str, origin: str):
         try:
-            return await tts.synthesize(text, voice=os.environ.get("PAL_PHONE_VOICE") or None)
+            return await tts.synthesize(text, voice=phone_voice(state) or None)
         except Exception:
             log.warning("[phone] TTS failed", exc_info=True)
             return None
@@ -103,7 +103,8 @@ async def ws_phone(websocket: WebSocket):
 
     call = PhoneCall(send_text=send_text, send_bytes=send_bytes, receive=receive,
                      transcribe=transcribe, run_turn=run_turn, synthesize=synthesize,
-                     speech_prob=prob, caller=caller, **phone_settings())
+                     speech_prob=prob, caller=caller,
+                     **phone_settings(getattr(state, "runtime_config", None)))
     try:
         await call.run()
     except Exception:

@@ -50,6 +50,8 @@ class AudioPipeline:
         self._ai_speaking = False
         self._ai_speaking_since: float = 0.0
         self._ai_speaking_timeout = 30.0  # safety: auto-clear after 30s
+        # End-of-speech pause (settings page: end_of_speech_s).
+        self.silence_threshold = SILENCE_THRESHOLD
 
         # Audio buffer for current speech segment
         self._audio_buffer = bytearray()
@@ -344,7 +346,7 @@ class AudioPipeline:
                     self._silence_start = now
                     buf_duration = len(self._audio_buffer) / (self.sample_rate * 2)  # 16-bit = 2 bytes/sample
                     log.info(f"Speech ended, buffer={buf_duration:.1f}s, waiting for silence threshold")
-                elif now - self._silence_start >= SILENCE_THRESHOLD:
+                elif now - self._silence_start >= self.silence_threshold:
                     # Enough silence — finalize transcription
                     self._speech_active = False
                     buf_bytes = len(self._audio_buffer)

@@ -88,6 +88,14 @@ async def audio_endpoint(websocket: WebSocket):
     except Exception as e:
         log.warning(f"Could not push orb to RPi: {e}")
 
+    # Kiosk settings from the settings page (screen snapshot interval).
+    if state.runtime_config is not None:
+        try:
+            from .settings import kiosk_message
+            await websocket.send_json(kiosk_message(state.runtime_config))
+        except Exception as e:
+            log.warning(f"Could not push kiosk settings to RPi: {e}")
+
     # Replay the current weather (unlike theme, the kiosk has no localStorage
     # copy — it relies entirely on the server push).
     if state.current_weather:

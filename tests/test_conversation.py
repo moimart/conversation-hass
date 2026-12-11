@@ -47,6 +47,7 @@ class TestWakeWordDetection:
     async def test_wake_word_no_callback_if_in_followup(self, conversation):
         conversation.on_wake_word = AsyncMock()
         conversation._awaiting_followup = True  # LLM asked a question
+        conversation._followup_since = time.monotonic()
         await conversation.process_text("hey homie do something")
         # In follow-up, text is accumulated directly — no wake word trigger
         conversation.on_wake_word.assert_not_awaited()
@@ -95,6 +96,7 @@ class TestConversationState:
     @pytest.mark.asyncio
     async def test_followup_when_question(self, conversation):
         conversation._awaiting_followup = True
+        conversation._followup_since = time.monotonic()
         assert conversation.in_conversation is True
 
     @pytest.mark.asyncio
@@ -106,6 +108,7 @@ class TestConversationState:
     async def test_followup_accumulates_without_wake_word(self, conversation):
         # LLM asked a question — follow-up active
         conversation._awaiting_followup = True
+        conversation._followup_since = time.monotonic()
         await conversation.process_text("also dim the lights")
         assert conversation._command_buffer == ["also dim the lights"]
 

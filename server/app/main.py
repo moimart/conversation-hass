@@ -653,10 +653,7 @@ async def lifespan(app: FastAPI):
     state.theme_night = cfg.get("theme_night", "dark")
     state.auto_theme = bool(cfg.get("auto_theme", True))
     state.current_theme = state.theme_night  # start safe (dark)
-    state.sendspin_player_entity = os.environ.get("SENDSPIN_PLAYER_ENTITY", "").strip()
-    state.sendspin_pause_during_tts = (
-        os.environ.get("SENDSPIN_PAUSE_DURING_TTS", "false").lower() in ("true", "1", "yes")
-    )
+    # sendspin_player_entity / _pause_during_tts: settings.apply_all below.
     state.wake_chime = _generate_chime()
     log.info(f"Wake chime generated ({len(state.wake_chime)} bytes)")
 
@@ -733,12 +730,11 @@ async def lifespan(app: FastAPI):
     await state.pipeline.initialize()
 
     # Conversation manager
-    system_prompt = ""
-    prompt_file = os.environ.get("SYSTEM_PROMPT_FILE", "/app/system_prompt.txt")
-    if os.path.isfile(prompt_file):
-        with open(prompt_file, "r") as f:
-            system_prompt = f.read().strip()
-        log.info(f"Loaded system prompt from {prompt_file} ({len(system_prompt)} chars)")
+    from .settings import load_persona as _load_persona
+    system_prompt, _persona_edited = _load_persona(state)
+    if system_prompt:
+        log.info(f"Loaded {'edited' if _persona_edited else 'original'} persona "
+                 f"({len(system_prompt)} chars)")
     else:
         log.info("No system prompt file found, using default")
     state.conversation = ConversationManager(
@@ -772,6 +768,10 @@ async def lifespan(app: FastAPI):
     state.conversation.turn_cloud_resolver = lambda tok: _round_cloud(state, tok)
     from .round_cloud import cloud_any as _cloud_any
     state.conversation.cloud_any_resolver = lambda: _cloud_any(state)
+
+    # Settings-page values (end of speech, follow-up, reply length, music pause).
+    from .settings import apply_all as _apply_settings
+    _apply_settings(state)
 
     # Apply tts_voice from runtime config (overrides whatever the engine
     # was initialized with from env).

@@ -68,6 +68,17 @@ DEFAULT_KEYS: dict[str, tuple[str, Any]] = {
     # (on by default) toggles it. Unit follows HA (read off the entity).
     "weather_entity":            ("WEATHER_ENTITY", ""),
     "weather_enabled":           ("WEATHER_ENABLED", True),
+    # Settings page only (/agent → settings.py); not mirrored to HA.
+    "end_of_speech_s":           ("END_OF_SPEECH_S", 1.5),
+    "followup_window_s":         ("FOLLOWUP_WINDOW_S", 30),
+    "reply_length":              ("REPLY_LENGTH", "normal"),
+    "phone_greeting":            ("PAL_PHONE_GREETING", "How can I help you?"),
+    "phone_barge_in":            ("PAL_PHONE_BARGE_IN", True),
+    "phone_idle_s":              ("PAL_PHONE_IDLE_S", 120),
+    "phone_voice":               ("PAL_PHONE_VOICE", ""),
+    "kiosk_snapshot_s":          ("SNAPSHOT_INTERVAL_S", 60),
+    "sendspin_pause_during_tts": ("SENDSPIN_PAUSE_DURING_TTS", False),
+    "sendspin_player_entity":    ("SENDSPIN_PLAYER_ENTITY", ""),
 }
 
 
@@ -78,6 +89,12 @@ def _coerce_default(env_var: str, fallback: Any) -> Any:
         return fallback
     if isinstance(fallback, bool):
         return raw.strip().lower() in ("true", "1", "yes", "on")
+    if isinstance(fallback, float):
+        try:
+            return float(raw.strip())
+        except ValueError:
+            log.warning(f"{env_var}={raw!r} is not a number, using fallback {fallback!r}")
+            return fallback
     if isinstance(fallback, int):
         try:
             return int(raw.strip())

@@ -19,6 +19,16 @@ route needs a token.
     PUT    /api/agent/servers/{name}          (same body; empty header value = keep the stored one)
     DELETE /api/agent/servers/{name}
     POST   /api/agent/servers/test            {url, transport, headers[, name]}
+
+The same page carries PAL's other settings that HA and the apps don't show
+(settings.py): listening & replies, persona, phone calls, kiosk.
+
+    GET    /settings                          (same page)
+    GET    /api/settings                      {schema, values, voices, phone, persona}
+    PUT    /api/settings                      {key: value, ...}  all-or-nothing
+    PUT    /api/settings/persona              {text}
+    DELETE /api/settings/persona              back to the original
+    POST   /api/settings/kiosk/reload         reload the hub screen
 """
 from __future__ import annotations
 
@@ -77,6 +87,7 @@ def _theme(state, request: Request) -> str:
 
 
 @router.get("/agent")
+@router.get("/settings")
 async def agent_page(request: Request):
     state = _authorize(request)
     if isinstance(state, Response):
@@ -237,3 +248,77 @@ async def test_server(request: Request):
     except ha.ServerError as e:
         return _err(400, str(e))
     return await ha.probe_mcp(url, transport, headers)
+
+
+# --- PAL settings (settings.py) ----------------------------------------------
+
+def _settings_payload(state) -> dict:
+    from . import settings as st
+    persona, edited = st.load_persona(state)
+    return {
+        "schema": st.schema(),
+        "values": st.values(state.runtime_config),
+        "voices": list(getattr(state, "voice_options", None) or []),
+        "phone": {"line_password": bool(os.environ.get("PAL_PHONE_KEY", "").strip())},
+        "persona": {"text": persona, "edited": edited, "max": st.PERSONA_MAX},
+        "kiosk": {"connected": getattr(state, "audio_websocket", None) is not None},
+    }
+
+
+@router.get("/api/settings")
+async def get_settings(request: Request):
+    state = _authorize(request)
+    if isinstance(state, Response):
+        return state
+    if state.runtime_config is None:
+        return _err(503, "settings are not available yet")
+    return _settings_payload(state)
+
+
+@router.put("/api/settings")
+async def put_settings(request: Request):
+    from . import settings as st
+    state = _authorize(request)
+    if isinstance(state, Response):
+        return state
+    if state.runtime_config is None:
+        return _err(503, "settings are not available yet")
+    try:
+        values = await st.update(state, await _body(request))
+    except (st.SettingError, ha.ServerError) as e:
+        return _err(400, str(e))
+    return {"values": values}
+
+
+@router.put("/api/settings/persona")
+async def put_persona(request: Request):
+    from . import settings as st
+    state = _authorize(request)
+    if isinstance(state, Response):
+        return state
+    try:
+        text = st.save_persona(state, (await _body(request)).get("text"))
+    except (st.SettingError, ha.ServerError) as e:
+        return _err(400, str(e))
+    return {"text": text, "edited": True}
+
+
+@router.delete("/api/settings/persona")
+async def delete_persona(request: Request):
+    from . import settings as st
+    state = _authorize(request)
+    if isinstance(state, Response):
+        return state
+    return {"text": st.reset_persona(state), "edited": False}
+
+
+@router.post("/api/settings/kiosk/reload")
+async def reload_kiosk(request: Request):
+    from .main import _push_to_rpi
+    state = _authorize(request)
+    if isinstance(state, Response):
+        return state
+    if not await _push_to_rpi(state, {"type": "kiosk_reload"}):
+        return _err(503, "the hub screen isn't connected")
+    log.info("settings: hub screen reload requested")
+    return {"ok": True}

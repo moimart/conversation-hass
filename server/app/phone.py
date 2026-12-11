@@ -430,13 +430,28 @@ class PhoneCall:
 
 # ---- PAL glue ------------------------------------------------------------------
 
-def phone_settings() -> dict:
+def phone_settings(cfg=None) -> dict:
+    """PhoneCall keyword arguments: the live settings (settings page) when a
+    runtime config is given, else the PAL_PHONE_* environment."""
+    if cfg is not None:
+        return {
+            "greeting": str(cfg.get("phone_greeting", "How can I help you?") or ""),
+            "barge_in": bool(cfg.get("phone_barge_in", True)),
+            "idle_timeout_s": float(cfg.get("phone_idle_s", 120) or 120),
+        }
     env = os.environ
     return {
         "greeting": env.get("PAL_PHONE_GREETING", "How can I help you?"),
         "barge_in": env.get("PAL_PHONE_BARGE_IN", "1").strip().lower() not in ("0", "false", "no", "off"),
         "idle_timeout_s": float(env.get("PAL_PHONE_IDLE_S", "120") or 120),
     }
+
+
+def phone_voice(state) -> str:
+    cfg = getattr(state, "runtime_config", None)
+    if cfg is not None:
+        return str(cfg.get("phone_voice", "") or "")
+    return os.environ.get("PAL_PHONE_VOICE", "")
 
 
 async def run_private_turn(state, origin: str, text: str,
@@ -461,6 +476,6 @@ async def run_private_turn(state, origin: str, text: str,
             break
     entry = state.satellite_tts.get(origin) or {}
     audio = entry.get("audio") if entry.get("seq", 0) > before else None
-    if audio is not None and os.environ.get("PAL_PHONE_VOICE"):
+    if audio is not None and phone_voice(state):
         audio = None             # re-synthesized in the phone voice by the caller
     return reply, audio

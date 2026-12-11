@@ -139,6 +139,12 @@ _ALLOWLIST = [
     ("POST",   r"^/api/agent/servers(/test)?$",         True,  False),
     ("PUT",    r"^/api/agent/servers/[a-z0-9_-]{1,32}$", True, False),
     ("DELETE", r"^/api/agent/servers/[a-z0-9_-]{1,32}$", True, False),
+    # PAL settings on the same page (settings.py; `agent` scope server-side).
+    ("GET",    r"^/settings$",                          True,  False),
+    ("GET",    r"^/api/settings$",                      True,  False),
+    ("PUT",    r"^/api/settings(/persona)?$",           True,  False),
+    ("DELETE", r"^/api/settings/persona$",              True,  False),
+    ("POST",   r"^/api/settings/kiosk/reload$",         True,  False),
     # Native satellites (PAL Round firmware; `device` scope server-side).
     ("GET",    r"^/api/device/(info|orb|pages)$",       True,  False),
     ("GET",    r"^/api/device/orb/[0-9a-f]{20}\.palm$", True,  False),

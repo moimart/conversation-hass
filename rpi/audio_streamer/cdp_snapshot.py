@@ -81,3 +81,30 @@ async def capture_screenshot(
     except Exception as e:
         log.warning(f"CDP screenshot failed: {e}")
         return None
+
+
+async def reload_page(debug_url: str, *, timeout: float = 5.0) -> bool:
+    """Reload the kiosk page, bypassing the cache. True when Chromium accepted it."""
+    debug_url = debug_url.rstrip("/")
+    try:
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=timeout)
+        ) as session:
+            async with session.get(f"{debug_url}/json") as resp:
+                resp.raise_for_status()
+                targets = await resp.json()
+        page = next((t for t in targets if t.get("type") == "page"), None)
+        ws_url = (page or {}).get("webSocketDebuggerUrl")
+        if not ws_url:
+            log.warning("CDP reload: no page target")
+            return False
+        async with websockets.connect(ws_url) as ws:
+            await ws.send(json.dumps({"id": 1, "method": "Page.reload",
+                                      "params": {"ignoreCache": True}}))
+            while True:
+                msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=timeout))
+                if msg.get("id") == 1:
+                    return "error" not in msg
+    except Exception as e:
+        log.warning(f"CDP reload failed at {debug_url}: {e}")
+        return False
