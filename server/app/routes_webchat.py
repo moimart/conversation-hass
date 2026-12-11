@@ -372,7 +372,7 @@ async def upload_status(uid: str, request: Request):
 async def _answer(state, s, thread: wc.Thread, text: str, attachments: list[dict]) -> None:
     try:
         result = await wc.run_turn(state, s, thread, text, attachments)
-        thread.add("assistant", result["text"], result["media"])
+        thread.add("assistant", result["text"], result["media"], cards=result.get("cards") or [])
     except Exception as e:
         log.error(f"[webchat] turn crashed: {e}", exc_info=True)
         thread.add("assistant", "Something went wrong. Try again.", [])

@@ -108,6 +108,117 @@
     return img;
   }
 
+
+  // ---- entity cards (lights, switches, thermostats, players) ----
+  const HEX = /^#[0-9a-f]{6}$/;
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null && text !== '') e.textContent = text;
+    return e;
+  }
+  function cap(s) { s = String(s || '').replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
+  function deg(v) { return num(v) == null ? '–' : (Math.round(v * 10) / 10) + '°'; }
+  function bar(pct, color) {
+    const b = el('div', 'ec-bar'), f = el('div', 'ec-fill');
+    f.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    if (color && HEX.test(color)) f.style.background = color;
+    b.appendChild(f);
+    return b;
+  }
+  const ICONS = {
+    light: 'M9 21h6v-1H9v1zm3-19a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2z',
+    switch: 'M17 7H7a5 5 0 0 0 0 10h10a5 5 0 0 0 0-10zm0 8a3 3 0 1 1 0-6 3 3 0 0 1 0 6z',
+    climate: 'M15 13V5a3 3 0 0 0-6 0v8a5 5 0 1 0 6 0zm-3-9a1 1 0 0 1 1 1v3h-2V5a1 1 0 0 1 1-1z',
+    media_player: 'M12 3v10.6A4 4 0 1 0 14 17V7h4V3h-6z',
+  };
+  function icon(domain) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 24 24');
+    const p = document.createElementNS(ns, 'path'); p.setAttribute('d', ICONS[domain] || ICONS.switch);
+    svg.appendChild(p);
+    return svg;
+  }
+  function cardEl(c) {
+    const card = el('div', 'ec ec-' + c.domain);
+    const head = el('div', 'ec-head');
+    const badge = el('div', 'ec-icon');
+    const info = el('div', 'ec-info');
+    info.appendChild(el('div', 'ec-name', c.name));
+    const sub = el('div', 'ec-sub');
+    info.appendChild(sub);
+    head.append(badge, info);
+    card.appendChild(head);
+    if (!c.available) { badge.appendChild(icon(c.domain)); sub.textContent = 'Unavailable'; card.classList.add('off'); return card; }
+
+    if (c.domain === 'light' || c.domain === 'switch') {
+      badge.appendChild(icon(c.domain));
+      card.classList.toggle('off', !c.on);
+      const pill = el('div', 'ec-pill' + (c.on ? ' on' : ''));
+      pill.appendChild(el('span'));
+      head.appendChild(pill);
+      if (c.domain === 'light' && c.on) {
+        const color = HEX.test(c.color || '') ? c.color : '#ffd6a0';
+        const pct = num(c.brightness);
+        badge.style.color = color;
+        badge.style.background = color + '2e';
+        badge.style.boxShadow = '0 0 ' + Math.round(6 + (pct == null ? 60 : pct) * 0.22) + 'px ' + color + '88';
+        sub.textContent = (pct != null ? pct + '%' : 'On') + (c.kelvin ? ' · ' + c.kelvin + ' K' : '');
+        if (pct != null) card.appendChild(bar(pct, color));
+      } else {
+        sub.textContent = c.on ? 'On' : 'Off';
+      }
+    } else if (c.domain === 'climate') {
+      badge.appendChild(icon('climate'));
+      const act = String(c.action || '');
+      card.classList.add('act-' + (/heat/.test(act) ? 'heat' : /cool/.test(act) ? 'cool' : act === 'off' || c.mode === 'off' ? 'off' : 'idle'));
+      sub.textContent = cap(c.mode) + (act && act !== c.mode ? ' · ' + cap(act) : '') + (c.preset ? ' · ' + cap(c.preset) : '');
+      const temps = el('div', 'ec-temps');
+      const now = el('div', 'ec-now', deg(c.current));
+      temps.appendChild(now);
+      const tgt = num(c.target) != null ? deg(c.target)
+        : (num(c.target_low) != null || num(c.target_high) != null) ? deg(c.target_low) + ' – ' + deg(c.target_high) : '';
+      if (tgt) {
+        const t = el('div', 'ec-target');
+        t.append(el('span', 'ec-label', 'Set to'), el('span', '', tgt));
+        temps.appendChild(t);
+      }
+      if (num(c.humidity) != null) {
+        const h = el('div', 'ec-target');
+        h.append(el('span', 'ec-label', 'Humidity'), el('span', '', c.humidity + '%'));
+        temps.appendChild(h);
+      }
+      card.appendChild(temps);
+      const lo = num(c.min), hi = num(c.max), cur = num(c.current);
+      if (lo != null && hi != null && hi > lo && cur != null) card.appendChild(bar((cur - lo) / (hi - lo) * 100));
+    } else if (c.domain === 'media_player') {
+      if (c.art) {
+        const img = document.createElement('img');
+        img.src = 'media/' + encodeURIComponent(c.art); img.alt = '';
+        img.addEventListener('load', keepPinned);
+        badge.classList.add('art'); badge.appendChild(img);
+      } else badge.appendChild(icon('media_player'));
+      const playing = c.state === 'playing';
+      card.classList.toggle('off', !playing && c.state !== 'paused');
+      sub.textContent = cap(c.state) + (c.app ? ' · ' + c.app : c.source ? ' · ' + c.source : '');
+      if (c.title) {
+        const now = el('div', 'ec-track');
+        now.appendChild(el('div', 'ec-title', c.title));
+        const by = [c.artist, c.album].filter(Boolean).join(' — ');
+        if (by) now.appendChild(el('div', 'ec-by', by));
+        card.appendChild(now);
+      }
+      if (num(c.volume) != null) {
+        const v = el('div', 'ec-vol');
+        v.appendChild(el('span', 'ec-label', c.muted ? 'Muted' : 'Volume ' + c.volume + '%'));
+        v.appendChild(bar(c.muted ? 0 : c.volume));
+        card.appendChild(v);
+      }
+    }
+    return card;
+  }
+
   function render(m) {
     const box = $('messages');
     box.querySelector('.empty-hint')?.remove();
@@ -118,6 +229,12 @@
       media.className = 'media';
       m.media.forEach((x) => media.appendChild(mediaEl(x)));
       wrap.appendChild(media);
+    }
+    if (m.cards && m.cards.length) {
+      const cards = document.createElement('div');
+      cards.className = 'cards';
+      m.cards.forEach((c) => { try { cards.appendChild(cardEl(c)); } catch (e) { /* skip a bad card */ } });
+      wrap.appendChild(cards);
     }
     if (m.text) {
       const b = document.createElement('div');

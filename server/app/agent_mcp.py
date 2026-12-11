@@ -71,6 +71,12 @@ def build_server(state):
             if text is not None:
                 return [types.TextContent(type="text", text=text)]
         result = await conv.mcp.call_tool(name, arguments or {})
+        sink = getattr(state, "webchat_sink", None)
+        if sink is not None:
+            try:
+                sink.note_tool(name, arguments or {}, result if isinstance(result, str) else str(result))
+            except Exception as e:
+                log.debug(f"[agent-mcp] entity note failed: {e}")
         return [types.TextContent(type="text", text=result if isinstance(result, str) else str(result))]
 
     return server

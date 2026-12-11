@@ -535,6 +535,19 @@ class MediaSink:
         self.thread = thread
         self.media: list[dict] = []
         self.tasks: list[asyncio.Task] = []
+        from .webchat_cards import Tracker
+        self.entities = Tracker()      # lights / switches / thermostats / players touched
+
+    def note_tool(self, name: str, arguments, result) -> None:
+        self.entities.note(name, arguments, result)
+
+    async def cards(self, reply: str) -> list[dict]:
+        from .webchat_cards import collect
+        try:
+            return await collect(self.entities, reply, self.thread.dir, self._name)
+        except Exception as e:
+            log.warning(f"[webchat] entity cards failed: {e}")
+            return []
 
     def _name(self, ext: str) -> str:
         return f"out-{secrets.token_hex(6)}.{ext}"
@@ -738,13 +751,14 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
         finally:
             state.webchat_sink = None
         media = await sink.finish()
+        cards = await sink.cards(reply)
     logger = getattr(state, "conversation_event_logger", None)
     if logger is not None:
         try:
             await logger("assistant", reply, source="Web chat")
         except Exception:
             pass
-    return {"text": reply, "media": media}
+    return {"text": reply, "media": media, "cards": cards}
 
 
 def webchat_enabled(state) -> bool:
