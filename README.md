@@ -247,7 +247,7 @@ exten => 725,1,Dial(WebSocket/pal/c(slin16)f(json)v(caller=${URIENCODE(${CALLERI
 
 | Variable              | Default                            | Description                                                   |
 |-----------------------|------------------------------------|---------------------------------------------------------------|
-| `PAL_PHONE_GREETING`  | `Hi, this is PAL. How can I help?` | Said when PAL picks up (empty = no greeting)                  |
+| `PAL_PHONE_GREETING`  | `How can I help you?` | Said when PAL picks up (empty = no greeting)                  |
 | `PAL_PHONE_BARGE_IN`  | `1`                                | Talking over PAL stops it (`0` if the line's echo cuts it off) |
 | `PAL_PHONE_IDLE_S`    | `120`                              | Hang up after this many seconds of nobody talking             |
 | `PAL_PHONE_VOICE`     | *(hub voice)*                      | A different TTS voice for calls                               |

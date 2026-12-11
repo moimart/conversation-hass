@@ -338,3 +338,32 @@ def test_endpointer_flush():
     assert ep.speaking and ep.flush() and not ep.speaking
     ep.feed(loud(4))
     assert ep.flush() is None                          # too short
+
+
+def test_default_greeting_asks_how_to_help(monkeypatch):
+    monkeypatch.delenv("PAL_PHONE_GREETING", raising=False)
+    assert phone.phone_settings()["greeting"] == "How can I help you?"
+    monkeypatch.setenv("PAL_PHONE_GREETING", "")
+    assert phone.phone_settings()["greeting"] == ""     # empty = no greeting
+
+
+@pytest.mark.asyncio
+async def test_greeting_is_spoken_before_the_caller_says_anything():
+    line = FakeLine()
+    spoken = []
+    call, turns = make_call(line, greeting="How can I help you?")
+    real = call._synthesize
+
+    async def synth(text, origin):
+        spoken.append(text)
+        return await real(text, origin)
+    call._synthesize = synth
+    task = asyncio.create_task(call.run())
+    await line.inbox.put(("text", json.dumps({
+        "event": "MEDIA_START", "channel_id": "c1", "format": "slin16",
+        "optimal_frame_size": 640})))
+    await _settle(call, lambda: line.audio)
+    assert spoken == ["How can I help you?"]
+    assert turns == []                                  # nobody spoke yet
+    await call.hangup()
+    await asyncio.wait_for(task, 3)

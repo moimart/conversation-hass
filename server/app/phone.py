@@ -204,7 +204,7 @@ class PhoneCall:
                  synthesize: Callable[[str, str], Awaitable[bytes | None]],
                  speech_prob: Callable[[bytes], float],
                  caller: str | None = None,
-                 greeting: str = "Hi, this is PAL. How can I help?",
+                 greeting: str = "How can I help you?",
                  barge_in: bool = True, idle_timeout_s: float = 120.0,
                  max_call_s: float = 1800.0):
         self._send_text = send_text
@@ -358,6 +358,7 @@ class PhoneCall:
             log.info(f"[phone] call from {self.origin} ({self.channel_id}, "
                      f"{fmt}, frame {self.frame_size})")
             if self.greeting:
+                log.info(f"[phone] {self.origin} greeting: {self.greeting!r}")
                 await self.say(self.greeting)
         elif event == "MEDIA_XOFF":
             self._xoff.clear()
@@ -432,7 +433,7 @@ class PhoneCall:
 def phone_settings() -> dict:
     env = os.environ
     return {
-        "greeting": env.get("PAL_PHONE_GREETING", "Hi, this is PAL. How can I help?"),
+        "greeting": env.get("PAL_PHONE_GREETING", "How can I help you?"),
         "barge_in": env.get("PAL_PHONE_BARGE_IN", "1").strip().lower() not in ("0", "false", "no", "off"),
         "idle_timeout_s": float(env.get("PAL_PHONE_IDLE_S", "120") or 120),
     }
