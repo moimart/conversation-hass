@@ -566,3 +566,60 @@ def test_theme_setting_and_route(tmp_path, app):
     assert "--bg: #d6c69e;" in r.text and r.headers["x-content-type-options"] == "nosniff"
     page = app.client.get("/webchat/").text
     assert page.index("chat.css") < page.index("theme.css")    # the theme overrides the defaults
+
+
+# ---- the model must not fake "on screen" ---------------------------------------------------
+
+def test_web_intents():
+    assert wc.web_intent("show me my voice notes")[0] == "show_notes"
+    assert wc.web_intent("show me the last 10 entries of the activity log here")[0] == "show_conversation_log"
+    assert wc.web_intent("what's on my calendar this week")[0] == "show_calendar"
+    assert wc.web_intent("how warm is it outside") is None
+    assert "Never say something is on a screen" in wc.web_hint_note("show_notes")
+
+
+def test_old_screen_claims_leave_the_history():
+    history = [
+        {"seq": 1, "role": "user", "text": "show me the log", "media": []},
+        {"seq": 2, "role": "assistant", "text": "The conversation log is now displayed on screen.", "media": []},
+        {"seq": 3, "role": "user", "text": "thanks", "media": []},
+        {"seq": 4, "role": "assistant", "text": "You're welcome.", "media": []},
+        {"seq": 5, "role": "assistant", "text": "The backyard camera is on screen.",
+         "media": [{"kind": "image", "name": "out-0123456789ab.jpg"}]},
+    ]
+    msgs = wc._model_messages(history, [{"type": "text", "text": "hi"}])
+    texts = [m["content"] for m in msgs[:-1]]
+    assert "The conversation log is now displayed on screen." not in texts
+    assert "You're welcome." in texts and any("backyard" in t for t in texts)   # real media stays
+
+
+def test_guard_answers_when_the_model_skips_the_tool(signed_in):
+    app = signed_in
+    calls = []
+
+    class Tools:
+        def called_since(self, name, t0):
+            return False
+
+        async def call_tool(self, name, args):
+            calls.append(name)
+            assert app.state.webchat_sink is not None            # runs as a web-chat call
+            return "2 voice note(s), newest first:\n#2 [2026-12-11 12:00, Fold] buy milk\n(Give these to the user in the chat.)"
+    app.state.local_tools = Tools()
+
+    async def lazy(messages, model, session_key=""):
+        assert "call the show_notes tool now" in messages[-1]["content"][0]["text"]
+        return SimpleNamespace(text="The voice notes are displayed on screen.", elapsed_s=0.1, usage={})
+    app.state.conversation.hermes.chat = lazy
+    c = app.client
+    c.post("/webchat/api/send", json={"text": "show me my voice notes"}, headers=H)
+    import time
+    for _ in range(200):
+        d = c.get("/webchat/api/thread?after=0").json()
+        if len(d["messages"]) == 2 and not d["busy"]:
+            break
+        time.sleep(0.05)
+    reply = d["messages"][1]["text"]
+    assert calls == ["show_notes"]
+    assert reply.startswith("2 voice note(s)") and "buy milk" in reply
+    assert "screen" not in reply and "Give these" not in reply

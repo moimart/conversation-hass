@@ -582,12 +582,50 @@ class MediaSink:
 
 # ---- the turn ---------------------------------------------------------------------------
 
+_SCREEN_CLAIM = re.compile(r"\b(on (the )?(screen|orb|hub|kiosk)|(is|are) (now )?(displayed|shown|up)\b)", re.I)
+
+# Web-only wording on top of the voice hints (conversation._INTENT_HINTS).
+_WEB_HINTS = [
+    (re.compile(r"\b(show|open|display|bring up|pull up|see|list|give)\b.{0,40}\bactivity (log|history)\b", re.I),
+     "show_conversation_log"),
+    (re.compile(r"\b(show|open|display|bring up|pull up|see|list|what'?s (on|in))\b.{0,30}\b(my |the )?calendar\b", re.I),
+     "show_calendar"),
+]
+
+
+def web_intent(text: str):
+    """(tool, guard_args or None) for a request that maps to a screen tool."""
+    from .conversation import _match_intent_hint
+    hint = _match_intent_hint(text or "")
+    if hint is not None:
+        return hint.tool, hint.guard_args
+    for rx, tool in _WEB_HINTS:
+        if rx.search(text or ""):
+            return tool, {}
+    return None
+
+
+def web_hint_note(tool: str) -> str:
+    return (f"[system note for the assistant: call the {tool} tool now. In this web chat it "
+            "returns the content instead of opening anything on a screen; put that content "
+            "in your reply. Never say something is on a screen.]")
+
+
+def _clean_tool_text(text: str) -> str:
+    """A tool's web-chat answer as a reply: drop its notes to the model."""
+    lines = [ln for ln in (text or "").splitlines()
+             if not re.match(r"^\((Give|list) (these|them)", ln.strip(), re.I)]
+    return "\n".join(lines).strip()
+
+
 def _model_messages(history: list[dict], user_parts: list[dict]) -> list[dict]:
     """Earlier messages (text only; their media become a short note) + this turn."""
     out = []
     for m in history[-HISTORY_TURNS * 2:]:
         if m.get("role") not in ("user", "assistant") or m.get("pending"):
             continue
+        if m["role"] == "assistant" and _SCREEN_CLAIM.search(m.get("text") or "") and not m.get("media"):
+            continue      # an old "…is on screen" reply would teach the model to say it again
         text = m.get("text") or ""
         media = m.get("media") or []
         if media:
@@ -654,9 +692,14 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
                                                   f"{len(a.get('frames', []))} frames follow]"})
             for fr in a.get("frames", []):
                 parts.append({"type": "image_url", "image_url": {"url": data_url(os.path.join(thread.dir, fr))}})
+    intent = web_intent(text)
+    if intent is not None:
+        parts[0] = {"type": "text", "text": f"{parts[0]['text']}\n\n{web_hint_note(intent[0])}"}
+    tools = getattr(state, "local_tools", None)
     async with state.webchat.turn_lock:
         sink = MediaSink(thread)
         state.webchat_sink = sink
+        t0 = time.monotonic()
         try:
             sys_prompt = await system_prompt(state, text)
             messages = [{"role": "system", "content": sys_prompt}] + _model_messages(thread.messages[:-1], parts)
@@ -671,6 +714,14 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
                 except Exception as e:
                     log.error(f"[webchat] turn failed on {model}: {e}")
                     reply = "Something went wrong reaching PAL's agent. Try again in a moment."
+            # Guard (as on voice): the request maps to a tool the model didn't
+            # call — call it here (its web-chat version) and answer with that.
+            if (intent is not None and intent[1] is not None and tools is not None
+                    and client is not None and not tools.called_since(intent[0], t0)):
+                log.info(f"[webchat] {intent[0]} wasn't called; calling it directly")
+                result = _clean_tool_text(await tools.call_tool(intent[0], intent[1]))
+                if result:
+                    reply = result
         finally:
             state.webchat_sink = None
         media = await sink.finish()
