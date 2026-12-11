@@ -91,10 +91,12 @@
       const v = document.createElement('video');
       v.controls = true; v.playsInline = true; v.preload = 'metadata'; v.src = src;
       if (m.poster) v.poster = 'media/' + encodeURIComponent(m.poster);
+      v.addEventListener('loadedmetadata', keepPinned);
       return v;
     }
     const img = document.createElement('img');
-    img.src = src; img.loading = 'lazy'; img.alt = m.label || 'image';
+    img.src = src; img.alt = m.label || 'image';
+    img.addEventListener('load', keepPinned);
     img.addEventListener('click', () => { $('viewer').querySelector('img').src = src; $('viewer').classList.remove('hidden'); });
     return img;
   }
@@ -124,7 +126,15 @@
     lastSeq = Math.max(lastSeq, m.seq);
   }
 
-  function scrollDown() { const b = $('messages'); b.scrollTop = b.scrollHeight; }
+  // Stay pinned to the newest message while the reader is at the bottom, also
+  // when images and videos finish loading after the text.
+  let stick = true;
+  function scrollDown() { const b = $('messages'); b.scrollTop = b.scrollHeight; stick = true; }
+  $('messages').addEventListener('scroll', () => {
+    const b = $('messages');
+    stick = b.scrollHeight - b.scrollTop - b.clientHeight < 80;
+  });
+  const keepPinned = () => { if (stick) scrollDown(); };
 
   function emptyHint() {
     const box = $('messages');
