@@ -23,6 +23,7 @@
 - 🖼️ **Photo frame mode** — ambient full-screen image from a configurable HA `image.*` entity, white drop-shadow clock + Ken-Burns zoom, auto-crossfades when HA rotates the photo, dismisses on any hub action; **optional auto-activate after N minutes of inactivity**
 - 💤 **Display power (DPMS)** — actually powers the panel off (not just a black overlay), with optional idle auto-blank; wakes automatically on the next wake word / PTT / TTS / takeover. Same code path on RPi (Wayland) and x86 (Wayland or X11).
 - 🎯 **Wake word** *or* **Push-to-Talk** — your choice per situation (PTT triggerable from HA, an HTTP call, a WebSocket, or the desktop popup app)
+- 💬 **Web chat from any browser** — the whole of PAL in a chat page, reachable from anywhere and signed in by scanning a QR code with the app. Photos and videos go both ways, and live cards show the lights, thermostats, players and switches a reply touched. See [Web chat](#web-chat).
 - 📱 **Companion app (iOS + Android)** — pair a phone as a **satellite**: talk to PAL by text or tap-to-talk voice (on-device speech, with an automatic server-side STT fallback for devices whose recognizer PAL can't use) and hear replies in PAL's own server voice, while household broadcasts (spoken announcements, theme changes, live cameras/RTSP) get pushed to your screen — all sharing the hub's conversation, history, and memory. Each satellite can override its own theme and photo-frame display locally. Capacitor app that reuses the hub display verbatim. See [`mobile/`](./mobile/README.md).
 - 🎵 **Multi-room audio** via an optional Music-Assistant Sendspin sidecar with PulseAudio role-ducking
 - 🔌 **Speaks every protocol your house already speaks** — REST, MQTT, WebSocket — and HA auto-discovers it as a single device with sensors, switches, selects, text inputs, and buttons
@@ -67,9 +68,80 @@ Seventeen built-in themes, switchable from the hub's picker, the LLM (`ui_set_th
 | **Verbatim announcement**         | `POST /api/speak` (or `text.<id>_speak`, or MQTT `hal/<id>/speak`) — PAL says the exact words you wrote, no LLM in the loop. |
 | **Companion app (satellite)**     | Pair an iOS/Android phone. Text or PTT voice runs in the shared conversation, but that turn's transcript, orb, reply, and voice route **only to your phone** — plus it receives household broadcasts. See [`mobile/`](./mobile/README.md). |
 | **Watch (wrist PTT)**             | Apple Watch or Pixel Watch: tap the orb, dictate, and PAL's reply lands back on your wrist — standalone via the gateway, least-privilege `watch`-scope token, hub stays quiet. Timer haptics + quick-launch (Tile / complication). See [`mobile/`](./mobile/README.md#watch-apps). |
+| **Web chat (any browser)**       | A chat page at `https://<gateway>/chat/`, signed in by scanning a QR code with the app. Send photos and videos, get camera clips and images back, and see live cards for the devices a reply touched. See [Web chat](#web-chat). |
 | **Local or cloud, by voice**      | Start with *"cloud, …"* / *"ask the cloud …"* (or end with *"…, ask the cloud"*) for one cloud answer; *"local, …"* forces the local model. *"Switch to the cloud"* / *"switch to local"* sets it for that device until 5 quiet minutes. See [the agent](#the-agent-local-or-cloud). |
 | **Follow-up window**              | After a turn ends, you have ~10 s to reply without repeating the wake word.                                                          |
 | **Always-on mode**                | Set `WAKE_WORD=` (empty) to process every transcribed line through the LLM.                                                           |
+
+---
+
+## Web chat
+
+<p align="center">
+  <img src="docs/webchat/desktop.jpg" width="820" alt="PAL web chat — replies with live cards for lights (colour and brightness), a thermostat, a music player with artwork and a switch">
+</p>
+
+PAL in any browser, from anywhere: a full chat with the same agent, tools and
+memory as the hub, at `https://<your-gateway>/chat/`. Sign in by scanning a QR
+code with the PAL app, the way WhatsApp Web works. There's no password.
+
+- 💬 **Everything PAL can do**: control the house, ask questions, set timers,
+  take notes, search the web. Each browser has its own conversation thread.
+- 💡 **Live device cards.** When a reply turns on, adjusts or checks a light,
+  switch, thermostat or media player, a card shows its state afterwards:
+  - lights: colour and brightness;
+  - thermostats: current and target temperature, plus heating or cooling;
+  - media players: what's playing, with album artwork and volume;
+  - switches: on or off.
+- 🖼️ **Photos and videos both ways.**
+  - **Sending:** attach a picture or clip and PAL looks at it (videos as a few stills).
+  - **Receiving:** camera snapshots, an 8-second clip of a camera's live stream, generated images and videos land in the chat instead of on the hub's screen.
+- 📜 **Your activity log, notes and calendar** come back as chat answers, not
+  "it's on the screen".
+- 👁️ **A small live orb** in the header: the hub's own orb (your custom one,
+  or the theme's), which listens while you type, thinks while PAL works and
+  speaks when the reply lands.
+- 🎨 **Any PAL theme.** Pick the chat's theme on the settings page, or let it
+  follow the hub.
+
+| Sign in | Dark | Birch | Cyberpunk |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/webchat/sign-in.jpg" width="190" alt="Sign-in page with a QR code and a match code"> | <img src="docs/webchat/phone-dark.jpg" width="190" alt="Web chat on a phone, default theme"> | <img src="docs/webchat/phone-birch.jpg" width="190" alt="Web chat on a phone, Birch theme"> | <img src="docs/webchat/phone-cyberpunk.jpg" width="190" alt="Web chat on a phone, Cyberpunk theme"> |
+
+### Signing in
+
+The page shows a QR code. In the PAL app:
+1. Open Settings → PAL → **Sign in a browser**.
+2. Scan the code.
+3. Check which browser is asking, and allow it.
+
+No phone camera at hand? Open Settings → PAL → *Agent & tools* → *Web chat*. It lists the request next to the short code the browser shows.
+
+A sign-in lasts 24 hours. The settings page lists signed-in browsers and can sign them out. Every new sign-in sends a push notification.
+
+There is no password anyone could guess:
+- the QR holds a one-time 256-bit request id;
+- the browser keeps a separate 256-bit secret;
+- only that browser receives its 256-bit session.
+
+All of these stay 128-bit strong even against a quantum computer (Grover). The server keeps only SHA3-256 hashes of them. The page renders replies as plain text under a strict Content-Security-Policy. See `server/app/webchat.py` for the full security notes.
+
+### Setting it up
+
+Turn it on with the *Web chat* switch on the settings page. On the home
+network it's at `http://<ai-server-ip>:8765/webchat/`. To use it from
+anywhere through the gateway, set in `.env` and recreate `ai-server` and
+`gateway`:
+
+```bash
+PAL_WEBCHAT_PATH=/chat                          # https://<gateway>/chat/
+PAL_WEBCHAT_URL=https://pal.example.com/chat/   # shown on the settings page
+```
+
+Or give it **its own hostname** (a second Cloudflare hostname pointing at the
+gateway) with `PAL_WEBCHAT_HOSTS=palchat.example.com`: nothing but the chat
+exists there, which keeps it apart from PAL's other public pages in the
+browser. Either way the chat's cookies are scoped to where it lives.
 
 ---
 
@@ -285,40 +357,6 @@ The values live in `runtime/config.json`; `END_OF_SPEECH_S`,
 `FOLLOWUP_WINDOW_S`, `REPLY_LENGTH`, `SNAPSHOT_INTERVAL_S`,
 `SENDSPIN_PAUSE_DURING_TTS`, `SENDSPIN_PLAYER_ENTITY` and the `PAL_PHONE_*`
 variables only seed them on first boot.
-
-### Web chat
-
-A chat with PAL in any browser, from anywhere: text plus photos and videos in
-both directions. PAL can see what you attach (videos as a few stills), and
-what it shows (cameras, images, videos) appears in the chat. A web chat can do
-everything PAL can, on its own conversation thread.
-
-**Signing in works like WhatsApp Web.** The page shows a QR code. In the PAL
-app open Settings → PAL → **Sign in a browser**, scan it, check which browser
-is asking, and allow it. No phone camera at hand: Settings → PAL → *Agent &
-tools* → *Web chat* lists the request with the short code the browser shows.
-A sign-in lasts 24 hours. The settings page lists signed-in browsers and signs
-them out, and every new sign-in sends a push notification.
-
-There is no password anyone could guess: the QR holds a one-time 256-bit
-request id, the browser keeps a separate 256-bit secret, and only that browser
-receives its 256-bit session. See `server/app/webchat.py` for the full
-security notes.
-
-Turn it on with the *Web chat* switch on the settings page. On the home
-network it's at `http://<ai-server-ip>:8765/webchat/`. To use it from
-anywhere through the gateway, set in `.env` and recreate `ai-server` and
-`gateway`:
-
-```bash
-PAL_WEBCHAT_PATH=/chat                          # https://<gateway>/chat/
-PAL_WEBCHAT_URL=https://pal.example.com/chat/   # shown on the settings page
-```
-
-Or give it **its own hostname** (a second Cloudflare hostname pointing at the
-gateway) with `PAL_WEBCHAT_HOSTS=palchat.example.com`: nothing but the chat
-exists there, which keeps it apart from PAL's other public pages in the
-browser. Either way the chat's cookies are scoped to where it lives.
 
 ## Integrations & extension points
 

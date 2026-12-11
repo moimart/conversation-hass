@@ -666,7 +666,8 @@ caller audio ─► Endpointer (Silero VAD, 32 ms windows; 0.7 s of silence, or
 ## Web chat
 
 A browser chat with PAL (`webchat.py`, `routes_webchat.py`, page in
-`webchat_static/`), reachable from the internet on its own gateway hostname.
+`webchat_static/`), reachable from the internet through the gateway: on a path
+(`/chat`) or on its own hostname.
 
 - **Sign-in** (QR, approved by a paired app): the browser asks for a login
   request and gets a QR holding a one-time 256-bit request id, a 6-symbol
@@ -688,6 +689,21 @@ A browser chat with PAL (`webchat.py`, `routes_webchat.py`, page in
   `media._dispatch_show_image` / `_dispatch_play_video` deliver into the chat
   instead of the hub (videos are fetched and re-encoded server-side). Live
   camera streams can't be shown there; the model is told to use snapshots.
+- **Entity cards** (`webchat_cards.py`): `agent_mcp` reports every tool call
+  of a web turn to the sink. Entity ids of the card domains are collected
+  from two places:
+  - the call's arguments (`light`, `switch`, `climate`, `media_player`);
+  - the result, for search results or lists, but only those whose name the reply mentions.
+
+  After the turn, PAL reads their states from Home Assistant's REST API
+  (0.8 s after an action, so devices can report). It turns each state into a
+  card of plain values: the colour is rebuilt from the RGB numbers or the
+  kelvin, and a player's artwork is fetched from HA and re-encoded like any
+  image. Cards are stored on the assistant message (≤ 6), and the page draws
+  them with DOM nodes only.
+- **Header orb**: `GET /webchat/api/orb` lists the hub's orb media (custom
+  orb, else the chat theme's `state_videos`, else a CSS-drawn orb); the page
+  switches listening / processing / speaking from the chat's own activity.
 - **Uploads** are never served back as sent: images are re-encoded by a
   separate Python process (Pillow), videos by ffmpeg (≤ 720 px, ≤ 180 s), each
   under CPU / memory / file-size rlimits and a timeout.
@@ -820,6 +836,7 @@ conversation-hass/
 │       ├── engine_choice.py / routes_agent.py      # spoken local/cloud cues; the /agent settings page (+ agent_page.html)
 │       ├── settings.py                             # settings only on that page: listening, persona, phone, kiosk (applied live)
 │       ├── webchat.py / routes_webchat.py          # browser chat: QR sign-in approved by a paired app, threads, media both ways (+ webchat_static/)
+│       ├── webchat_cards.py                        # web chat cards for the lights / switches / thermostats / players a turn touched
 │       ├── round_cloud.py / vllm_backend.py        # per-device cloud turns; PAL's own vLLM client
 │       ├── openclaw_client.py / cloud_llm.py       # legacy agentic path + cloud transport
 │       ├── mcp_client.py / mcp_server.py / local_tools*.py          # MCP + in-process LocalTools

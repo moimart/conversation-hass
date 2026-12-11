@@ -135,7 +135,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .orb.drawn, .orb.drawn.listening, .orb.drawn.processing, .orb.drawn.speaking { animation: none; } }
 
 /* ---- entity cards ---- */
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; width: min(560px, 82vw); }
+.cards { display: grid; align-items: start; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; width: min(560px, 82vw); }
 .ec { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .ec-head { display: flex; align-items: center; gap: 10px; }
 .ec-icon { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;

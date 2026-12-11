@@ -464,7 +464,7 @@ same-host `Origin`.
 | `POST /webchat/api/upload` | Raw image/* or video/* body (≤ 100 MB) → `{id, kind, status:"processing"}` |
 | `GET /webchat/api/upload/{id}` | → `{status: processing\|ready\|failed, kind, name, poster, duration}` |
 | `POST /webchat/api/send` | `{text, attachments:[id…]}` (≤ 6) → `{seq}`; 409 while PAL is answering |
-| `GET /webchat/api/thread?after=N&wait=1` | → `{messages:[{seq, role, text, media:[{kind, name, poster}], ts}], busy}`; `wait=1` long-polls ≤ 25 s |
+| `GET /webchat/api/thread?after=N&wait=1` | → `{messages:[{seq, role, text, media:[{kind, name, poster}], cards:[…], ts}], busy}`; `wait=1` long-polls ≤ 25 s. `cards` (assistant messages): one per light / switch / thermostat / media player the turn touched, its state after the turn: `{domain, entity_id, name, state, available}` plus `on, brightness, color, kelvin` (light), `on` (switch), `mode, action, current, target, target_low, target_high, humidity, min, max, preset` (climate), `title, artist, album, app, source, volume, muted, art` (media player; `art` is a media name) |
 | `POST /webchat/api/clear` | Start a new conversation (drops its media) |
 | `GET /webchat/media/{name}` | This session's media (`in-…`/`out-…` `.jpg`/`.mp4`); Range works for video |
 
