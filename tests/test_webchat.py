@@ -381,3 +381,19 @@ def test_cookies_are_scoped_to_where_the_chat_lives(app):
     assert "Path=/;" in r.headers["set-cookie"]                       # its own hostname
     r = c.post("/webchat/api/login/start", headers={**H, "X-Forwarded-Prefix": "/a;b"})
     assert "Path=/webchat" in r.headers["set-cookie"]                 # junk → default
+
+
+def test_a_stale_cookie_with_the_same_name_does_not_hide_the_live_one(signed_in):
+    c = signed_in.client
+    live = c.cookies.get("pal_chat")
+    c.cookies.clear()
+    # The browser sends an old pal_chat (another path) next to the live one.
+    hdr = {"Cookie": f"pal_chat=stale-old-token; pal_chat={live}"}
+    assert c.get("/webchat/api/me", headers=hdr).json()["signed_in"] is True
+    hdr = {"Cookie": f"pal_chat={live}; pal_chat=stale-old-token"}
+    assert c.get("/webchat/api/me", headers=hdr).json()["signed_in"] is True
+    r = c.post("/webchat/api/login/start", headers=H)
+    req = r.cookies.get("pal_chat_req")
+    c.cookies.clear()
+    hdr = {"Cookie": f"pal_chat_req=stale; pal_chat_req={req}"}
+    assert c.get("/webchat/api/login/poll", headers=hdr).json()["status"] == "pending"

@@ -8,6 +8,7 @@
   let polling = false;
   let pending = [];            // attachments in the tray: {id, kind, status, url, el}
   let loginTimer = null;
+  let startedAt = 0;
 
   function toast(msg, err) {
     const t = $('toast');
@@ -45,6 +46,7 @@
       $('qr').src = d.qr_png;
       $('match').textContent = d.match;
       const until = Date.now() + (d.ttl - 5) * 1000;
+      startedAt = Date.now();
       pollLogin(until);
     } catch (e) {
       $('login-status').className = 'status err';
@@ -64,7 +66,12 @@
         $('login-status').textContent = 'The request was denied.';
         loginTimer = setTimeout(startLogin, 4000); return;
       }
-      if (d.status === 'expired') { startLogin(); return; }
+      if (d.status === 'expired') {
+        // Never spin: a request that "expires" right away (a lost cookie, a
+        // server restart) waits a little before asking for a new one.
+        loginTimer = setTimeout(startLogin, Date.now() - startedAt < 10000 ? 10000 : 0);
+        return;
+      }
     } catch (_) {}
     loginTimer = setTimeout(() => pollLogin(until), 1500);
   }

@@ -121,14 +121,34 @@ def _same_origin(request: Request) -> bool:
     return origin.split("://", 1)[-1].rstrip("/").lower() == host.lower()
 
 
+def _cookie_values(request: Request, name: str) -> list[str]:
+    """Every value the browser sent for `name`. A browser can hold the same
+    name at several paths (e.g. an old cookie from before the chat moved);
+    the parsed cookie dict keeps only one of them, possibly the stale one."""
+    out = []
+    for part in request.headers.get("cookie", "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == name and v:
+            out.append(v)
+    return out[:4]
+
+
 def _enabled(state) -> bool:
     return state.webchat is not None and wc.webchat_enabled(state)
 
 
-def _session(request: Request, state):
+def _session_and_token(request: Request, state):
     if not _enabled(state):
-        return None
-    return state.webchat.session_for(request.cookies.get(wc.COOKIE))
+        return None, None
+    for token in _cookie_values(request, wc.COOKIE):
+        s = state.webchat.session_for(token)
+        if s is not None:
+            return s, token
+    return None, None
+
+
+def _session(request: Request, state):
+    return _session_and_token(request, state)[0]
 
 
 # ---- the page ---------------------------------------------------------------------
@@ -197,7 +217,11 @@ async def login_poll(request: Request):
     state = _state(request)
     if not _enabled(state):
         return _err(404, "web chat is off")
-    status, token = state.webchat.poll(request.cookies.get(wc.REQUEST_COOKIE))
+    status, token = "expired", None
+    for browser in _cookie_values(request, wc.REQUEST_COOKIE):
+        status, token = state.webchat.poll(browser)
+        if status != "expired":
+            break
     resp = _json({"status": status})
     if status != "pending":
         _clear_cookie(resp, request, wc.REQUEST_COOKIE)
@@ -221,7 +245,8 @@ async def logout(request: Request):
     if not _same_origin(request):
         return _err(403, "forbidden")
     if state.webchat is not None:
-        state.webchat.logout(request.cookies.get(wc.COOKIE))
+        _, token = _session_and_token(request, state)
+        state.webchat.logout(token)
     resp = _json({"ok": True})
     _clear_cookie(resp, request, wc.COOKIE)
     return resp
