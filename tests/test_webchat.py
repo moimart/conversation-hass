@@ -764,14 +764,55 @@ def _turn_state(tmp_path, reply_text, agent_tools=()):
     return w_state, thread, calls
 
 
-def test_calendar_guard_adds_the_card_and_keeps_a_real_answer(tmp_path):
+def test_any_calendar_tool_gets_the_card_and_keeps_the_answer(tmp_path, monkeypatch):
     import asyncio as _a
-    state, thread, calls = _turn_state(tmp_path, "Next week is quiet: recycling on Thursday.",
-                                       agent_tools=["ha_config_get_calendar_events"])
+    from server.app import calendar_ha
+    fetched = []
+
+    async def cals():
+        return [{"entity_id": "calendar.garbage_2", "name": "Garbage"},
+                {"entity_id": "calendar.family", "name": "Family"}]
+
+    async def evs(ids, start, end):
+        fetched.append((ids, start.date().isoformat(), (end - start).days))
+        return [{"summary": "Recycling", "start": "2026-12-17", "end": "2026-12-18", "all_day": True,
+                 "calendar_friendly_name": "Garbage", "color_idx": 1}]
+    monkeypatch.setattr(calendar_ha, "list_calendars", cals)
+    monkeypatch.setattr(calendar_ha, "fetch_calendar_events", evs)
+    state, thread, calls = _turn_state(tmp_path, "Next week is quiet: recycling on Thursday.")
+
+    async def chat(messages, model):     # the agent reads two calendars with HA's own tool
+        for cal in ("calendar.garbage_2", "calendar.family"):
+            state.webchat_sink.note_tool("ha_config_get_calendar_events",
+                                         {"entity_id": cal, "start": "2026-12-14T00:00:00", "end": "2026-12-21T00:00:00"}, "[]")
+        return SimpleNamespace(text="Next week is quiet: recycling on Thursday.", elapsed_s=0.1)
+    state.conversation.hermes = SimpleNamespace(chat=chat)
     out = _a.run(wc.run_turn(state, SimpleNamespace(id="s"), thread, "What's my calendar for next week?", []))
-    assert calls and calls[0][0] == "show_calendar" and calls[0][1]["view"] == "week"
+    assert calls == []                                        # no second fetch through show_calendar
     assert out["text"] == "Next week is quiet: recycling on Thursday."
-    assert out["cards"][0]["domain"] == "calendar"
+    card = out["cards"][0]
+    assert fetched == [(["calendar.garbage_2", "calendar.family"], "2026-12-14", 7)]
+    assert (card["view"], card["start"], card["days"], card["title"]) == ("week", "2026-12-14", 7, "Dec 14 – 20, 2026")
+    assert card["source"] == "All calendars" and card["events"][0]["summary"] == "Recycling"
+
+
+def test_calendar_reads_window():
+    import datetime as dt
+    from server.app.webchat_cards import CalendarReads, _range_title
+    r = CalendarReads()
+    r.note("ha_search", {"entity_id": "calendar.x"})
+    assert not r.used
+    r.note("ha_config_set_calendar_event", {"entity_id": "calendar.family", "summary": "Dentist",
+                                            "start": "2026-12-15T10:00:00", "end": "2026-12-15T11:00:00"})
+    assert r.used and r.ids == ["calendar.family"] and r.window() == ("2026-12-15", 1, "day")
+    m = CalendarReads()
+    m.note("get_calendar_events", {"start_date_time": "2026-12-01T00:00:00", "end_date_time": "2027-01-01T00:00:00"})
+    assert m.window() == ("2026-12-01", 31, "month")
+    assert _range_title("2026-12-01", 31, "month") == "December 2026"
+    none = CalendarReads()
+    none.note("ha_config_get_calendar_events", {"entity_id": "calendar.family"})
+    assert none.window(dt.date(2026, 2, 10)) == ("2026-02-01", 28, "month")
+    assert _range_title("2026-12-28", 7, "week") == "Dec 28, 2026 – Jan 3, 2027"
 
 
 def test_calendar_guard_introduces_the_card_when_the_model_did_not_look(tmp_path):

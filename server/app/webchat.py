@@ -539,6 +539,8 @@ class MediaSink:
         self.entities = Tracker()      # lights / switches / thermostats / players touched
         self.extra_cards: list[dict] = []  # e.g. a calendar preview
         self.tool_names: list[str] = []    # MCP tools the agent called this turn
+        from .webchat_cards import CalendarReads
+        self.calendar_reads = CalendarReads()
 
     def add_card(self, card: dict | None) -> None:
         if card and len(self.extra_cards) < 4:
@@ -547,13 +549,20 @@ class MediaSink:
     def note_tool(self, name: str, arguments, result) -> None:
         self.tool_names.append(name or "")
         self.entities.note(name, arguments, result)
+        self.calendar_reads.note(name, arguments)
 
     def used_tool(self, part: str) -> bool:
         return any(part in n for n in self.tool_names)
 
     async def cards(self, reply: str) -> list[dict]:
-        from .webchat_cards import collect
+        from .webchat_cards import calendar_from_reads, collect
         try:
+            # whichever calendar tool the agent used, the reply gets the calendar card
+            if self.calendar_reads.used and not any(c.get("domain") == "calendar" for c in self.extra_cards):
+                try:
+                    self.add_card(await calendar_from_reads(self.calendar_reads))
+                except Exception as e:
+                    log.warning(f"[webchat] calendar card failed: {e}")
             return self.extra_cards + await collect(self.entities, reply, self.thread.dir, self._name)
         except Exception as e:
             log.warning(f"[webchat] entity cards failed: {e}")
@@ -816,7 +825,8 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
             # Guard (as on voice): the request maps to a tool the model didn't
             # call — call it here (its web-chat version) and answer with that.
             if (intent is not None and intent[1] is not None and tools is not None
-                    and client is not None and not _tool_was_used(tools, intent[0], t0)):
+                    and client is not None and not _tool_was_used(tools, intent[0], t0)
+                    and not (intent[0] == "show_calendar" and sink.calendar_reads.used)):
                 log.info(f"[webchat] {intent[0]} wasn't called; calling it directly")
                 result = _clean_tool_text(await tools.call_tool(intent[0], intent[1]))
                 if intent[0] == "show_calendar":

@@ -212,6 +212,109 @@ def calendar_card(data: dict) -> dict | None:
             "events": events, "more": max(0, len(data.get("events") or []) - MAX_EVENTS)}
 
 
+# ---- a calendar card from whatever calendar tool the agent used ---------------------------
+
+_CAL_ID = re.compile(r"\bcalendar\.[a-z0-9_]+\b")
+_WHEN = re.compile(r"\b(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2}))?")
+
+
+class CalendarReads:
+    """Calendars and dates any calendar tool of a web turn was called with
+    (Home Assistant's, or anything else with "calendar" in its name)."""
+
+    def __init__(self):
+        self.ids: list[str] = []
+        self.days: list[str] = []          # YYYY-MM-DD
+        self.end_days: list[str] = []      # from keys that look like an end
+        self.used = False
+
+    def note(self, name: str, arguments) -> None:
+        n = (name or "").lower()
+        if "calendar" not in n or n in ("show_calendar", "hide_calendar"):
+            return
+        self.used = True
+
+        def walk(v, key="", depth=0):
+            if depth > 5:
+                return
+            if isinstance(v, dict):
+                for k, x in v.items():
+                    walk(x, str(k).lower(), depth + 1)
+            elif isinstance(v, (list, tuple)):
+                for x in v:
+                    walk(x, key, depth + 1)
+            elif isinstance(v, str):
+                for m in _CAL_ID.finditer(v):
+                    if m.group(0) not in self.ids:
+                        self.ids.append(m.group(0))
+                for m in _WHEN.finditer(v):
+                    day = m.group(1)
+                    if "end" in key:
+                        # an end at midnight is exclusive: the day before is the last one
+                        if m.group(2) == "00" and m.group(3) == "00":
+                            import datetime as _dt
+                            day = (_dt.date.fromisoformat(day) - _dt.timedelta(days=1)).isoformat()
+                        self.end_days.append(day)
+                    else:
+                        self.days.append(day)
+        walk(arguments or {})
+
+    def window(self, today=None) -> tuple[str, int, str]:
+        """(first day, number of days, view) the card should cover (pure)."""
+        import datetime as _dt
+        today = today or _dt.date.today()
+        all_days = sorted(set(self.days + self.end_days))
+        try:
+            first = _dt.date.fromisoformat(min(self.days or all_days)) if all_days else today
+            last = _dt.date.fromisoformat(max(all_days)) if all_days else first
+        except ValueError:
+            first = last = today
+        if last < first:
+            last = first
+        if not all_days:                       # no dates: this month
+            first = today.replace(day=1)
+            last = (first + _dt.timedelta(days=32)).replace(day=1) - _dt.timedelta(days=1)
+        n = min(42, (last - first).days + 1)
+        view = "day" if n == 1 else ("week" if n <= 14 else "month")
+        return first.isoformat(), n, view
+
+
+def _range_title(first: str, days: int, view: str) -> str:
+    import datetime as _dt
+    a = _dt.date.fromisoformat(first)
+    b = a + _dt.timedelta(days=days - 1)
+    if view == "day":
+        return f"{a:%A}, {a:%B} {a.day}"
+    if view == "month" and a.day == 1 and (b + _dt.timedelta(days=1)).day == 1:
+        return f"{a:%B %Y}"
+    if a.month == b.month:
+        return f"{a:%b} {a.day} – {b.day}, {b.year}"
+    if a.year == b.year:
+        return f"{a:%b} {a.day} – {b:%b} {b.day}, {b.year}"
+    return f"{a:%b} {a.day}, {a.year} – {b:%b} {b.day}, {b.year}"
+
+
+async def calendar_from_reads(reads: CalendarReads) -> dict | None:
+    """The calendar card for what the agent read (or changed): the same
+    calendars and dates, fetched fresh, every event."""
+    import datetime as _dt
+    from . import calendar_ha
+    if not reads.used:
+        return None
+    first, days, view = reads.window()
+    available = await calendar_ha.list_calendars()
+    names = {c["entity_id"]: c.get("name") or c["entity_id"] for c in available}
+    ids = [i for i in reads.ids if i in names] or list(names)
+    if not ids:
+        return None
+    tz = _dt.datetime.now().astimezone().tzinfo
+    start = _dt.datetime.combine(_dt.date.fromisoformat(first), _dt.time(), tz)
+    events = await calendar_ha.fetch_calendar_events(ids, start, start + _dt.timedelta(days=days))
+    source = ("All calendars" if len(ids) == len(names) else ", ".join(names[i] for i in ids))
+    return calendar_card({"view": view, "title": _range_title(first, days, view), "source_label": source,
+                          "range_start": first, "range_days": days, "events": events})
+
+
 # ---- fetching ---------------------------------------------------------------------------
 
 def _ha():
