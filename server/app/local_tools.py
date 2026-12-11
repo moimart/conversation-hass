@@ -19,6 +19,8 @@ class LocalToolsClient:
     def __init__(self):
         # tool_name -> (schema_dict, async handler)
         self._tools: dict[str, tuple[dict, Callable[[dict], Awaitable[str]]]] = {}
+        # name -> replacement handler or None, asked on every call.
+        self.override: Callable[[str], Callable[[dict], Awaitable[str]] | None] | None = None
         # tool_name -> monotonic timestamp of the most recent invocation.
         # Every engine path funnels through call_tool (the local tool loop
         # dispatches here via MultiMCPClient, OpenClaw via the MCP server's
@@ -66,6 +68,12 @@ class LocalToolsClient:
             return f"Error: Unknown local tool '{name}'"
         self._last_called[name] = time.monotonic()
         _, handler = self._tools[name]
+        # A surface-specific replacement (the web chat swaps the hub-screen
+        # tools for versions that answer in the chat).
+        if self.override is not None:
+            alt = self.override(name)
+            if alt is not None:
+                handler = alt
         try:
             return await handler(arguments or {})
         except Exception as e:

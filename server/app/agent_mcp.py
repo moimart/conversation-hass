@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 import logging
 
 log = logging.getLogger("hal.agent_mcp")
@@ -65,10 +66,46 @@ def build_server(state):
         if conv is None or conv.mcp is None:
             raise RuntimeError("PAL's tools are not ready")
         log.info(f"[agent-mcp] {name}({json.dumps(arguments or {})[:200]})")
+        if getattr(state, "webchat_sink", None) is not None and _IMAGE_TOOL.search(name):
+            text = await _images_to_chat(state, conv, name, arguments or {})
+            if text is not None:
+                return [types.TextContent(type="text", text=text)]
         result = await conv.mcp.call_tool(name, arguments or {})
         return [types.TextContent(type="text", text=result if isinstance(result, str) else str(result))]
 
     return server
+
+
+# Tools whose results can carry pictures (e.g. Home Assistant's
+# ha_get_camera_image). Only these are fetched with their full content.
+_IMAGE_TOOL = re.compile(r"(image|camera|snapshot|photo|picture)", re.I)
+
+
+async def _images_to_chat(state, conv, name: str, arguments: dict) -> str | None:
+    """A web-chat turn: run an image-returning MCP tool with its full content,
+    put the pictures into the chat, and give the agent the text plus a note.
+    None when the tool has no rich-content path (PAL's own tools)."""
+    fetch = getattr(conv.mcp, "call_tool_content", None)
+    owner = getattr(conv.mcp, "_tool_to_server", {}).get(name)
+    if fetch is None or not owner or owner == "hal-local":
+        return None
+    content = await fetch(name, arguments)
+    if not content:
+        return None
+    texts, shown = [], 0
+    for item in content:
+        data = getattr(item, "data", None)
+        if data and str(getattr(item, "mimeType", "") or "").startswith("image/"):
+            if shown < 6:
+                try:
+                    await state.webchat_sink.add_image(data, item.mimeType, arguments.get("entity_id", ""))
+                    shown += 1
+                except Exception as e:
+                    log.warning(f"[agent-mcp] chat image from {name} failed: {e}")
+        elif getattr(item, "text", None):
+            texts.append(item.text)
+    note = f"[{shown} image{'s' if shown != 1 else ''} from this tool now in the chat]" if shown else ""
+    return "\n".join(t for t in texts + [note] if t) or "(no content)"
 
 
 class AgentMCPApp:

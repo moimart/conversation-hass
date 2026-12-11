@@ -397,3 +397,118 @@ def test_a_stale_cookie_with_the_same_name_does_not_hide_the_live_one(signed_in)
     c.cookies.clear()
     hdr = {"Cookie": f"pal_chat_req=stale; pal_chat_req={req}"}
     assert c.get("/webchat/api/login/poll", headers=hdr).json()["status"] == "pending"
+
+
+# ---- screen tools answer in the chat during web turns ------------------------------------
+
+@pytest.fixture
+def tools(monkeypatch):
+    from unittest.mock import AsyncMock
+    import server.app.main as real_main  # noqa: F401
+    from server.app.local_tools_register import build_local_tools
+    from server.app.main import AppState
+    pushed = []
+
+    async def push(state, msg):
+        pushed.append(msg)
+        return True
+
+    async def bcast(state, msg):
+        pushed.append(msg)
+    monkeypatch.setattr("server.app.main._push_to_rpi", push)
+    monkeypatch.setattr("server.app.main.broadcast_to_ui", bcast)
+    rows = [
+        {"id": 7, "ts": "2026-12-11T11:00:00+00:00", "kind": "user", "text": "Who are you?",
+         "origin": "Web chat", "has_image": False},
+        {"id": 8, "ts": "2026-12-11T11:01:00+00:00", "kind": "image", "text": "Image shown on the orb",
+         "origin": "camera.backyard", "has_image": True},
+    ]
+    store = SimpleNamespace(enabled=True, fetch=AsyncMock(return_value={"rows": rows}),
+                            fetch_image=AsyncMock(return_value=(png_bytes(), "image/png")),
+                            fetch_notes=AsyncMock(return_value={"rows": []}))
+    state = AppState()
+    state.conversation_log = store
+    t = build_local_tools(state)
+
+    class Sink:
+        def __init__(self):
+            self.images, self.clips = [], []
+
+        async def add_image(self, b64, mime, label=""):
+            self.images.append(label)
+
+        async def add_camera_clip(self, entity_id, seconds=8):
+            self.clips.append(entity_id)
+            return True
+    return SimpleNamespace(tools=t, state=state, pushed=pushed, store=store, Sink=Sink)
+
+
+@pytest.mark.asyncio
+async def test_log_tool_reads_the_log(tools):
+    out = await tools.tools.call_tool("get_conversation_log", {"limit": 5})
+    assert out.index("#8") < out.index("#7")                     # newest first
+    assert "Who are you?" in out and "[image]" in out
+    out = await tools.tools.call_tool("get_conversation_log", {"images_only": True})
+    assert "#8" in out and "#7" not in out
+
+
+@pytest.mark.asyncio
+async def test_screen_tools_stay_on_the_hub_outside_the_chat(tools):
+    out = await tools.tools.call_tool("show_conversation_log", {})
+    assert "shown on the kiosk" in out
+    assert any(m.get("type") == "show_conversation_log" for m in tools.pushed)
+
+
+@pytest.mark.asyncio
+async def test_screen_tools_answer_in_the_web_chat(tools):
+    sink = tools.Sink()
+    tools.state.webchat_sink = sink
+    out = await tools.tools.call_tool("show_conversation_log", {})
+    assert "Who are you?" in out and "in the chat" in out
+    assert sink.images == ["log #8"]                              # the entry's image joins the chat
+    assert tools.pushed == []                                     # nothing opened on the hub
+    assert "Nothing to hide" in await tools.tools.call_tool("hide_conversation_log", {})
+    assert "8-second clip" in await tools.tools.call_tool("stream_camera", {"entity_id": "camera.door"})
+    assert sink.clips == ["camera.door"]
+    assert "can't be done from the web chat" in await tools.tools.call_tool("pair_phone", {})
+    tools.state.webchat_sink = None
+    assert "can't" not in await tools.tools.call_tool("hide_notes", {})
+
+
+@pytest.mark.asyncio
+async def test_web_calendar_lists_events(tools, monkeypatch):
+    async def fake(state, view, name, anchor):
+        return {"view": view, "title": "December 2026", "source_label": "Family",
+                "events": [{"start": "2026-12-24", "all_day": True, "summary": "Christmas Eve",
+                            "calendar_friendly_name": "Family"}]}
+    monkeypatch.setattr("server.app.calendar_ha.calendar_events", fake)
+    tools.state.webchat_sink = tools.Sink()
+    out = await tools.tools.call_tool("show_calendar", {"view": "month"})
+    assert "Christmas Eve" in out and "(all day)" in out and tools.pushed == []
+
+
+@pytest.mark.asyncio
+async def test_tool_images_reach_the_chat(monkeypatch):
+    from server.app import agent_mcp
+    item_img = SimpleNamespace(data=base64.b64encode(png_bytes()).decode(), mimeType="image/jpeg")
+    item_txt = SimpleNamespace(text="camera.front_door snapshot", data=None, mimeType=None)
+
+    async def content(name, args):
+        return [item_txt, item_img]
+    added = []
+
+    class Sink:
+        async def add_image(self, b64, mime, label=""):
+            added.append((mime, label))
+    mcp = SimpleNamespace(call_tool_content=content,
+                          _tool_to_server={"ha_get_camera_image": "home-assistant", "show_camera": "hal-local"})
+    state = SimpleNamespace(webchat_sink=Sink())
+    conv = SimpleNamespace(mcp=mcp)
+    out = await agent_mcp._images_to_chat(state, conv, "ha_get_camera_image", {"entity_id": "camera.front_door"})
+    assert added == [("image/jpeg", "camera.front_door")]
+    assert "snapshot" in out and "1 image from this tool now in the chat" in out
+    assert await agent_mcp._images_to_chat(state, conv, "show_camera", {}) is None   # PAL's own: normal path
+
+
+def test_web_note_forbids_the_screen():
+    assert "cannot see the hub screen" in wc.WEB_NOTE and "Never say something" in wc.WEB_NOTE

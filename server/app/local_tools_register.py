@@ -1150,4 +1150,146 @@ def build_local_tools(state) -> LocalToolsClient:
         show_round_collection_tool,
     )
 
+    # --- Activity log as data (any surface) ------------------------------------
+
+    def _log_line(row: dict) -> str:
+        from datetime import datetime
+        when = ""
+        try:
+            when = datetime.fromisoformat(row["ts"]).astimezone().strftime("%Y-%m-%d %H:%M")
+        except (TypeError, ValueError, KeyError):
+            pass
+        who = f", {row['origin']}" if row.get("origin") else ""
+        text = (row.get("text") or "").replace("\n", " ").strip()
+        if len(text) > 300:
+            text = text[:300] + "…"
+        img = " [image]" if row.get("has_image") else ""
+        return f"#{row['id']} [{when}{who}] {row.get('kind')}: {text}{img}"
+
+    async def get_conversation_log_tool(args: dict) -> str:
+        store = _notes_store()
+        if store is None:
+            return "The activity log is not available (no database configured)."
+        try:
+            limit = max(1, min(50, int(args.get("limit", 10))))
+        except (TypeError, ValueError):
+            limit = 10
+        kind = str(args.get("kind") or "").strip().lower()
+        query = str(args.get("query") or "").strip().lower()
+        images_only = bool(args.get("images_only"))
+        try:
+            page = await store.fetch(limit=500 if (kind or query or images_only) else limit)
+        except Exception as e:
+            return f"The activity log is unavailable right now ({type(e).__name__})."
+        rows = list(reversed(page.get("rows") or []))          # newest first
+        rows = [r for r in rows
+                if (not kind or r.get("kind") == kind)
+                and (not query or query in (r.get("text") or "").lower())
+                and (not images_only or r.get("has_image"))][:limit]
+        if not rows:
+            return "No matching activity log entries."
+        out = f"{len(rows)} activity log entr{'y' if len(rows) == 1 else 'ies'}, newest first:\n"
+        out += "\n".join(_log_line(r) for r in rows)
+        sink = getattr(state, "webchat_sink", None)
+        if sink is not None:
+            shown = 0
+            for r in rows:
+                if r.get("has_image") and shown < 4:
+                    try:
+                        got = await store.fetch_image(r["id"])
+                    except Exception:
+                        got = None
+                    if got:
+                        await sink.add_image(base64.b64encode(got[0]).decode("ascii"), got[1],
+                                             f"log #{r['id']}")
+                        shown += 1
+            if shown:
+                out += f"\n({shown} of the entries' images are now in the chat.)"
+        return out
+
+    tools.register(
+        "get_conversation_log",
+        (
+            "Read PAL's activity log (what was asked, the answers, announcements, "
+            "images shown), newest first. Each line is '#<id> [<time>, <where>] "
+            "<kind>: <text>' plus '[image]' when an image was shown. `limit` "
+            "(default 10, max 50), optional `kind` (user | assistant | announcement "
+            "| image), `query` (text contains) and `images_only`. Use it to answer "
+            "questions about past activity, or to give the log in the web chat — "
+            "there the entries' images are added to the chat as well."
+        ),
+        {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
+                "kind": {"type": "string", "enum": ["user", "assistant", "announcement", "image"]},
+                "query": {"type": "string", "description": "Only entries whose text contains this"},
+                "images_only": {"type": "boolean", "description": "Only entries that have an image"},
+            },
+        },
+        get_conversation_log_tool,
+    )
+
+    # --- The web chat: screen tools answer in the chat ---------------------------
+    # During a web-chat turn (state.webchat_sink is set) the user is in a
+    # browser, not in front of the hub, so tools that would open something on
+    # the hub screen answer in the chat instead.
+
+    async def web_calendar(args: dict) -> str:
+        from .calendar_ha import calendar_events
+        data = await calendar_events(state, args.get("view") or "month",
+                                     args.get("calendar_name") or "", args.get("anchor_date") or "")
+        events = data["events"]
+        head = f"{data['source_label']}, {data['title']}: "
+        if not events:
+            return head + "no events. Tell the user in the chat."
+        lines = []
+        for e in events[:60]:
+            when = e.get("start", "")
+            lines.append(f"- {when}{' (all day)' if e.get('all_day') else ''}: {e.get('summary', '')}"
+                         f" [{e.get('calendar_friendly_name', '')}]")
+        return (head + f"{len(events)} events (list them in the chat, readable):\n"
+                + "\n".join(lines))
+
+    async def web_log(args: dict) -> str:
+        return await get_conversation_log_tool({"limit": args.get("limit", 10)}) + \
+            "\n(Give these to the user in the chat.)"
+
+    async def web_notes(args: dict) -> str:
+        return await list_notes_tool({"limit": 20}) + "\n(Give these to the user in the chat.)"
+
+    async def web_nothing_to_hide(_args: dict) -> str:
+        return "Nothing to hide: in the web chat nothing is open on a screen."
+
+    async def web_stream(args: dict) -> str:
+        entity_id = (args.get("entity_id") or "").strip()
+        sink = getattr(state, "webchat_sink", None)
+        if not entity_id.startswith("camera.") or sink is None:
+            return "Live streams can't play in the web chat. Use show_camera for a snapshot."
+        if await sink.add_camera_clip(entity_id, seconds=8):
+            return f"An 8-second clip from {entity_id} is now in the chat."
+        await show_camera({"entity_id": entity_id})
+        return f"{entity_id} can't stream to the chat; a snapshot of it is now in the chat."
+
+    async def web_rtsp(_args: dict) -> str:
+        return "Live streams can't play in the web chat. Use show_camera for a snapshot."
+
+    async def web_pair(_args: dict) -> str:
+        return ("Pairing a phone needs the code on the hub screen at home, so it can't "
+                "be done from the web chat.")
+
+    web_alternatives = {
+        "show_calendar": web_calendar,
+        "hide_calendar": web_nothing_to_hide,
+        "show_conversation_log": web_log,
+        "hide_conversation_log": web_nothing_to_hide,
+        "show_notes": web_notes,
+        "hide_notes": web_nothing_to_hide,
+        "stream_camera": web_stream,
+        "stream_rtsp": web_rtsp,
+        "pair_phone": web_pair,
+    }
+    tools.override = lambda name: (web_alternatives.get(name)
+                                   if getattr(state, "webchat_sink", None) is not None else None)
+
     return tools

@@ -66,12 +66,17 @@ VIDEO_FRAMES = 6
 HISTORY_TURNS = 20
 
 WEB_NOTE = (
-    "This conversation is PAL's web chat: the user types in a browser and can "
-    "attach images and videos (videos arrive as a few still frames). Anything "
-    "you show with show_camera, show_image or play_video appears in this chat, "
-    "not on the hub. Live camera streams can't be shown here: use show_camera "
-    "for a snapshot. Replies are read, not spoken, so you may use short lists "
-    "and be a little more detailed than on voice.")
+    "This conversation is PAL's web chat: the user is typing in a browser, "
+    "possibly far from home, and cannot see the hub screen. Never say something "
+    "is 'on screen' or 'displayed'; everything you show goes into this chat. "
+    "Images from show_camera / show_image and videos from play_video appear in "
+    "the chat; stream_camera puts a short clip of the camera here. For lists "
+    "(the activity log, calendar, notes, timers) fetch the data and write it "
+    "in your reply. The user can attach images and videos (videos arrive as a "
+    "few still frames). Replies are read, not spoken: short lists and a little "
+    "more detail than on voice are fine. Only touch the hub itself (its theme, "
+    "photo frame, display power, speaking out loud) when the user asks for "
+    "that, and then say it happened at home.")
 
 
 def secret() -> str:
@@ -476,12 +481,14 @@ async def make_image(src: str, dst: str, edge: int = 1600) -> bool:
 _SCALE = "scale=w='min({e},iw)':h='min({e},ih)':force_original_aspect_ratio=decrease"
 
 
-async def make_video(src: str, dst: str, max_s: int = VIDEO_MAX_S) -> bool:
+async def make_video(src: str, dst: str, max_s: int = VIDEO_MAX_S,
+                     input_args: list[str] | None = None) -> bool:
     """Re-encode a video as H.264/AAC MP4, ≤720 px, ≤ max_s seconds."""
     vf = _SCALE.format(e=720) + ",scale=trunc(iw/2)*2:trunc(ih/2)*2"
     rc, out = await _run(
         ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
          "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+         *(input_args or []),
          "-i", src, "-t", str(max_s), "-map", "0:v:0", "-map", "0:a:0?",
          "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
          "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-threads", "2",
@@ -541,6 +548,22 @@ class MediaSink:
                 self.media.append({"kind": "image", "name": name, "label": label})
         finally:
             os.remove(raw)
+
+    async def add_camera_clip(self, entity_id: str, seconds: int = 8) -> bool:
+        """Record a few seconds of a Home Assistant camera's live stream into
+        the chat (a live stream can't play in the chat itself)."""
+        ha_url = os.environ.get("HA_URL", "").strip().rstrip("/")
+        token = os.environ.get("HA_TOKEN", "").strip()
+        if not ha_url or not token or not entity_id.startswith("camera."):
+            return False
+        name = self._name("mp4")
+        ok = await make_video(f"{ha_url}/api/camera_proxy_stream/{entity_id}",
+                              os.path.join(self.thread.dir, name), max_s=seconds,
+                              input_args=["-headers", f"Authorization: Bearer {token}\r\n",
+                                          "-rw_timeout", "15000000"])
+        if ok:
+            self.media.append({"kind": "video", "name": name, "label": entity_id})
+        return ok
 
     def add_video_url(self, url: str) -> None:
         name = self._name("mp4")

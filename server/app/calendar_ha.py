@@ -291,6 +291,30 @@ def _parse_anchor_date(s: str) -> "datetime | None":
     return d
 
 
+async def calendar_events(state, view: str = "month", calendar_name: str = "",
+                          anchor_date: str = "") -> dict:
+    """{view, title, source_label, events} without showing anything (the web
+    chat answers with this in text)."""
+    from .main import _VALID_CAL_VIEWS
+    view = (view or "month").lower().strip()
+    if view not in _VALID_CAL_VIEWS:
+        view = "month"
+    name_query = (calendar_name or "").strip() or str(
+        state.runtime_config.get("calendar_default_source", "") or "").strip()
+    available = await list_calendars()
+    chosen = resolve_calendars(name_query or None, available)
+    start, end = _calendar_range(view, _parse_anchor_date(anchor_date))
+    events = await fetch_calendar_events([c["entity_id"] for c in chosen], start, end)
+    if not chosen:
+        source_label = "(no calendars)"
+    elif name_query and len(chosen) == 1:
+        source_label = chosen[0]["name"]
+    else:
+        source_label = "All calendars"
+    return {"view": view, "title": _format_range_title(view, start),
+            "source_label": source_label, "events": events}
+
+
 async def _show_calendar(
     state: AppState,
     view: str = "month",
