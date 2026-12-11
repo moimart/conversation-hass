@@ -731,8 +731,17 @@ A browser chat with PAL (`webchat.py`, `routes_webchat.py`, page in
 
 No ports are published.
 
-PAL relays the browser as the built-in ext server `browser` (`pal_browser.py`,
-when `PAL_BROWSER_URL` is set), through the same `/agent-mcp/ext/<name>/mcp`
+PAL relays the browser as the built-in ext server `pal_browser`
+(`pal_browser.py`, when `PAL_BROWSER_URL` is set). Two naming rules keep it
+visible to Hermes:
+- **Server name:** Hermes turns every MCP server into a toolset named after
+  the server, and `browser` is Hermes' own browser toolset, which PAL disables.
+  A server called `browser` vanished with it, so the name is `pal_browser` (a
+  test keeps it out of `DISABLED_TOOLSETS`).
+- **Tool names:** Playwright's `browser_*` tools are offered as `page_*` and
+  mapped back.
+
+It goes through the same `/agent-mcp/ext/<name>/mcp`
 path as the user's servers. `_browser_gate` in `agent_mcp.py` adds the rules:
 - **who:** a web turn or a paired `full` token;
 - **tools:** `EXCLUDED` tools are hidden and refused;
@@ -746,6 +755,21 @@ through the gateway's chat path. The page loads noVNC's modules from the
 container through PAL; `/webchat/live/ws` relays the VNC stream after checking
 the session cookie and the Origin. The gateway passes `<chat>/live/…` and that
 WebSocket only.
+
+**Why not Hermes' own browser?** Hermes 1.0 has one, a good one:
+`browser_exec`, a model-blind password vault, "real profile" mode on your own
+Chrome, and approvals. PAL keeps its `browser` toolset off and runs its own
+for four reasons:
+- **Who is asking:** Hermes can't tell a web-chat or paired-phone turn from a
+  voice at home, so it can't apply PAL's who-may rule.
+- **Signing in:** its login features assume Chrome on the user's desktop; PAL's
+  live view works from a phone, anywhere.
+- **Approvals:** Hermes' prompts need a Hermes surface to answer them, which
+  PAL's API-only use doesn't have.
+- **Pictures:** screenshots reach the web chat only through PAL's relay.
+
+The vault is the idea worth borrowing later for sites where typing the
+login by hand is a chore.
 
 Signed-in sites: `Storage.getCookies` grouped by site. "Sign out" expires
 that site's cookies (`Storage.setCookies`, expires 1) and clears its storage.

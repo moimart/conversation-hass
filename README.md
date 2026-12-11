@@ -154,6 +154,14 @@ browser. Screenshots it takes appear in the chat.
   in to, with a *Sign out* button for each.
 - **No risky tools.** Running JavaScript and uploading files are left out.
 
+**Why its own browser, not the agent's?** Hermes, the agent behind PAL, has a
+browser of its own. PAL keeps that one off and uses this one, because:
+- only PAL knows whether a request comes from the web chat, your phone or a
+  voice in the room;
+- the live view lets you sign in from your phone anywhere;
+- the yes-before-buying rule is enforced by PAL itself;
+- screenshots land in the chat.
+
 Turn it on: start the container with
 `docker compose -f docker-compose.server-ghcr.yml --profile browser up -d pal-browser`,
 set `PAL_BROWSER_URL=http://pal-browser:8931/mcp` in `.env` and recreate
