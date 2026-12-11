@@ -119,12 +119,14 @@ async def _ext_tools(state, ext: str) -> list:
     out = []
     for t in c._tools:
         desc = t.get("description") or ""
+        name = t["name"]
         if ext == pal_browser.NAME:
-            if t["name"] in pal_browser.EXCLUDED:
+            if name in pal_browser.EXCLUDED:
                 continue
-            if t["name"] in ("browser_navigate", "browser_snapshot", "browser_click", "browser_type"):
+            if name in ("browser_navigate", "browser_snapshot", "browser_click", "browser_type"):
                 desc = f"{desc}\n\n{pal_browser.LOGIN_NOTE}"
-        out.append(types.Tool(name=t["name"], description=desc,
+            name = pal_browser.agent_name(name)
+        out.append(types.Tool(name=name, description=desc,
                               inputSchema=t.get("input_schema") or {"type": "object", "properties": {}}))
     return out
 
@@ -151,6 +153,7 @@ async def _ext_call(state, ext: str, name: str, arguments: dict) -> list:
     log.info(f"[agent-mcp] {ext}/{name}({json.dumps(arguments)[:200]})")
     from . import pal_browser
     if ext == pal_browser.NAME:
+        name = pal_browser.tool_name(name)
         _browser_gate(state, name, arguments)
     c = await _ext_client(state, ext)
     result = await c.call_tool_result(name, arguments)

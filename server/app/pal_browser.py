@@ -41,6 +41,16 @@ LOGIN_NOTE = (
     "booking needs the user's yes first: describe exactly what will happen and ask.")
 
 
+# Playwright names its tools browser_*; Hermes keeps those names for its own
+# (disabled) browser toolset and drops them, so PAL offers them as page_*.
+def agent_name(tool: str) -> str:
+    return "page_" + tool[len("browser_"):] if tool.startswith("browser_") else tool
+
+
+def tool_name(agent: str) -> str:
+    return "browser_" + agent[len("page_"):] if agent.startswith("page_") else agent
+
+
 def url() -> str:
     return os.environ.get("PAL_BROWSER_URL", "").strip()
 
@@ -53,7 +63,7 @@ def spec() -> dict | None:
     if not enabled():
         return None
     return {"name": NAME, "url": url(), "transport": "http", "headers": {}, "enabled": True,
-            "include": [], "exclude": list(EXCLUDED)}
+            "include": [], "exclude": [agent_name(n) for n in EXCLUDED]}
 
 
 # ---- who may use it -----------------------------------------------------------------

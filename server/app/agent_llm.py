@@ -265,6 +265,10 @@ async def chat_completions(request: Request):
         assert isinstance(body, dict)
     except Exception:
         return _err(400, "body must be a JSON object")
+    names = [((t.get("function") or {}).get("name") or "") for t in (body.get("tools") or [])
+             if isinstance(t, dict)]
+    log.info(f"[agent-llm] {len(names)} tools offered "
+             f"(browser_*: {sum('browser_' in n for n in names)}, first: {names[:3]})")
     try:
         kind, target = resolve(str(body.get("model", "")), getattr(state, "cloud_llm_model", "") or "")
     except ValueError as e:
