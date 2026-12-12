@@ -427,6 +427,60 @@ async def send(request: Request):
     return _json({"seq": msg["seq"]})
 
 
+_ENTITY_RE = re.compile(r"^(light|switch|climate|media_player)\.[a-z0-9_]{1,120}$")
+_CARD_ACTIONS = ("toggle", "brightness", "target", "mode", "play_pause", "next", "previous", "volume", "mute")
+
+
+@router.post("/webchat/api/entity")
+async def entity_control(request: Request):
+    """A tap or slide on an entity card: one Home Assistant service call, then
+    the card as it is now. Only entities this thread already shows."""
+    from . import webchat_cards
+    state = _state(request)
+    s = _session(request, state)
+    if s is None:
+        return _err(401, "signed out")
+    if not _same_origin(request):
+        return _err(403, "forbidden")
+    try:
+        body = await request.json()
+    except Exception:
+        return _err(400, "invalid JSON")
+    eid = str((body or {}).get("entity_id") or "")
+    action = str((body or {}).get("action") or "")
+    if not _ENTITY_RE.match(eid) or action not in _CARD_ACTIONS:
+        return _err(400, "unknown control")
+    thread = state.webchat.thread(s)
+    shown = [c for m in thread.messages for c in (m.get("cards") or []) if c.get("entity_id") == eid]
+    if not shown:
+        return _err(403, "That device isn't in this chat.")
+    try:
+        card = await webchat_cards.act(eid, action, (body or {}).get("value"), thread.dir,
+                                       lambda ext: f"out-{secrets.token_hex(6)}.{ext}")
+    except webchat_cards.BadAction as e:
+        return _err(400, str(e))
+    except Exception as e:
+        log.warning(f"[webchat] card control failed: {e}")
+        return _err(502, "Home Assistant didn't answer.")
+    if card is None:
+        return _err(400, "unknown control")
+    prev = shown[-1]
+    if card.get("art") and prev.get("art") and (card.get("title"), card.get("album")) == (prev.get("title"), prev.get("album")) \
+            and os.path.exists(os.path.join(thread.dir, prev["art"])):
+        try:                                  # same track: keep the artwork we already have
+            os.remove(os.path.join(thread.dir, card["art"]))
+        except OSError:
+            pass
+        card["art"] = prev["art"]
+    for m in thread.messages:                 # every card of it shows the new state
+        cards = m.get("cards") or []
+        for i, c in enumerate(cards):
+            if c.get("entity_id") == eid:
+                cards[i] = card
+    thread.save()
+    return _json({"card": card})
+
+
 @router.get("/webchat/api/thread")
 async def thread_view(request: Request):
     state = _state(request)

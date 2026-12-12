@@ -12,6 +12,11 @@ light on?" answered from a search still gets its card.
 
 Cards are plain data in the thread message (`cards`); the page draws them with
 DOM nodes only. Colours are built here from numbers, never passed through.
+
+Cards are also controls (`act`): a light or switch toggles, a light dims, a
+thermostat's target and mode change, a player plays/pauses/skips/sets volume.
+Only entities already shown in that browser's thread can be controlled, and
+`service_for` is the whole list of services a card may call.
 """
 from __future__ import annotations
 
@@ -116,6 +121,31 @@ def _txt(v, n: int = 120) -> str:
     return str(v)[:n] if v not in (None, "") else ""
 
 
+_MODE = re.compile(r"^[a-z_]{1,20}$")
+# media_player supported_features bits
+_MP_PAUSE, _MP_VOLUME_SET, _MP_MUTE, _MP_PREV, _MP_NEXT, _MP_PLAY = 1, 4, 8, 16, 32, 16384
+
+
+def media_controls(features) -> list[str]:
+    """What a player's card may offer, from its supported_features (pure)."""
+    try:
+        f = int(features or 0)
+    except (TypeError, ValueError):
+        return []
+    out = []
+    if f & _MP_PREV:
+        out.append("previous")
+    if f & (_MP_PAUSE | _MP_PLAY):
+        out.append("play_pause")
+    if f & _MP_NEXT:
+        out.append("next")
+    if f & _MP_VOLUME_SET:
+        out.append("volume")
+    if f & _MP_MUTE:
+        out.append("mute")
+    return out
+
+
 def card_for(st: dict) -> dict | None:
     """A card from a Home Assistant state object (pure)."""
     eid = st.get("entity_id", "")
@@ -151,6 +181,8 @@ def card_for(st: dict) -> dict | None:
             "humidity": _num(a.get("current_humidity"), 0),
             "min": _num(a.get("min_temp")), "max": _num(a.get("max_temp")),
             "preset": _txt(a.get("preset_mode"), 30),
+            "modes": [m for m in (a.get("hvac_modes") or []) if isinstance(m, str) and _MODE.match(m)][:8],
+            "step": _num(a.get("target_temp_step")) or 0.5,
         })
     elif domain == "media_player":
         vol = _num(a.get("volume_level"), 2)
@@ -162,8 +194,69 @@ def card_for(st: dict) -> dict | None:
             "source": _txt(a.get("source"), 60),
             "volume": None if vol is None else max(0, min(100, round(vol * 100))),
             "muted": bool(a.get("is_volume_muted")),
+            "controls": media_controls(a.get("supported_features")),
         })
     return card
+
+
+# ---- acting from a card -----------------------------------------------------------------
+
+class BadAction(ValueError):
+    pass
+
+
+def service_for(st: dict, action: str, value=None) -> tuple[str, str, dict]:
+    """The one Home Assistant service a card control may call (pure).
+
+    Only these actions exist, and values are clamped to what the entity takes;
+    the entity itself comes from `st` (its current state)."""
+    eid = st.get("entity_id", "")
+    domain = eid.split(".", 1)[0]
+    card = card_for(st)
+    if card is None:
+        raise BadAction("not a card entity")
+    if not card["available"]:
+        raise BadAction("That device is unavailable.")
+    a = st.get("attributes") or {}
+    data = {"entity_id": eid}
+
+    def number(lo, hi):
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            raise BadAction("a number is needed")
+        if v != v:
+            raise BadAction("a number is needed")
+        return max(lo, min(hi, v))
+
+    if domain in ("light", "switch") and action == "toggle":
+        return domain, ("turn_off" if card["on"] else "turn_on"), data
+    if domain == "light" and action == "brightness":
+        return "light", "turn_on", {**data, "brightness_pct": int(round(number(1, 100)))}
+    if domain == "climate" and action == "target":
+        if card.get("target") is None:
+            raise BadAction("This thermostat has no single target temperature.")
+        lo = card.get("min") if card.get("min") is not None else 5
+        hi = card.get("max") if card.get("max") is not None else 35
+        step = card.get("step") or 0.5
+        v = round(number(lo, hi) / step) * step
+        return "climate", "set_temperature", {**data, "temperature": round(v, 2)}
+    if domain == "climate" and action == "mode":
+        if value not in card.get("modes", []):
+            raise BadAction("unknown mode")
+        return "climate", "set_hvac_mode", {**data, "hvac_mode": value}
+    if domain == "media_player" and action in card.get("controls", []):
+        if action == "play_pause":
+            return "media_player", "media_play_pause", data
+        if action == "next":
+            return "media_player", "media_next_track", data
+        if action == "previous":
+            return "media_player", "media_previous_track", data
+        if action == "volume":
+            return "media_player", "volume_set", {**data, "volume_level": round(number(0, 100) / 100, 2)}
+        if action == "mute":
+            return "media_player", "volume_mute", {**data, "is_volume_muted": not bool(a.get("is_volume_muted"))}
+    raise BadAction("That control isn't available here.")
 
 
 # ---- calendar preview ------------------------------------------------------------------
@@ -340,6 +433,59 @@ async def _art(client, ha_url: str, picture: str, thread_dir: str, name: str) ->
         os.remove(raw)
 
 
+async def _with_art(client, ha_url: str, st: dict, thread_dir: str, new_name) -> dict | None:
+    card = card_for(st)
+    if card is None:
+        return None
+    pic = (st.get("attributes") or {}).get("entity_picture") or ""
+    if card["domain"] == "media_player" and card["state"] in ("playing", "paused", "buffering") and pic:
+        name = new_name("jpg")
+        try:
+            if await _art(client, ha_url, pic, thread_dir, name):
+                card["art"] = name
+        except Exception as ex:
+            log.info(f"[webchat] artwork for {st.get('entity_id')} unavailable: {ex}")
+    return card
+
+
+async def act(entity_id: str, action: str, value, thread_dir: str, new_name) -> dict:
+    """Run one card control, then return the entity's card as it is now."""
+    ha_url, token = _ha()
+    if ha_url is None:
+        raise BadAction("Home Assistant isn't set up.")
+    import httpx
+    async with httpx.AsyncClient(timeout=8, headers={"Authorization": f"Bearer {token}"}) as client:
+        r = await client.get(f"{ha_url}/api/states/{entity_id}")
+        if r.status_code != 200:
+            raise BadAction("Home Assistant doesn't know that device any more.")
+        domain, service, data = service_for(r.json(), action, value)
+        log.info(f"[webchat] card control {domain}.{service} {data}")
+        r = await client.post(f"{ha_url}/api/services/{domain}/{service}", json=data)
+        if r.status_code >= 400:
+            raise BadAction("Home Assistant refused that.")
+        await asyncio.sleep(0.7)        # let the device report its new state
+        r = await client.get(f"{ha_url}/api/states/{entity_id}")
+        if r.status_code != 200:
+            raise BadAction("Home Assistant didn't answer.")
+        return await _with_art(client, ha_url, r.json(), thread_dir, new_name)
+
+
+async def refresh(entity_ids: list[str], thread_dir: str, new_name) -> list[dict]:
+    """Current cards for entities already shown in the thread."""
+    ha_url, token = _ha()
+    if ha_url is None or not entity_ids:
+        return []
+    import httpx
+    async with httpx.AsyncClient(timeout=6, headers={"Authorization": f"Bearer {token}"}) as client:
+        async def one(e):
+            try:
+                r = await client.get(f"{ha_url}/api/states/{e}")
+                return await _with_art(client, ha_url, r.json(), thread_dir, new_name) if r.status_code == 200 else None
+            except Exception:
+                return None
+        return [c for c in await asyncio.gather(*(one(e) for e in entity_ids[:12])) if c]
+
+
 async def collect(tracker: Tracker, reply: str, thread_dir: str, new_name) -> list[dict]:
     """Cards for what this turn touched (state as it is now)."""
     if not tracker.touched and not tracker.seen:
@@ -364,16 +510,7 @@ async def collect(tracker: Tracker, reply: str, thread_dir: str, new_name) -> li
         cards = []
         for e in pick(tracker, reply, names):
             st = states.get(e)
-            card = card_for(st) if st else None
-            if card is None:
-                continue
-            pic = (st.get("attributes") or {}).get("entity_picture") or ""
-            if card["domain"] == "media_player" and card["state"] in ("playing", "paused", "buffering") and pic:
-                name = new_name("jpg")
-                try:
-                    if await _art(client, ha_url, pic, thread_dir, name):
-                        card["art"] = name
-                except Exception as ex:
-                    log.info(f"[webchat] artwork for {e} unavailable: {ex}")
-            cards.append(card)
+            card = await _with_art(client, ha_url, st, thread_dir, new_name) if st else None
+            if card is not None:
+                cards.append(card)
         return cards

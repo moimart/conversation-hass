@@ -667,7 +667,7 @@ async def test_chat_host_serves_only_the_chat(client, monkeypatch):
     r = await cl.get("/", headers=chat)
     assert r.status == 200 and (await r.json())["path"] == "/webchat/"
     for method, path in (("GET", "/chat.js"), ("POST", "/api/login/start"), ("GET", "/api/login/poll"),
-                         ("GET", "/api/thread"), ("POST", "/api/send"),
+                         ("GET", "/api/thread"), ("POST", "/api/send"), ("POST", "/api/entity"),
                          ("GET", "/media/out-0123456789ab.jpg"), ("GET", "/media/in-0123456789ab-f2.jpg")):
         r = await cl.request(method, path, headers=chat)
         assert r.status == 200, path

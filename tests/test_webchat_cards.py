@@ -203,3 +203,50 @@ async def test_calendar_events_reports_its_range(monkeypatch):
     st = SimpleNamespace(runtime_config={})
     out = await calendar_ha.calendar_events(st, "week", "", "2026-12-10")
     assert out["range_start"] == "2026-12-07" and out["range_days"] == 7
+
+
+# ---- cards as controls ------------------------------------------------------------------
+
+def _st(eid, state="on", **attrs):
+    return {"entity_id": eid, "state": state, "attributes": {"friendly_name": "X", **attrs}}
+
+
+def test_light_and_switch_controls():
+    assert wcc.service_for(_st("light.a", "on", brightness=100), "toggle") == ("light", "turn_off", {"entity_id": "light.a"})
+    assert wcc.service_for(_st("switch.f", "off"), "toggle") == ("switch", "turn_on", {"entity_id": "switch.f"})
+    assert wcc.service_for(_st("light.a", "on"), "brightness", 250)[2]["brightness_pct"] == 100
+    assert wcc.service_for(_st("light.a", "on"), "brightness", "-3")[2]["brightness_pct"] == 1
+    with pytest.raises(wcc.BadAction):
+        wcc.service_for(_st("light.a"), "brightness", "lots")
+    with pytest.raises(wcc.BadAction):
+        wcc.service_for(_st("switch.f"), "brightness", 50)        # switches don't dim
+    with pytest.raises(wcc.BadAction):
+        wcc.service_for(_st("light.a", "unavailable"), "toggle")
+    with pytest.raises(wcc.BadAction):
+        wcc.service_for(_st("lock.door", "locked"), "toggle")      # never a lock
+
+
+def test_thermostat_controls_stay_in_range():
+    st = _st("climate.hall", "heat", temperature=20, min_temp=7, max_temp=30, target_temp_step=0.5,
+             hvac_modes=["off", "heat", "auto", "Bad Mode!"])
+    assert wcc.card_for(st)["modes"] == ["off", "heat", "auto"]
+    assert wcc.service_for(st, "target", 21.3) == ("climate", "set_temperature", {"entity_id": "climate.hall", "temperature": 21.5})
+    assert wcc.service_for(st, "target", 99)[2]["temperature"] == 30
+    assert wcc.service_for(st, "mode", "off") == ("climate", "set_hvac_mode", {"entity_id": "climate.hall", "hvac_mode": "off"})
+    with pytest.raises(wcc.BadAction):
+        wcc.service_for(st, "mode", "cool")
+    dual = _st("climate.hall", "heat_cool", target_temp_low=19, target_temp_high=24)
+    with pytest.raises(wcc.BadAction):
+        wcc.service_for(dual, "target", 21)
+
+
+def test_player_controls_follow_its_features():
+    assert wcc.media_controls(0) == []
+    assert wcc.media_controls(1 | 4 | 8 | 16 | 32) == ["previous", "play_pause", "next", "volume", "mute"]
+    st = _st("media_player.lr", "playing", supported_features=1 | 4 | 8, volume_level=0.3, is_volume_muted=True)
+    assert wcc.card_for(st)["controls"] == ["play_pause", "volume", "mute"]
+    assert wcc.service_for(st, "play_pause")[1] == "media_play_pause"
+    assert wcc.service_for(st, "volume", 45)[2]["volume_level"] == 0.45
+    assert wcc.service_for(st, "mute")[2]["is_volume_muted"] is False
+    with pytest.raises(wcc.BadAction):
+        wcc.service_for(st, "next")                               # not supported by this player

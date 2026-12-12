@@ -599,10 +599,61 @@
     input.focus();
   }
 
+  // ---- entity cards are controls too: one tap / slide = one service call ----
+  const MP_ICONS = {
+    previous: 'M6 6h2v12H6V6zm3.5 6 8.5 6V6l-8.5 6z',
+    next: 'M16 6h2v12h-2V6zM6 18l8.5-6L6 6v12z',
+    play: 'M8 5v14l11-7L8 5z',
+    pause: 'M6 5h4v14H6V5zm8 0h4v14h-4V5z',
+    mute: 'M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4-2.7-2.7z',
+    sound: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z',
+  };
+  function svgPath(d) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 24 24');
+    const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d);
+    svg.appendChild(p);
+    return svg;
+  }
+  function ctlBtn(cls, label, d) {
+    const b = el('button', 'ec-btn ' + cls);
+    b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
+    if (d) b.appendChild(svgPath(d));
+    return b;
+  }
+  function range(min, max, step, value, label, color) {
+    const r = document.createElement('input');
+    r.type = 'range'; r.className = 'ec-range';
+    r.min = min; r.max = max; r.step = step; r.value = value;
+    r.setAttribute('aria-label', label);
+    if (color && HEX.test(color)) r.style.setProperty('--ec-c', color);
+    const paint = () => r.style.setProperty('--ec-p', ((r.value - min) / (max - min) * 100) + '%');
+    paint();
+    r.addEventListener('input', paint);
+    return r;
+  }
+  async function control(node, c, action, value) {
+    if (node.classList.contains('busy')) return;
+    node.classList.add('busy');
+    try {
+      const r = await api('POST', 'api/entity', { entity_id: c.entity_id, action, value });
+      if (r.card) {
+        document.querySelectorAll('.ec[data-entity]').forEach((n) => {
+          if (n.dataset.entity === c.entity_id) n.replaceWith(cardEl(r.card));
+        });
+      }
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      node.classList.remove('busy');
+    }
+  }
+
   function cardEl(c) {
     if (c.domain === 'calendar') return calendarEl(c);
     if (c.domain === 'bucket') return bucketEl(c);
     const card = el('div', 'ec ec-' + c.domain);
+    if (c.entity_id) card.dataset.entity = c.entity_id;
     const head = el('div', 'ec-head');
     const badge = el('div', 'ec-icon');
     const info = el('div', 'ec-info');
@@ -616,9 +667,16 @@
     if (c.domain === 'light' || c.domain === 'switch') {
       badge.appendChild(icon(c.domain));
       card.classList.toggle('off', !c.on);
-      const pill = el('div', 'ec-pill' + (c.on ? ' on' : ''));
+      const pill = el('button', 'ec-pill' + (c.on ? ' on' : ''));
+      pill.type = 'button';
+      pill.setAttribute('role', 'switch');
+      pill.setAttribute('aria-checked', c.on ? 'true' : 'false');
+      pill.setAttribute('aria-label', (c.on ? 'Turn off ' : 'Turn on ') + c.name);
       pill.appendChild(el('span'));
       head.appendChild(pill);
+      const toggle = () => control(card, c, 'toggle');
+      pill.addEventListener('click', toggle);
+      badge.classList.add('tap'); badge.addEventListener('click', toggle);
       if (c.domain === 'light' && c.on) {
         const color = HEX.test(c.color || '') ? c.color : '#ffd6a0';
         const pct = num(c.brightness);
@@ -626,7 +684,12 @@
         badge.style.background = color + '2e';
         badge.style.boxShadow = '0 0 ' + Math.round(6 + (pct == null ? 60 : pct) * 0.22) + 'px ' + color + '88';
         sub.textContent = (pct != null ? pct + '%' : 'On') + (c.kelvin ? ' · ' + c.kelvin + ' K' : '');
-        if (pct != null) card.appendChild(bar(pct, color));
+        if (pct != null) {
+          const r = range(1, 100, 1, pct, 'Brightness', color);
+          r.addEventListener('input', () => { sub.textContent = r.value + '%' + (c.kelvin ? ' · ' + c.kelvin + ' K' : ''); });
+          r.addEventListener('change', () => control(card, c, 'brightness', Number(r.value)));
+          card.appendChild(r);
+        }
       } else {
         sub.textContent = c.on ? 'On' : 'Off';
       }
@@ -640,7 +703,28 @@
       temps.appendChild(now);
       const tgt = num(c.target) != null ? deg(c.target)
         : (num(c.target_low) != null || num(c.target_high) != null) ? deg(c.target_low) + ' – ' + deg(c.target_high) : '';
-      if (tgt) {
+      if (num(c.target) != null && c.mode !== 'off') {
+        // − / + step the target; a short pause after the last tap sends it
+        const step = num(c.step) || 0.5;
+        const lo = num(c.min) != null ? c.min : 5, hi = num(c.max) != null ? c.max : 35;
+        let want = c.target, timer = null;
+        const t = el('div', 'ec-target ec-setter');
+        const val = el('span', 'ec-setval', deg(want));
+        const minus = ctlBtn('ec-step', 'Lower', 'M5 11h14v2H5z');
+        const plus = ctlBtn('ec-step', 'Raise', 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z');
+        const bump = (d) => {
+          want = Math.max(lo, Math.min(hi, Math.round((want + d) / step) * step));
+          val.textContent = deg(want);
+          clearTimeout(timer);
+          timer = setTimeout(() => { if (want !== c.target) control(card, c, 'target', want); }, 900);
+        };
+        minus.addEventListener('click', () => bump(-step));
+        plus.addEventListener('click', () => bump(step));
+        const row = el('div', 'ec-setrow');
+        row.append(minus, val, plus);
+        t.append(el('span', 'ec-label', 'Set to'), row);
+        temps.appendChild(t);
+      } else if (tgt) {
         const t = el('div', 'ec-target');
         t.append(el('span', 'ec-label', 'Set to'), el('span', '', tgt));
         temps.appendChild(t);
@@ -653,6 +737,16 @@
       card.appendChild(temps);
       const lo = num(c.min), hi = num(c.max), cur = num(c.current);
       if (lo != null && hi != null && hi > lo && cur != null) card.appendChild(bar((cur - lo) / (hi - lo) * 100));
+      if ((c.modes || []).length > 1) {
+        const chips = el('div', 'ec-chips');
+        c.modes.forEach((m) => {
+          const b = el('button', 'ec-chip' + (m === c.mode ? ' on' : ''), cap(m));
+          b.type = 'button';
+          if (m !== c.mode) b.addEventListener('click', () => control(card, c, 'mode', m));
+          chips.appendChild(b);
+        });
+        card.appendChild(chips);
+      }
     } else if (c.domain === 'media_player') {
       if (c.art) {
         const img = document.createElement('img');
@@ -670,10 +764,38 @@
         if (by) now.appendChild(el('div', 'ec-by', by));
         card.appendChild(now);
       }
+      const can = new Set(c.controls || []);
+      const on = c.state !== 'off' && c.state !== 'standby';
+      if (on && (can.has('previous') || can.has('play_pause') || can.has('next'))) {
+        const row = el('div', 'ec-transport');
+        if (can.has('previous')) { const b = ctlBtn('', 'Previous', MP_ICONS.previous); b.addEventListener('click', () => control(card, c, 'previous')); row.appendChild(b); }
+        if (can.has('play_pause')) {
+          const b = ctlBtn('main', playing ? 'Pause' : 'Play', playing ? MP_ICONS.pause : MP_ICONS.play);
+          b.addEventListener('click', () => control(card, c, 'play_pause'));
+          row.appendChild(b);
+        }
+        if (can.has('next')) { const b = ctlBtn('', 'Next', MP_ICONS.next); b.addEventListener('click', () => control(card, c, 'next')); row.appendChild(b); }
+        card.appendChild(row);
+      }
       if (num(c.volume) != null) {
         const v = el('div', 'ec-vol');
-        v.appendChild(el('span', 'ec-label', c.muted ? 'Muted' : 'Volume ' + c.volume + '%'));
-        v.appendChild(bar(c.muted ? 0 : c.volume));
+        const label = el('span', 'ec-label', c.muted ? 'Muted' : 'Volume ' + c.volume + '%');
+        v.appendChild(label);
+        const line = el('div', 'ec-volrow');
+        if (can.has('mute')) {
+          const m = ctlBtn('ec-mute', c.muted ? 'Unmute' : 'Mute', c.muted ? MP_ICONS.mute : MP_ICONS.sound);
+          m.addEventListener('click', () => control(card, c, 'mute'));
+          line.appendChild(m);
+        }
+        if (can.has('volume') && on) {
+          const r = range(0, 100, 1, c.muted ? 0 : c.volume, 'Volume');
+          r.addEventListener('input', () => { label.textContent = 'Volume ' + r.value + '%'; });
+          r.addEventListener('change', () => control(card, c, 'volume', Number(r.value)));
+          line.appendChild(r);
+        } else {
+          line.appendChild(bar(c.muted ? 0 : c.volume));
+        }
+        v.appendChild(line);
         card.appendChild(v);
       }
     }

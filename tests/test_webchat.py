@@ -849,3 +849,31 @@ async def test_web_calendar_uses_the_time_the_question_named(tools, monkeypatch)
     sink.calendar_hint = {"view": "week", "anchor_date": "2026-12-18"}
     await tools.tools.call_tool("show_calendar", {"view": "week", "anchor_date": "2026-12-07"})
     assert seen == [("week", "2026-12-18")]
+
+
+def test_entity_cards_are_controls_for_shown_entities_only(signed_in, monkeypatch):
+    from server.app import webchat_cards
+    app = signed_in
+    c = app.client
+    assert c.post("/webchat/api/entity", json={"entity_id": "light.desk", "action": "toggle"}).status_code == 403  # CSRF
+    c.get("/webchat/api/thread")
+    thread = next(iter(app.state.webchat._threads.values()))
+    old = {"domain": "light", "entity_id": "light.desk", "name": "Desk", "state": "off", "available": True, "on": False}
+    thread.add("assistant", "It's off.", [], cards=[old])
+    calls = []
+
+    async def act(eid, action, value, d, new_name):
+        calls.append((eid, action, value))
+        return {**old, "state": "on", "on": True, "brightness": 40}
+    monkeypatch.setattr(webchat_cards, "act", act)
+    r = c.post("/webchat/api/entity", json={"entity_id": "light.desk", "action": "toggle"}, headers=H)
+    assert r.status_code == 200 and r.json()["card"]["on"] is True
+    assert calls == [("light.desk", "toggle", None)]
+    assert thread.messages[-1]["cards"][0]["on"] is True          # the thread keeps the new state
+    # anything not already in this chat, or not a card control, is refused
+    assert c.post("/webchat/api/entity", json={"entity_id": "light.kitchen", "action": "toggle"}, headers=H).status_code == 403
+    assert c.post("/webchat/api/entity", json={"entity_id": "lock.front", "action": "toggle"}, headers=H).status_code == 400
+    assert c.post("/webchat/api/entity", json={"entity_id": "light.desk", "action": "unlock"}, headers=H).status_code == 400
+    assert len(calls) == 1
+    c.cookies.clear()
+    assert c.post("/webchat/api/entity", json={"entity_id": "light.desk", "action": "toggle"}, headers=H).status_code == 401

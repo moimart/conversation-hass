@@ -83,6 +83,7 @@ _CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("POST", r"^/api/send$"),
     ("GET",  r"^/api/thread$"),
     ("POST", r"^/api/clear$"),
+    ("POST", r"^/api/entity$"),
     ("GET",  r"^/api/bucket$"),
     ("POST", r"^/api/bucket$"),
     ("PATCH", r"^/api/bucket/b[0-9a-f]{8}$"),
