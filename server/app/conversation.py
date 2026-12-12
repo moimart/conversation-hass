@@ -889,7 +889,10 @@ class ConversationManager:
             messages[-1] = {"role": "user", "content": _with_hint(user_text, intent)}
         t_chat = time.monotonic()
         try:
-            reply = await self.hermes.chat(messages, model)
+            from .action_check import chat_checked
+            previous = next((m.get("content") or "" for m in reversed(self.history[:-1])
+                             if m.get("role") == "user"), "")
+            reply = await chat_checked(self.hermes, messages, model, user_text, previous)
         except Exception as e:
             log.error(f"[hermes] {model} failed ({e}); answering with PAL's own loop")
             reply = None

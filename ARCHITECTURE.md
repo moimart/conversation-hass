@@ -306,6 +306,18 @@ one-line steering note to the engine input (history stays clean) and arms
 a post-turn guard that calls the tool directly if the model didn't, so the
 deterministic action still happens at full engine quality.
 
+### Claimed but not done
+
+A small model sometimes answers "turn on the office lights" with "they're on"
+without calling any tool. Every tool the agent uses goes through PAL's agent
+MCP server, which records the call, so `action_check.py` can tell: when a
+request to change something gets a reply that says it's done and the turn
+made no tool call, PAL asks the agent once more with a plain note ("you
+called no tool, nothing changed, do it now"). If it claims it again without
+acting, PAL tells the user nothing was changed instead of passing the claim
+on. Voice and web chat turns both go through this check. Questions ("are
+the lights on?") and clarifying replies ("which light?") are left alone.
+
 ---
 
 ## Speech-to-Text engines

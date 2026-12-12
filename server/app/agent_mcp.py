@@ -65,6 +65,8 @@ def build_server(state):
 
     @server.call_tool(validate_input=False)
     async def call_tool(name: str, arguments: dict) -> list:
+        from .action_check import record_tool_call
+        record_tool_call()   # lets PAL tell a real action from a claimed one
         ext = _ext_name(server)
         if ext is not None:
             return await _ext_call(state, ext, name, arguments or {})
