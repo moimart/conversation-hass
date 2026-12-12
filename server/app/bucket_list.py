@@ -217,9 +217,12 @@ class BucketList:
         open_items = [i for i in self.data["items"] if i["status"] == "open"]
         if not open_items:
             async with self._lock:
+                used = {i["category"] for i in self.data["items"] if i["category"]}
+                self.data["categories"] = [c for c in self.data["categories"] if c in used]
                 self.data["organized_at"] = _now()
                 self.data["summary"] = ""
                 self._save()
+            await self._changed({"op": "organize"})
             return {"organized": 0, "merged": 0}
         payload = [{"id": i["id"], "text": i["text"], "title": i["title"],
                     "category": i["category"], "details": i["details"],

@@ -397,3 +397,12 @@ def test_prompt_extras_reach_the_voice_prompt():
     cm._system_prompt, cm.reply_hint, cm._context_summary = "persona", "", ""
     cm.prompt_extras = [lambda: "[bucket note]", lambda: 1 / 0]
     assert "[bucket note]" in cm._build_system_prompt()
+
+
+@pytest.mark.asyncio
+async def test_organize_with_nothing_open_clears_the_old_note(store):
+    store.data.update(categories=["Travel"], summary="old note")
+    async def llm(_m):
+        raise AssertionError("not called")
+    await store.organize(llm)
+    assert store.data["categories"] == [] and store.data["summary"] == ""
