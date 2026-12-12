@@ -96,3 +96,10 @@ async def test_image_message_gets_the_note_as_a_part():
     await ac.chat_checked(c, msgs, "pal-local", "turn this light on")
     assert c.seen[1][-1]["content"][-1] == {"type": "text", "text": ac.RETRY_NOTE}
     assert len(msgs[0]["content"]) == 1
+
+
+def test_list_changes_count_as_actions():
+    assert ac.asks_for_action("I finally did the fresh pasta thing last weekend, tick it off")
+    assert ac.asks_for_action("cross the Japan trip off")
+    assert ac.claims_done('Done — "Learn to make fresh pasta" is ticked off. How did it go?')
+    assert ac.claims_done('Added "learn the cello" to the list.')

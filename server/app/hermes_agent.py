@@ -327,7 +327,20 @@ _BARE_DATA_URL = re.compile(r"data:[a-z]+/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]{40,
 def strip_inline_images(text: str) -> str:
     text = _MD_DATA_IMAGE.sub("", text or "")
     text = _BARE_DATA_URL.sub("", text)
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
+    return _undouble(re.sub(r"\n{3,}", "\n\n", text).strip())
+
+
+def _undouble(text: str) -> str:
+    """The agent sometimes returns its answer twice in a row; keep one."""
+    lines = text.split("\n")
+    n = len(lines)
+    if n >= 2 and n % 2 == 0 and lines[:n // 2] == lines[n // 2:]:
+        return "\n".join(lines[:n // 2]).strip()
+    blocks = [b for b in text.split("\n\n")]
+    m = len(blocks)
+    if m >= 2 and m % 2 == 0 and blocks[:m // 2] == blocks[m // 2:]:
+        return "\n\n".join(blocks[:m // 2]).strip()
+    return text
 
 
 @dataclass

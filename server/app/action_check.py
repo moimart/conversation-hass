@@ -37,7 +37,7 @@ _QUESTION = re.compile(
 _VERB = re.compile(
     r"\b(turn|switch|flip|toggle|dim|brighten|lock|unlock|open|close|shut|pause|resume|"
     r"mute|unmute|arm|disarm|activate|deactivate|set|raise|lower|increase|decrease|"
-    r"start|stop|play|skip|heat|cool)\b", re.I)
+    r"start|stop|play|skip|heat|cool|tick|cross|mark|add|remove|delete|rename)\b", re.I)
 _ON_OFF = re.compile(r"\b(get|put|turn|switch|back|leave|make|keep)\b[^.?!]{0,40}\b(on|off|up|down)\b", re.I)
 # "they are not (off)", "still on", "nothing happened" right after a request
 _NOT_DONE = re.compile(
@@ -64,7 +64,7 @@ _CLAIM = re.compile(
     r"(on|off) now|now (on|off)|"
     r"turned|switched|dimmed|brightened|locked|unlocked|opened|closed|started|stopped|"
     r"paused|resumed|muted|unmuted|armed|disarmed|activated|deactivated|"
-    r"i'?ve|i have|i'?ll leave)\b", re.I)
+    r"i'?ve|i have|i'?ll leave|ticked|crossed|marked|added|removed|deleted|renamed)\b", re.I)
 
 
 def claims_done(reply: str) -> bool:
@@ -74,8 +74,9 @@ def claims_done(reply: str) -> bool:
 RETRY_NOTE = (
     "[system note for the assistant: this is a request to change something. You "
     "answered without calling any tool, so nothing changed. Do it now with the "
-    "tools (find the entity with a search tool if needed, then call the service) "
-    "and answer only from the tool results. If the tools can't do it, or you need "
+    "right tool (for the house: find the entity with a search tool if needed, then "
+    "call the service; for the bucket list: its own tools) and answer only from the "
+    "tool results. If the tools can't do it, or you need "
     "to ask which device, say so. Never say something is done unless a tool did it.]")
 
 NOT_DONE_REPLY = "Sorry, I didn't actually manage to do that, so nothing was changed. Please try asking again."

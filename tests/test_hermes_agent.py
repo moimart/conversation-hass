@@ -468,3 +468,12 @@ def test_pasted_images_are_stripped_from_replies():
         == "Here's your desktop screenshot, Master."
     assert strip_inline_images(f"Look: data:image/png;base64,{b64} nice") == "Look:  nice"
     assert strip_inline_images("![logo](https://example.com/a.png) stays") == "![logo](https://example.com/a.png) stays"
+
+
+def test_doubled_reply_is_collapsed():
+    from server.app.hermes_agent import strip_inline_images
+    one = 'Added — "learn to play the cello" is on the list now.'
+    assert strip_inline_images(one + "\n" + one) == one
+    two = "First paragraph.\n\nSecond one."
+    assert strip_inline_images(two + "\n\n" + two) == two
+    assert strip_inline_images("Yes.\nNo.") == "Yes.\nNo."
