@@ -765,6 +765,14 @@ async def system_prompt(state, text: str) -> str:
     conv = state.conversation
     prompt = (f"{conv._system_prompt}\n\nCurrent date and time: "
               f"{spoken_now(datetime.now().astimezone())}\n\n{WEB_NOTE}")
+    for extra in getattr(conv, "prompt_extras", None) or []:
+        try:
+            line = extra()
+        except Exception as e:
+            log.debug(f"[webchat] prompt extra failed: {e}")
+            line = ""
+        if line:
+            prompt += f"\n\n{line}"
     memory = getattr(conv, "memory", None)
     if memory is not None and getattr(memory, "available", False):
         try:

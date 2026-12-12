@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 
-from .bucket_list import card, format_list
+from .bucket_list import card, format_list, spoken_list
 
 log = logging.getLogger("hal.bucket")
 
@@ -81,6 +81,8 @@ def register(tools, state, show_targets) -> None:
         cat = str(args.get("category") or "").strip().lower()
         if cat:
             snap = dict(snap, items=[i for i in snap["items"] if (i["category"] or "").lower() == cat])
+        if args.get("spoken"):          # the guard answering for the model
+            return spoken_list(snap, chat=getattr(state, "webchat_sink", None) is not None)
         text = format_list(snap, include_done=bool(args.get("include_done")))
         if getattr(state, "webchat_sink", None) is not None:
             text += "\n(The bucket list card is now in the chat above your answer: keep the answer short.)"

@@ -784,6 +784,8 @@ async def lifespan(app: FastAPI):
     # single dispatch point for both the local tool loop and OpenClaw's MCP
     # path, so its call log sees every engine).
     state.conversation.tool_call_probe = state.local_tools.called_since
+    if state.bucket is not None:
+        state.conversation.prompt_extras.append(state.bucket.prompt_line)
     # Live device directory for the call-intent hint (the LLM maps the spoken
     # name against the REAL paired devices each turn).
     from .intercom import directory as _intercom_directory

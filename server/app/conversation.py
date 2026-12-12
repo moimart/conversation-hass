@@ -221,6 +221,26 @@ def _add_bucket_intent(match: "re.Match[str]", text: str) -> IntentHint | None:
     )
 
 
+def _about_bucket_intent(match: "re.Match[str]", text: str) -> IntentHint | None:
+    """Anything else that names the bucket list: use its tools. A question gets
+    the guard (the real list) if the model answers without reading it; a change
+    ("tick it off", "remove …") is steered only — the model picks the item."""
+    change = re.search(r"\b(tick|cross|check|mark|did|done|finished|remove|delete|drop|rename|"
+                       r"change|move|priorit)", text, re.I)
+    if change:
+        return IntentHint(
+            tool="update_bucket_item",
+            sentence=("This is about the household bucket list: use the bucket list tools "
+                      "(update_bucket_item to tick off or change an item, remove_from_bucket_list "
+                      "to delete one). Not a Home Assistant to-do list."),
+            guard_args=None)
+    return IntentHint(
+        tool="list_bucket_list",
+        sentence=("This is about the household bucket list: call `list_bucket_list` NOW and "
+                  "answer only from what it returns. Never make up items."),
+        guard_args={"spoken": True})
+
+
 _BUCKET = r"bucket[\s-]*list"
 
 _INTENT_HINTS: list = [
@@ -231,6 +251,7 @@ _INTENT_HINTS: list = [
      _show_bucket_intent),
     (re.compile(r"\b(hide|close|dismiss)\b.{0,20}\b(my|our|the)\s+" + _BUCKET, re.I),
      _hide_bucket_intent),
+    (re.compile(r"\b" + _BUCKET + r"\b", re.I), _about_bucket_intent),
     (re.compile(r"\b(show|open|display|bring up|pull up|see)\b.{0,40}\b(conversation|chat) (log|history)\b", re.I),
      _show_log_intent),
     (re.compile(r"\b(hide|close|dismiss)\b.{0,40}\b(conversation|chat) (log|history)\b", re.I),
@@ -469,6 +490,8 @@ class ConversationManager:
         # or cloud and passes it as the model name. Hermes unreachable → the
         # turn falls back to PAL's own tool loop.
         self.hermes = None
+        # Standing notes for the agent (fn() -> str), e.g. the bucket list.
+        self.prompt_extras: list = []
 
         # Local backend for the tool loop: "ollama" (default) or "vllm" (set by
         # vllm_backend.LLMBackendManager once pal-llm-control reports vLLM ready;
@@ -539,6 +562,14 @@ class ConversationManager:
         prompt = f"{self._system_prompt}\n\nCurrent date and time: {spoken_now(datetime.now().astimezone())}"
         if self.reply_hint:
             prompt += f"\n\n{self.reply_hint}"
+        for extra in self.prompt_extras:
+            try:
+                line = extra()
+            except Exception as e:
+                log.debug(f"prompt extra failed: {e}")
+                line = ""
+            if line:
+                prompt += f"\n\n{line}"
         if self._context_summary:
             prompt += (
                 "\n\n[Earlier in this conversation (summarized):]\n"

@@ -120,6 +120,22 @@ class BucketList:
         best = scored[0][0] if scored else 0
         return [i for s, i in scored if s == best and s >= 50]
 
+    def prompt_line(self, limit: int = 40) -> str:
+        """A short standing note for the agent: the list exists, what's on it,
+        and that it is not a Home Assistant to-do list."""
+        open_ = [i for i in self.ordered() if i["status"] == "open"]
+        if not open_:
+            titles = "nothing open yet"
+        else:
+            titles = "; ".join(i["title"] for i in open_[:limit])
+            if len(open_) > limit:
+                titles += f"; and {len(open_) - limit} more"
+        return ("[The household bucket list lives in PAL (tools list_bucket_list, "
+                "add_to_bucket_list, update_bucket_item, remove_from_bucket_list, "
+                "show_bucket_list). It is NOT a Home Assistant to-do list. Use these tools for "
+                "anything about it and never answer about it from memory. Open items: "
+                f"{titles}.]")
+
     def snapshot(self) -> dict:
         """What the views get: items in the organized order, categories, summary."""
         return {"items": self.ordered(), "categories": list(self.data["categories"]),
@@ -248,7 +264,7 @@ Rules:
 - order: position inside its category (1 = first).
 - merge_into: when an item is the same wish as another, the id of the item to
   keep; otherwise null. Only merge true duplicates.
-- summary: one or two friendly sentences: what stands out, e.g. a good pick for
+- summary: at most two short, friendly sentences (under 40 words): what stands out, e.g. a good pick for
   this season or an easy one to do this week. Mention the today date only if useful.
 """
 
@@ -354,6 +370,20 @@ def format_list(snap: dict, include_done: bool = False) -> str:
     if snap.get("summary"):
         head += f" This morning's note: {snap['summary']}"
     return head + "\n" + "\n".join(lines)
+
+
+def spoken_list(snap: dict, chat: bool = False) -> str:
+    """A plain answer (no ids) for when PAL answers without the model."""
+    open_ = [i for i in snap["items"] if i["status"] == "open"]
+    if not open_:
+        return "Your bucket list is empty for now."
+    if chat:
+        return f"Here's your bucket list: {len(open_)} open."
+    groups: dict[str, list[str]] = {}
+    for i in open_:
+        groups.setdefault(i["category"] or "new", []).append(i["title"])
+    parts = [f"{name}: {', '.join(t)}" for name, t in groups.items()]
+    return f"Your bucket list has {len(open_)} open item{'s' if len(open_) != 1 else ''}. " + ". ".join(parts) + "."
 
 
 def card(snap: dict, touched: list[str] | None = None) -> dict:

@@ -276,6 +276,8 @@ async def test_organize_tool_is_rate_limited(store, monkeypatch):
     ("add see the northern lights to my bucket list", "add_to_bucket_list", {"text": "see the northern lights"}),
     ("put I want to learn to surf on our bucket list", "add_to_bucket_list", {"text": "learn to surf"}),
     ("show me my bucket list", "show_bucket_list", {}),
+    ("what travel things are on our bucket list?", "list_bucket_list", {"spoken": True}),
+    ("cross the pasta class off the bucket list", "update_bucket_item", None),
     ("close the bucket-list", "hide_bucket_list", {}),
 ])
 def test_voice_hints(text, tool, args):
@@ -284,9 +286,9 @@ def test_voice_hints(text, tool, args):
     assert h.tool == tool and h.guard_args == args
 
 
-def test_question_is_not_a_hint():
+def test_unrelated_question_is_not_a_hint():
     from server.app.conversation import _match_intent_hint
-    assert _match_intent_hint("what's on my bucket list?") is None
+    assert _match_intent_hint("what is a bucket?") is None
 
 
 # ---- remote MCP ------------------------------------------------------------------------------------
@@ -375,3 +377,23 @@ def test_hub_forwards_bucket_messages_and_proxies_the_list():
     assert 'add_get("/api/bucket", self._proxy_to_ai_server)' in src
     app = (root / "rpi" / "web" / "app.js").read_text()
     assert 'case "show_bucket_list"' in app and "window.HALBucket" in app
+
+
+@pytest.mark.asyncio
+async def test_prompt_line_and_spoken_list(store):
+    assert "nothing open yet" in store.prompt_line()
+    a = await store.add("Learn pottery")
+    await store.add("Visit Rome")
+    line = store.prompt_line()
+    assert "Learn pottery; Visit Rome" in line and "NOT a Home Assistant to-do list" in line
+    spoken = bl.spoken_list(store.snapshot())
+    assert "2 open items" in spoken and a["id"] not in spoken
+    assert bl.spoken_list(store.snapshot(), chat=True) == "Here's your bucket list: 2 open."
+
+
+def test_prompt_extras_reach_the_voice_prompt():
+    from server.app.conversation import ConversationManager
+    cm = ConversationManager.__new__(ConversationManager)
+    cm._system_prompt, cm.reply_hint, cm._context_summary = "persona", "", ""
+    cm.prompt_extras = [lambda: "[bucket note]", lambda: 1 / 0]
+    assert "[bucket note]" in cm._build_system_prompt()
