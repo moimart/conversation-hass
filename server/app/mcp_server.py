@@ -149,9 +149,9 @@ def build_mcp_server(state: "AppState", *, allow: set[str] | None = None,
     async def list_bucket_list(category: str = "", include_done: bool = False) -> str:
         return await _call("list_bucket_list", {"category": category, "include_done": include_done})
 
-    @mcp.tool(name="add_to_bucket_list", description="Add a wish to the bucket list, in the user's words (the morning tidy-up categorizes it).")
-    async def add_to_bucket_list(text: str) -> str:
-        return await _call("add_to_bucket_list", {"text": text})
+    @mcp.tool(name="add_to_bucket_list", description="Add a wish to the bucket list, in the user's words (the morning tidy-up categorizes it). url: a link to keep with it (PAL fetches its title and preview); text may then be empty.")
+    async def add_to_bucket_list(text: str = "", url: str = "") -> str:
+        return await _call("add_to_bucket_list", {"text": text, "url": url})
 
     @mcp.tool(name="update_bucket_item", description=(
         "Change a bucket list item by id or a few of its words: done=true ticks it off "

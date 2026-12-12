@@ -490,6 +490,20 @@ A merge folds the duplicate's wordings into the kept item's `merged` list before
 An answer that isn't a usable plan changes nothing, and the run is retried after 15 minutes.
 "Tidy it up now" (settings page, apps, tool) runs the same thing at most once a minute.
 
+**Attachments** (`bucket_media.py`). A link is attached at once and previewed in the
+background by `link_preview.py`, which is written for a home network. It allows http(s)
+on ports 80/443 only and follows redirects by hand. Every hop is resolved and refused
+unless all of its addresses are public, and the connection goes to the checked address
+(Host header + SNI), so DNS rebinding can't reach the LAN. Reads are capped (HTML 1 MB,
+image 8 MB), and the preview image is re-encoded and stored locally. Photos go through the
+web chat's image sandbox (PIL in an isolated subprocess). Videos are moved aside as `.in`
+files (never served) and transcoded one at a time with the web chat's ffmpeg settings. An
+item with no words gets a placeholder title from its first link or its media; the
+organizer sees link titles and descriptions and names the item properly. A merge moves the
+duplicate's attachments onto the kept item. Android's share target is a native
+`ShareActivity` that reads the token and the home/gateway choice from the widget's
+encrypted store, so sharing never boots the WebView.
+
 ---
 
 ## Voice timers

@@ -33,6 +33,41 @@
 
         </activity>
 
+        <!-- Share sheet: "PAL · Bucket list" in other apps' share menus — adds the
+             shared link / text / photos / videos to the bucket list (ShareActivity).
+             Own task + noHistory so it never disturbs the main app. -->
+        <activity
+            android:name=".ShareActivity"
+            android:label="@string/share_label"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:theme="@style/PalShareTheme"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="sh.martinez.pal.companion.share"
+            android:launchMode="standard"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter android:label="@string/share_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter android:label="@string/share_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/share_label">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+
         <!-- PAL Round BLE link: relays the Round's TLS bytes to the PAL gateway
              (firmware/pal-round/BLE_LINK.md). -->
         <service

@@ -1106,8 +1106,9 @@ class AudioManager:
                     body = await up.read()
                     # Orb media URLs are versioned (?v=), so let the browser
                     # keep them; everything else stays uncached as before.
+                    # Bucket list media names are content-unique, so they cache too.
                     cache = (up.headers.get("Cache-Control", "public, max-age=86400")
-                             if request.path.startswith("/orbs/")
+                             if request.path.startswith(("/orbs/", "/api/bucket/media/"))
                              else "no-cache, no-store, must-revalidate")
                     return web.Response(
                         status=up.status,
@@ -1213,6 +1214,7 @@ class AudioManager:
         # Voice notes view: list (+ ?q= search) and per-note delete.
         app.router.add_get("/api/notes", self._proxy_to_ai_server)
         app.router.add_get("/api/bucket", self._proxy_to_ai_server)   # kiosk is read-only
+        app.router.add_get(r"/api/bucket/media/{name:[0-9a-f]{24}(-t)?\.(jpg|mp4)}", self._proxy_to_ai_server)
         app.router.add_delete(r"/api/notes/{note_id:\d+}", self._proxy_to_ai_server)
         app.router.add_get(r"/themes/{name}/{filename}", self._proxy_to_ai_server)
         app.router.add_get(r"/orbs/{orb}/{filename}", self._proxy_to_ai_server)

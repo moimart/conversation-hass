@@ -83,6 +83,194 @@ export function mountBucket(root) {
         return Object.assign(h, extra || {});
     }
 
+    /* === attachments: shared links, photos, videos =========================
+       Media live on PAL (names like <24 hex>.jpg / -t.jpg / .mp4), never on
+       third-party hosts. Kiosk: same-origin through the hub proxy, display
+       only. Mobile: fetched with the Bearer header into object URLs (like the
+       conversation log's images — no token in URLs), tap to open full screen. */
+
+    const MEDIA_NAME = /^[0-9a-f]{24}(-t)?\.(jpg|mp4)$/;
+    const blobUrls = new Map();          // name -> Promise<object URL>
+
+    function mediaPath(name) {
+        return MEDIA_NAME.test(name || "") ? `/api/bucket/media/${name}` : "";
+    }
+    function mediaUrl(name) {
+        const path = mediaPath(name);
+        if (!path) return Promise.resolve("");
+        if (!isMobile) return Promise.resolve(path);
+        if (!blobUrls.has(name)) {
+            const p = fetch(`${base()}${path}`, { headers: authHeaders() })
+                .then((r) => { if (!r.ok) throw new Error(`media ${r.status}`); return r.blob(); })
+                .then((b) => URL.createObjectURL(b))
+                .catch((e) => { blobUrls.delete(name); throw e; });
+            blobUrls.set(name, p);
+        }
+        return blobUrls.get(name);
+    }
+    function releaseMedia() {
+        for (const p of blobUrls.values()) p.then((u) => URL.revokeObjectURL(u)).catch(() => {});
+        blobUrls.clear();
+    }
+    function setImg(img, name, onFail) {
+        mediaUrl(name).then((u) => { if (u) img.src = u; else onFail(); }).catch(onFail);
+    }
+    function safeHttp(url) {
+        try {
+            const u = new URL(url);
+            return (u.protocol === "http:" || u.protocol === "https:") ? u.href : "";
+        } catch (_) { return ""; }
+    }
+    function fmtDur(s) {
+        s = Math.max(0, Math.round(Number(s) || 0));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    }
+    function span(cls, text) {
+        const e = document.createElement("span");
+        e.className = cls;
+        e.textContent = text;
+        return e;
+    }
+
+    function buildThumb(a) {
+        const box = document.createElement(isMobile ? "button" : "div");
+        box.className = "batt-thumb" + (a.kind === "video" ? " is-video" : "");
+        if (isMobile) box.type = "button";
+        if (a.kind === "video" && a.status === "processing") {
+            box.classList.add("is-processing");
+            box.appendChild(span("batt-note", "Processing video…"));
+            if (isMobile) box.disabled = true;
+            return box;
+        }
+        if (a.kind === "video" && a.status === "failed") {
+            box.classList.add("is-failed");
+            box.appendChild(span("batt-note", "Video couldn’t be processed"));
+            if (isMobile) box.disabled = true;
+            return box;
+        }
+        const thumb = a.thumb || (a.kind === "image" ? a.file : "");
+        if (mediaPath(thumb)) {
+            const img = document.createElement("img");
+            img.alt = "";
+            img.loading = "lazy";
+            img.decoding = "async";
+            setImg(img, thumb, () => box.classList.add("is-broken"));
+            box.appendChild(img);
+        }
+        if (a.kind === "video") {
+            box.appendChild(span("batt-play", "▶"));
+            if (a.duration) box.appendChild(span("batt-dur", fmtDur(a.duration)));
+        }
+        if (isMobile) {
+            box.setAttribute("aria-label", a.kind === "video" ? "Play video" : "Open photo");
+            box.addEventListener("click", (e) => {
+                e.stopPropagation();
+                if (a.kind === "video") openLightbox("video", a.file, thumb);
+                else openLightbox("image", a.file || thumb);
+            });
+        }
+        return box;
+    }
+
+    function buildLink(a) {
+        const href = safeHttp(a.url);
+        const card = document.createElement(isMobile && href ? "button" : "div");
+        card.className = "batt-link";
+        if (card.tagName === "BUTTON") {
+            card.type = "button";
+            card.addEventListener("click", (e) => {
+                e.stopPropagation();
+                window.open(href, "_blank", "noopener");
+            });
+        }
+        if (mediaPath(a.image)) {
+            const img = document.createElement("img");
+            img.className = "batt-link-img";
+            img.alt = "";
+            img.loading = "lazy";
+            setImg(img, a.image, () => img.remove());
+            card.appendChild(img);
+        }
+        const txt = document.createElement("div");
+        txt.className = "batt-link-text";
+        let site = a.site || "";
+        if (!site && href) { try { site = new URL(href).hostname.replace(/^www\./, ""); } catch (_) {} }
+        if (site) txt.appendChild(span("batt-site", site));
+        txt.appendChild(span("batt-ltitle", a.title || site || a.url || "Link"));
+        if (a.description) txt.appendChild(span("batt-desc", a.description));
+        card.appendChild(txt);
+        return card;
+    }
+
+    function buildAttachments(atts) {
+        const box = document.createElement("div");
+        box.className = "batt";
+        const links = atts.filter((a) => a.kind === "link");
+        const media = atts.filter((a) => a.kind === "image" || a.kind === "video");
+        for (const a of links) box.appendChild(buildLink(a));
+        if (media.length) {
+            const strip = document.createElement("div");
+            strip.className = "batt-strip" + (media.length === 1 ? " is-single" : "");
+            for (const a of media) {
+                const t = buildThumb(a);
+                const w = Number(a.width), h = Number(a.height);
+                if (media.length === 1 && w > 0 && h > 0 && a.status !== "processing" && a.status !== "failed") {
+                    t.style.aspectRatio = String(Math.min(1.9, Math.max(0.75, w / h)));
+                }
+                strip.appendChild(t);
+            }
+            box.appendChild(strip);
+        }
+        return box;
+    }
+
+    // Full-screen viewer (mobile only): a photo, or a video with controls.
+    const lightbox = document.createElement("div");
+    lightbox.className = "batt-lightbox";
+    lightbox.addEventListener("click", (e) => { if (e.target === lightbox) closeLightbox(); });
+    const lbClose = document.createElement("button");
+    lbClose.className = "batt-lb-close";
+    lbClose.setAttribute("aria-label", "Close");
+    lbClose.innerHTML = "&#x2715;";
+    lbClose.addEventListener("click", (e) => { e.stopPropagation(); closeLightbox(); });
+    let lbSeq = 0;
+    if (isMobile) overlay.appendChild(lightbox);
+
+    function openLightbox(kind, name, posterName) {
+        const seq = ++lbSeq;
+        lightbox.replaceChildren(lbClose);
+        const wait = span("batt-lb-wait", kind === "video" ? "Loading video…" : "Loading…");
+        lightbox.appendChild(wait);
+        lightbox.classList.add("visible");
+        mediaUrl(name).then((u) => {
+            if (seq !== lbSeq || !u) return;
+            wait.remove();
+            if (kind === "video") {
+                const v = document.createElement("video");
+                v.controls = true;
+                v.playsInline = true;
+                v.preload = "auto";
+                if (mediaPath(posterName)) mediaUrl(posterName).then((p) => { if (p) v.poster = p; }).catch(() => {});
+                v.src = u;
+                lightbox.appendChild(v);
+                v.play().catch(() => {});
+            } else {
+                const img = document.createElement("img");
+                img.alt = "";
+                img.src = u;
+                lightbox.appendChild(img);
+            }
+        }).catch(() => {
+            if (seq === lbSeq) wait.textContent = "Couldn’t load it. Tap to close.";
+        });
+    }
+    function closeLightbox() {
+        lbSeq++;
+        lightbox.querySelectorAll("video").forEach((v) => { try { v.pause(); } catch (_) {} });
+        lightbox.classList.remove("visible");
+        lightbox.replaceChildren();
+    }
+
     /* === timers (notes.js pattern) ======================================== */
 
     function clearTimers() {
@@ -367,6 +555,7 @@ export function mountBucket(root) {
             main.appendChild(det);
         }
 
+
         const meta = [];
         if (item.status === "done" && item.done_at) meta.push(["bucket-when", `Done ${dayLabel(item.done_at)}`]);
         if (item.status === "open" && item.priority === 1) meta.push(["bucket-badge soon", "Soon"]);
@@ -386,6 +575,9 @@ export function mountBucket(root) {
             }
             main.appendChild(m);
         }
+
+        const atts = Array.isArray(item.attachments) ? item.attachments.filter((a) => a && a.kind) : [];
+        if (atts.length) main.appendChild(buildAttachments(atts));
         row.appendChild(main);
 
         if (isMobile) {
@@ -398,7 +590,7 @@ export function mountBucket(root) {
 
             let pressTimer = null;
             row.addEventListener("pointerdown", (e) => {
-                if (e.target.closest("button, input")) return;
+                if (e.target.closest("button, input, .batt")) return;
                 pressTimer = setTimeout(() => { pressTimer = null; openMenu(item); }, LONG_PRESS_MS);
             });
             for (const ev of ["pointerup", "pointerleave", "pointercancel", "pointermove"]) {
@@ -564,6 +756,8 @@ export function mountBucket(root) {
         if (pendingDismissPromise) return pendingDismissPromise;
         if (document.activeElement && root.contains(document.activeElement)) document.activeElement.blur();
         editing = null; editMode = "";
+        closeLightbox();
+        setTimeout(() => { if (!isShown()) releaseMedia(); }, 1200);
 
         pendingDismissPromise = new Promise((resolve) => {
             pendingDismissResolve = resolve;

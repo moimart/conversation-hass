@@ -406,3 +406,9 @@ async def test_organize_with_nothing_open_clears_the_old_note(store):
         raise AssertionError("not called")
     await store.organize(llm)
     assert store.data["categories"] == [] and store.data["summary"] == ""
+
+
+def test_add_this_is_hint_only():
+    from server.app.conversation import _match_intent_hint
+    h = _match_intent_hint("add this to my bucket list")
+    assert h.tool == "add_to_bucket_list" and h.guard_args is None and "attach=true" in h.sentence

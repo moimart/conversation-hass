@@ -14,4 +14,14 @@
     <string name="widget_sample_meta_1">09:41 · 0:11</string>
     <string name="widget_sample_text_2">Call the dentist on Monday about the appointment</string>
     <string name="widget_sample_meta_2">Yesterday 18:20 · 0:04</string>
+    <!-- Share sheet: add shared links / photos / videos / text to the bucket list -->
+    <string name="share_label">Bucket list</string>
+    <string name="share_title">Add to the bucket list</string>
+    <string name="share_note_hint">Add a note (optional)</string>
+    <string name="share_cancel">Cancel</string>
+    <string name="share_add">Add to bucket list</string>
+    <string name="share_open_pal">Open PAL</string>
+    <string name="share_not_paired">Open PAL and pair this phone first.</string>
+    <string name="share_nothing">There is nothing here to add.</string>
+    <string name="share_done">Added to your bucket list</string>
 </resources>

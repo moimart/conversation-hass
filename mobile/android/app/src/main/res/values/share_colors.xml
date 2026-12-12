@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The share sheet (ShareActivity): PAL's dark look. -->
+<resources>
+    <color name="share_scrim">#99000000</color>
+    <color name="share_card">#171a21</color>
+    <color name="share_field">#232731</color>
+    <color name="share_border">#2e3340</color>
+    <color name="share_text">#ECEAE6</color>
+    <color name="share_dim">#9A9DA6</color>
+    <color name="share_accent">#E8743B</color>
+    <color name="share_on_accent">#1A0E07</color>
+    <color name="share_error">#FF8A80</color>
+</resources>

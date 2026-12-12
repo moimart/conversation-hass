@@ -541,6 +541,7 @@ class MediaSink:
         self.entities = Tracker()      # lights / switches / thermostats / players touched
         self.extra_cards: list[dict] = []  # e.g. a calendar preview
         self.tool_names: list[str] = []    # MCP tools the agent called this turn
+        self.user_media: list[tuple[str, str]] = []   # (path, "image"|"video") sent this turn
         self.calendar_hint: dict | None = None  # the time the question names
         from .webchat_cards import CalendarReads
         self.calendar_reads = CalendarReads()
@@ -831,6 +832,9 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
     async with state.webchat.turn_lock:
         sink = MediaSink(thread)
         sink.calendar_hint = cal_hint
+        # what the user sent with this message (a bucket list item can keep it)
+        sink.user_media = [(os.path.join(thread.dir, a["name"]), a["kind"]) for a in attachments
+                           if a.get("kind") in ("image", "video") and a.get("name")]
         state.webchat_sink = sink
         t0 = time.monotonic()
         try:

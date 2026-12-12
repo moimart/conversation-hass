@@ -31,6 +31,8 @@ MAX_ITEMS = 500
 MAX_TEXT = 300
 MAX_DETAILS = 300
 MAX_CATEGORY = 40
+MAX_ATTACHMENTS = 12
+MEDIA_NAME = re.compile(r"^[0-9a-f]{24}(-t)?\.(jpg|mp4)$")
 DEFAULT_TIME = "07:00"
 ORGANIZE_MIN_GAP_S = 60          # "organize now" can't be hammered
 
@@ -152,20 +154,35 @@ class BucketList:
         return [dict(i) for i in sorted(self.data["items"], key=key)]
 
     # ---- writes -------------------------------------------------------------------
-    async def add(self, text: str, added_by: str = "") -> dict:
+    @property
+    def media_dir(self) -> str:
+        return os.path.join(os.path.dirname(self.path) or ".", "bucket_media")
+
+    def media_path(self, name: str) -> str | None:
+        if not MEDIA_NAME.match(name or ""):
+            return None
+        p = os.path.join(self.media_dir, name)
+        return p if os.path.isfile(p) else None
+
+    async def add(self, text: str, added_by: str = "", *, shared: bool = False) -> dict:
+        """`shared` = a link or media follows, so the text may be empty (the item
+        is titled from the link, or "Shared by …" until someone renames it)."""
         text = _clean(text, MAX_TEXT)
-        if not text:
+        if not text and not shared:
             raise ValueError("Say what to add to the bucket list.")
+        placeholder = not text
         async with self._lock:
             for i in self.data["items"]:     # the same words again → that item
-                if i["status"] == "open" and i["text"].lower() == text.lower():
+                if text and not shared and i["status"] == "open" and i["text"].lower() == text.lower():
                     return dict(i)
             if len(self.data["items"]) >= MAX_ITEMS:
                 raise ValueError("The bucket list is full (500 items). Tick some off first.")
-            item = {"id": "b" + secrets.token_hex(4), "text": text, "title": text,
+            title = text or f"Shared by {_clean(added_by, 60) or 'someone'}"
+            item = {"id": "b" + secrets.token_hex(4), "text": text, "title": title,
                     "category": "", "details": "", "priority": None, "status": "open",
                     "added_by": _clean(added_by, 60), "added_at": _now(), "done_at": None,
-                    "updated_at": _now(), "merged": [], "new": True, "order": 0}
+                    "updated_at": _now(), "merged": [], "new": True, "order": 0,
+                    "attachments": [], "placeholder_title": placeholder}
             self.data["items"].append(item)
             self._save()
         await self._changed({"op": "add", "id": item["id"]})
@@ -180,6 +197,7 @@ class BucketList:
                 t = _clean(fields["title"], MAX_TEXT)
                 if t:
                     item["title"] = t
+                    item["placeholder_title"] = False
             if "details" in fields and fields["details"] is not None:
                 item["details"] = _clean(fields["details"], MAX_DETAILS)
             if "category" in fields and fields["category"] is not None:
@@ -201,14 +219,91 @@ class BucketList:
 
     async def remove(self, item_id: str) -> bool:
         async with self._lock:
-            before = len(self.data["items"])
-            self.data["items"] = [i for i in self.data["items"] if i["id"] != item_id]
-            gone = len(self.data["items"]) != before
+            item = self.get(item_id)
+            gone = item is not None
             if gone:
+                self.data["items"] = [i for i in self.data["items"] if i["id"] != item_id]
                 self._save()
+                self._delete_files(item.get("attachments", []))
         if gone:
             await self._changed({"op": "remove", "id": item_id})
         return gone
+
+    # ---- attachments -------------------------------------------------------------------
+    def _delete_files(self, atts: list[dict]) -> None:
+        for a in atts:
+            for k in ("file", "thumb", "image"):
+                p = self.media_path(a.get(k) or "")
+                if p:
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+
+    async def add_attachment(self, item_id: str, att: dict) -> dict | None:
+        """Append an attachment ({kind, …}); returns it with its id, or None."""
+        async with self._lock:
+            item = self.get(item_id)
+            if item is None:
+                return None
+            atts = item.setdefault("attachments", [])
+            if len(atts) >= MAX_ATTACHMENTS:
+                raise ValueError(f"An item can hold {MAX_ATTACHMENTS} attachments.")
+            att = dict(att, id="a" + secrets.token_hex(4))
+            atts.append(att)
+            self._retitle(item)
+            item["updated_at"] = _now()
+            self._save()
+            out = dict(att)
+        await self._changed({"op": "attach", "id": item_id})
+        return out
+
+    async def update_attachment(self, item_id: str, att_id: str, **fields) -> dict | None:
+        async with self._lock:
+            item = self.get(item_id)
+            att = next((a for a in (item or {}).get("attachments", []) if a["id"] == att_id), None)
+            if att is None:
+                return None
+            att.update(fields)
+            self._retitle(item)
+            item["updated_at"] = _now()
+            self._save()
+            out = dict(att)
+        await self._changed({"op": "attach", "id": item_id})
+        return out
+
+    async def remove_attachment(self, item_id: str, att_id: str) -> bool:
+        async with self._lock:
+            item = self.get(item_id)
+            atts = (item or {}).get("attachments", [])
+            att = next((a for a in atts if a["id"] == att_id), None)
+            if att is None:
+                return False
+            item["attachments"] = [a for a in atts if a["id"] != att_id]
+            item["updated_at"] = _now()
+            self._save()
+            self._delete_files([att])
+        await self._changed({"op": "attach", "id": item_id})
+        return True
+
+    @staticmethod
+    def _retitle(item: dict) -> None:
+        """An item added with no words takes its link's title (or "Photo/Video
+        shared by …") until someone or the morning tidy-up names it."""
+        if not item.get("placeholder_title"):
+            return
+        atts = item.get("attachments", [])
+        link = next((a for a in atts if a["kind"] == "link" and a.get("title")), None)
+        who = item.get("added_by") or "someone"
+        if link:
+            item["title"] = _clean(link["title"], MAX_TEXT)
+        elif atts:
+            kinds = {a["kind"] for a in atts}
+            n = len(atts)
+            noun = ("Video" if kinds == {"video"} else "Photo" if kinds == {"image"} else "Media")
+            if n > 1:
+                noun = {"Video": "Videos", "Photo": "Photos"}.get(noun, noun)
+            item["title"] = f"{noun} shared by {who}"
 
     # ---- the morning tidy-up --------------------------------------------------------
     async def organize(self, llm) -> dict:
@@ -226,7 +321,8 @@ class BucketList:
             return {"organized": 0, "merged": 0}
         payload = [{"id": i["id"], "text": i["text"], "title": i["title"],
                     "category": i["category"], "details": i["details"],
-                    "priority": i["priority"], "also_said": i.get("merged", [])}
+                    "priority": i["priority"], "also_said": i.get("merged", []),
+                    **({"attachments": attachment_summary(i)} if i.get("attachments") else {})}
                    for i in open_items]
         done = [i["title"] for i in self.data["items"] if i["status"] == "done"][-30:]
         messages = [{"role": "system", "content": ORGANIZER_PROMPT},
@@ -265,6 +361,10 @@ Rules:
   No prices you aren't sure of, no links.
 - priority: 1 = soon / time-sensitive / easy win, 2 = normal, 3 = someday.
 - order: position inside its category (1 = first).
+- attachments: links (with their page title/description), photos and videos the
+  user shared. When the text is empty or just a link, title the item from the link
+  (e.g. a recipe page → "Cook <dish>", a place → "Visit <place>"). An item with only
+  photos/videos and no words keeps its title unless the user's words say more.
 - merge_into: when an item is the same wish as another, the id of the item to
   keep; otherwise null. Only merge true duplicates.
 - summary: at most two short, friendly sentences (under 40 words): what stands out, e.g. a good pick for
@@ -315,6 +415,7 @@ def apply_plan(data: dict, plan: dict) -> dict:
         title = _clean(p.get("title"), MAX_TEXT)
         if title:
             item["title"] = title
+            item["placeholder_title"] = False
         cat = _clean(p.get("category"), MAX_CATEGORY)
         if cat:
             item["category"] = cat
@@ -335,8 +436,10 @@ def apply_plan(data: dict, plan: dict) -> dict:
         if target["id"] in gone or item["id"] in gone:
             continue
         for t in [item["text"], *item.get("merged", [])]:
-            if t not in target["merged"] and t != target["text"]:
+            if t and t not in target["merged"] and t != target["text"]:
                 target["merged"].append(t)
+        room = MAX_ATTACHMENTS - len(target.setdefault("attachments", []))
+        target["attachments"].extend(item.get("attachments", [])[:max(0, room)])
         if not target["details"] and item["details"]:
             target["details"] = item["details"]
         gone.add(item["id"])
@@ -352,6 +455,20 @@ def apply_plan(data: dict, plan: dict) -> dict:
 
 # ---- formatting for the agent ---------------------------------------------------------
 
+def attachment_summary(item: dict) -> list[str]:
+    out = []
+    for a in item.get("attachments", []):
+        if a["kind"] == "link":
+            bits = [a.get("title") or "", a.get("site") or "", a.get("description") or ""]
+            out.append("link: " + " — ".join(b for b in bits if b) + f" <{a.get('url', '')}>")
+        elif a["kind"] == "image":
+            out.append("photo")
+        elif a["kind"] == "video":
+            d = int(a.get("duration") or 0)
+            out.append(f"video {d // 60}:{d % 60:02d}" if d else "video")
+    return out
+
+
 def format_list(snap: dict, include_done: bool = False) -> str:
     items = [i for i in snap["items"] if include_done or i["status"] == "open"]
     if not items:
@@ -366,7 +483,9 @@ def format_list(snap: dict, include_done: bool = False) -> str:
             cat = c
         extra = f" — {i['details']}" if i["details"] else ""
         pr = {1: " [soon]", 3: " [someday]"}.get(i.get("priority"), "")
-        lines.append(f"  - {i['title']}{pr}{extra} (id {i['id']})")
+        att = attachment_summary(i)
+        att_txt = f" [{'; '.join(att)}]" if att else ""
+        lines.append(f"  - {i['title']}{pr}{extra}{att_txt} (id {i['id']})")
     open_n = sum(1 for i in snap["items"] if i["status"] == "open")
     done_n = sum(1 for i in snap["items"] if i["status"] == "done")
     head = f"Bucket list: {open_n} open, {done_n} done."
@@ -400,7 +519,8 @@ def card(snap: dict, touched: list[str] | None = None) -> dict:
             order.append(name)
         groups[name].append({"id": i["id"], "title": i["title"], "details": i["details"],
                              "priority": i.get("priority"), "status": i["status"],
-                             "new": bool(i.get("new"))})
+                             "new": bool(i.get("new")),
+                             "attachments": [dict(a) for a in i.get("attachments", [])]})
     return {"domain": "bucket", "title": "Bucket list",
             "summary": snap.get("summary", ""), "organized_at": snap.get("organized_at"),
             "open": sum(1 for i in snap["items"] if i["status"] == "open"),

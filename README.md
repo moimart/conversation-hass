@@ -194,6 +194,11 @@ A shared list of the things the household wants to do, see, learn or try one day
 - **By voice** (hub, phones, watches, house phones): *"add learning to sail to our bucket list"*,
   *"show my bucket list"*, *"what travel things are on the bucket list?"*, *"I ran the marathon,
   tick it off"*, *"pick one for this weekend"*.
+- **Share from any Android app**: *Share → Bucket list* (PAL icon) takes a link, text, a
+  photo or video, or several photos and videos at once. Add a note if you like, tap *Add to
+  bucket list*, and it uploads without opening the app. Links get their page title,
+  description and preview picture. An item shared with no words is named after its link,
+  or "Photo shared by …" until the morning tidy-up or you rename it.
 - **In the apps**: the bucket list button next to the notes button opens the list. Add items,
   tap the circle to tick one off, rename or delete from the ⋯ menu, or tidy it up right away.
   The hub shows the same view (read-only) when you ask for it.
@@ -210,7 +215,16 @@ adds a short helpful detail (best season, how to start), sets a priority (soon /
 someday), merges duplicates and writes a one-line note on what stands out. It never deletes or
 finishes anything. The words you added are kept on each item, and a merged duplicate's wording
 stays on the item it was merged into. New items appear at the top under *New* until the next
-tidy-up. The list lives in `server/runtime/bucket_list.json`.
+tidy-up. The list lives in `server/runtime/bucket_list.json`; photos, videos and link
+previews in `server/runtime/bucket_media/`.
+
+Attachments show everywhere: photo thumbnails (tap for full size), videos (tap to play),
+and link cards with the page's picture, title and site. Photos are re-encoded (≤1600 px,
+plus a thumbnail). Videos are converted in the background (H.264, ≤720 px, ≤3 minutes) and
+show as *processing* until they're ready. PAL fetches link previews itself: only public
+web addresses, never anything on your home network, and the preview picture is stored on
+PAL so the views never load third-party images. In the web chat, *"add this to my bucket
+list"* with a photo or video attached keeps that photo or video with the item.
 
 ---
 

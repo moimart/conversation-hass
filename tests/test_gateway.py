@@ -811,3 +811,42 @@ async def test_chat_path_serves_the_bucket_list(client, monkeypatch):
         r = await cl.request(method, path)
         assert r.status == 200 and (await r.json())["path"] == "/webchat" + path[len("/chat"):], path
     assert (await cl.request("POST", "/chat/api/bucket/organize")).status == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/api/bucket/b0123abcd/media"),
+    ("DELETE", "/api/bucket/b0123abcd/media/a0123abcd"),
+    ("GET", "/api/bucket/media/0123456789abcdef01234567.jpg"),
+    ("GET", "/api/bucket/media/0123456789abcdef01234567-t.jpg"),
+])
+async def test_bucket_media_routes_need_token(client, method, path):
+    cl, state = client
+    assert (await cl.request(method, path)).status == 401
+    assert (await cl.request(method, path, headers=_auth())).status == 200
+    assert (method, path) in state["proxied"]
+
+
+@pytest.mark.asyncio
+async def test_bucket_media_takes_the_token_in_the_query(client):
+    cl, _state = client
+    path = "/api/bucket/media/0123456789abcdef01234567.mp4"
+    assert (await cl.get(path + "?token=bad")).status == 401
+    assert (await cl.get(path + "?token=" + _auth()["Authorization"][7:])).status == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/bucket/media/../../x.jpg", "/api/bucket/media/abc.jpg",
+                                  "/api/bucket/media/0123456789abcdef01234567.png"])
+async def test_bucket_media_names_are_strict(client, path):
+    cl, _state = client
+    assert (await cl.get(path, headers=_auth())).status == 404
+
+
+@pytest.mark.asyncio
+async def test_chat_path_serves_bucket_media(client, monkeypatch):
+    cl, _state = client
+    monkeypatch.setattr(gw_mod, "CHAT_PATH", "/chat")
+    r = await cl.get("/chat/api/bucket/media/0123456789abcdef01234567-t.jpg")
+    assert r.status == 200 and (await r.json())["path"] == "/webchat/api/bucket/media/0123456789abcdef01234567-t.jpg"
+    assert (await cl.post("/chat/api/bucket/b0123abcd/media")).status == 404

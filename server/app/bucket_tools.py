@@ -59,16 +59,42 @@ def register(tools, state, show_targets) -> None:
     NOT_READY = "The bucket list isn't available right now."
 
     async def add(args: dict) -> str:
+        from .bucket_media import attach_existing, attach_link
+        from .link_preview import Blocked, find_url
         b = store()
         if b is None:
             return NOT_READY
+        text = " ".join(str(args.get("text") or "").split())
+        url = str(args.get("url") or "").strip() or find_url(text)
+        if url and text == url:
+            text = ""
+        sink = getattr(state, "webchat_sink", None)
+        media = list(getattr(sink, "user_media", []) or []) if (sink is not None and args.get("attach")) else []
         try:
-            item = await b.add(str(args.get("text") or ""), added_by=who())
+            item = await b.add(text, added_by=who(), shared=bool(url or media))
         except ValueError as e:
             return str(e)
+        notes = []
+        if url:
+            try:
+                await attach_link(b, item["id"], url, wait=True)
+                notes.append("the link")
+            except Blocked as e:
+                notes.append(f"(the link couldn't be added: {e})")
+        n_media = 0
+        for path, kind in media[:10]:
+            try:
+                if await attach_existing(b, item["id"], path, kind):
+                    n_media += 1
+            except Exception as e:
+                log.info(f"[bucket] chat media not attached: {e}")
+        if n_media:
+            notes.append(f"{n_media} photo/video{'s' if n_media != 1 else ''} from the chat")
+        item = b.get(item["id"]) or item
         to_chat(item["id"])
         n = sum(1 for i in b.data["items"] if i["status"] == "open")
-        return (f"Added to the bucket list: \"{item['title']}\" (id {item['id']}). "
+        with_ = f" with {' and '.join(notes)}" if notes else ""
+        return (f"Added to the bucket list{with_}: \"{item['title']}\" (id {item['id']}). "
                 f"{n} open item{'s' if n != 1 else ''} now; it gets sorted into a category "
                 f"in the morning tidy-up.")
 
@@ -163,10 +189,13 @@ def register(tools, state, show_targets) -> None:
         "add_to_bucket_list",
         "Add something to the household's bucket list (things to do, see, learn or try one "
         "day). Use for 'add X to my bucket list', 'put X on the bucket list', 'one day I want "
-        "to X, remember that'. Pass the wish in the user's words; the morning tidy-up sorts it.",
+        "to X, remember that'. Pass the wish in the user's words; the morning tidy-up sorts it. "
+        "A link the user gives goes in url; in the web chat, set attach=true when they sent a "
+        "photo or video for it ('add this to my bucket list').",
         {"type": "object", "properties": {
-            "text": {"type": "string", "description": "The wish, e.g. 'see the northern lights'"}},
-         "required": ["text"]},
+            "text": {"type": "string", "description": "The wish, e.g. 'see the northern lights' (may be empty when a link is given)"},
+            "url": {"type": "string", "description": "A link to keep with it (a place, recipe, event, video …)"},
+            "attach": {"type": "boolean", "description": "Web chat: attach the photos/videos the user sent with this message"}}},
         add)
     tools.register(
         "list_bucket_list",

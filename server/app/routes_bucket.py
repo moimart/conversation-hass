@@ -7,22 +7,33 @@ the `bucket` permission — watches — gets 403):
   PATCH  /api/bucket/{id}            {title?, status?, category?, details?, priority?}
   DELETE /api/bucket/{id}            204 / 404
   POST   /api/bucket/organize        tidy it up now (once a minute) → {report, ...list}
+  POST   /api/bucket                 also {url} (or a link inside text) and {media: n}
+                                     (photos/videos follow, so text may be empty)
+  POST   /api/bucket/{id}/media      raw photo/video body (Content-Type image/* | video/*)
+                                     → 202 {item}; videos finish in the background
+  DELETE /api/bucket/{id}/media/{aid}
+  GET    /api/bucket/media/{name}    the files (Bearer or ?token=, for <img>/<video>)
 
 Web chat (its session cookie, same-origin):
-  GET/POST /webchat/api/bucket, PATCH/DELETE /webchat/api/bucket/{id}
+  GET/POST /webchat/api/bucket, PATCH/DELETE /webchat/api/bucket/{id},
+  GET /webchat/api/bucket/media/{name}, DELETE /webchat/api/bucket/{id}/media/{aid}
 """
 from __future__ import annotations
 
 import logging
+import os
 import re
+import tempfile
 
 from fastapi import APIRouter, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 log = logging.getLogger("hal.bucket")
 router = APIRouter()
 
 _ID = re.compile(r"^b[0-9a-f]{8}$")
+_AID = re.compile(r"^a[0-9a-f]{8}$")
+MAX_MEDIA_PER_SHARE = 10
 
 
 def _state(request: Request):
@@ -73,12 +84,94 @@ async def _list(state):
 
 
 async def _add(state, request: Request, who: str):
+    from .bucket_media import attach_link
+    from .link_preview import Blocked, check_url, find_url
     body = await _body(request)
+    text = " ".join(str(body.get("text") or "").split())
+    url = str(body.get("url") or "").strip() or find_url(text)
+    if url and text.strip() == url:
+        text = ""                                    # just a link: titled from its page
     try:
-        item = await state.bucket.add(str(body.get("text") or ""), added_by=who)
+        media = max(0, min(MAX_MEDIA_PER_SHARE, int(body.get("media") or 0)))
+    except (TypeError, ValueError):
+        media = 0
+    if url:
+        try:
+            check_url(url)
+        except Blocked as e:
+            return JSONResponse({"error": f"That link can't be added ({e})."}, status_code=400)
+    try:
+        item = await state.bucket.add(text, added_by=who, shared=bool(url or media))
+        if url:
+            await attach_link(state.bucket, item["id"], url)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
-    return JSONResponse(item, status_code=201)
+    return JSONResponse(state.bucket.get(item["id"]) or item, status_code=201)
+
+
+class _TooLarge(Exception):
+    pass
+
+
+async def _save_body(request: Request, folder: str, cap: int) -> str:
+    """Stream the request body to a temp file (≤ cap) and return its path."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > cap:
+        raise _TooLarge()
+    os.makedirs(folder, exist_ok=True)
+    fd, path = tempfile.mkstemp(dir=folder, suffix=".in")
+    size = 0
+    try:
+        with os.fdopen(fd, "wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > cap:
+                    raise _TooLarge()
+                f.write(chunk)
+    except BaseException:
+        os.remove(path)
+        raise
+    if size == 0:
+        os.remove(path)
+        raise ValueError("The upload was empty.")
+    return path
+
+
+async def _upload(state, request: Request, item_id: str):
+    from .bucket_media import MAX_UPLOAD, attach_file
+    if not _ID.match(item_id) or state.bucket.get(item_id) is None:
+        return Response(status_code=404)
+    mime = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if not mime.startswith(("image/", "video/")):
+        return JSONResponse({"error": "Only photos and videos can be attached."}, status_code=415)
+    try:
+        path = await _save_body(request, state.bucket.media_dir, MAX_UPLOAD)
+    except _TooLarge:
+        return JSONResponse({"error": "That file is too big (300 MB at most)."}, status_code=413)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    try:
+        att = await attach_file(state.bucket, item_id, path, mime)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    if att is None:
+        return Response(status_code=404)
+    return JSONResponse({"attachment": att, "item": state.bucket.get(item_id)}, status_code=202)
+
+
+async def _detach(state, item_id: str, att_id: str):
+    if not (_ID.match(item_id) and _AID.match(att_id)):
+        return Response(status_code=404)
+    return Response(status_code=204 if await state.bucket.remove_attachment(item_id, att_id) else 404)
+
+
+def _media(state, name: str):
+    path = state.bucket.media_path(name)
+    if path is None:
+        return Response(status_code=404)
+    return FileResponse(path, media_type="video/mp4" if name.endswith(".mp4") else "image/jpeg",
+                        headers={"Cache-Control": "private, max-age=604800, immutable",
+                                 "X-Content-Type-Options": "nosniff"})
 
 
 async def _patch(state, request: Request, item_id: str):
@@ -118,6 +211,34 @@ async def patch_bucket(item_id: str, request: Request):
 async def delete_bucket(item_id: str, request: Request):
     state = _state(request)
     return _denied(state, request) or await _delete(state, item_id)
+
+
+@router.post("/api/bucket/{item_id}/media")
+async def upload_bucket_media(item_id: str, request: Request):
+    state = _state(request)
+    return _denied(state, request) or await _upload(state, request, item_id)
+
+
+@router.delete("/api/bucket/{item_id}/media/{att_id}")
+async def delete_bucket_media(item_id: str, att_id: str, request: Request):
+    state = _state(request)
+    return _denied(state, request) or await _detach(state, item_id, att_id)
+
+
+@router.get("/api/bucket/media/{name}")
+async def get_bucket_media(name: str, request: Request):
+    """<img>/<video> can't send headers, so ?token= works here too."""
+    from .pairing import extract_bearer, require_token_enabled
+    state = _state(request)
+    token = extract_bearer(request) or (request.query_params.get("token") or "").strip() or None
+    pairing = state.pairing
+    if token and pairing and pairing.is_valid_token(token) and not pairing.scope_allows(token, "bucket"):
+        return Response(status_code=403)
+    if require_token_enabled() and not (token and pairing and pairing.is_valid_token(token)):
+        return Response(status_code=401)
+    if state.bucket is None:
+        return Response(status_code=503)
+    return _media(state, name)
 
 
 @router.post("/api/bucket/organize")
@@ -177,3 +298,15 @@ async def chat_patch_bucket(item_id: str, request: Request):
 async def chat_delete_bucket(item_id: str, request: Request):
     state, err = _chat(request, True)
     return err or await _delete(state, item_id)
+
+
+@router.get("/webchat/api/bucket/media/{name}")
+async def chat_bucket_media(name: str, request: Request):
+    state, err = _chat(request, False)
+    return err or _media(state, name)
+
+
+@router.delete("/webchat/api/bucket/{item_id}/media/{att_id}")
+async def chat_delete_bucket_media(item_id: str, att_id: str, request: Request):
+    state, err = _chat(request, True)
+    return err or await _detach(state, item_id, att_id)

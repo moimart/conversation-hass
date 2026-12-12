@@ -578,12 +578,28 @@ open and close the view.
 | `DELETE /api/bucket/{id}` | `204`, or `404` |
 | `POST /api/bucket/organize` | tidy it up now with the local model → `{report: {organized, merged}, …list}`; `429` within a minute of the last one, `503` when the model can't |
 
+Sharing and attachments:
+
+| Route | |
+|---|---|
+| `POST /api/bucket` | also takes `url` (or finds a link inside `text`) and `media` (how many photos/videos will follow); with either, `text` may be empty |
+| `POST /api/bucket/{id}/media` | raw body, `Content-Type: image/*` or `video/*` (≤300 MB; streamed through the gateway) → `202 {attachment, item}`. A photo is ready at once; a video is `processing` until transcoded. `415` for anything else, `413` too large |
+| `DELETE /api/bucket/{id}/media/{aid}` | `204` / `404` (the files are deleted) |
+| `GET /api/bucket/media/{name}` | the files (`<24 hex>.jpg`, `-t.jpg` thumbs, `.mp4`); Bearer or `?token=` (for `<img>`/`<video>`) |
+
+Attachment: `{id, kind: "link", url, title, description, site, image, status}`,
+`{id, kind: "image", file, thumb, width, height, status}` or
+`{id, kind: "video", file, thumb, duration, width, height, status: "processing"|"ready"|"failed"}`.
+`image`, `file` and `thumb` are media names. When a link preview or a video finishes,
+`bucket_updated` is broadcast again.
+
 Item: `{id, text, title, category, details, priority, status, added_by, added_at, done_at,
-updated_at, merged, new}`. `text` is the wording as added, never changed. `title` is the
+updated_at, merged, new, attachments}`. `text` is the wording as added, never changed. `title` is the
 tidied version, and `merged` holds the wordings of duplicates folded in.
 
 The web chat has the same list under its session cookie: `GET/POST /webchat/api/bucket`,
-`PATCH/DELETE /webchat/api/bucket/{id}` (same-origin for writes). A web chat reply that used a
+`PATCH/DELETE /webchat/api/bucket/{id}`, `GET /webchat/api/bucket/media/{name}`,
+`DELETE /webchat/api/bucket/{id}/media/{aid}` (same-origin for writes). A web chat reply that used a
 bucket tool carries a card: `{"domain": "bucket", "title", "summary", "organized_at", "open",
 "done", "categories": [{"name", "items": [{id, title, details, priority, status, new}]}],
 "touched": [ids changed this turn]}`.

@@ -68,6 +68,7 @@ CHAT_PATH = os.environ.get("GATEWAY_CHAT_PATH", "").strip().rstrip("/")
 if CHAT_PATH and not re.match(r"^/[a-z0-9_-]{1,32}$", CHAT_PATH):
     raise SystemExit(f"GATEWAY_CHAT_PATH must look like /chat, got {CHAT_PATH!r}")
 CHAT_MAX_UPLOAD = 101 * 1024 * 1024
+BUCKET_MAX_UPLOAD = 300 * 1024 * 1024     # bucket list photos/videos shared from the app
 _CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET",  r"^/$"),
     ("GET",  r"^/(chat\.(js|css)|theme\.css)$"),
@@ -86,6 +87,8 @@ _CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("POST", r"^/api/bucket$"),
     ("PATCH", r"^/api/bucket/b[0-9a-f]{8}$"),
     ("DELETE", r"^/api/bucket/b[0-9a-f]{8}$"),
+    ("GET",  r"^/api/bucket/media/[0-9a-f]{24}(-t)?\.(jpg|mp4)$"),
+    ("DELETE", r"^/api/bucket/b[0-9a-f]{8}/media/a[0-9a-f]{8}$"),
     ("GET",  r"^/media/(in|out)-[0-9a-f]{12}(-f\d)?\.(jpg|mp4)$"),
     # PAL's browser, live (the server checks the chat session on each)
     ("GET",  r"^/live/?$"),
@@ -137,6 +140,9 @@ _ALLOWLIST = [
     ("PATCH",  r"^/api/bucket/b[0-9a-f]{8}$",           True,  False),
     ("DELETE", r"^/api/bucket/b[0-9a-f]{8}$",           True,  False),
     ("POST",   r"^/api/bucket/organize$",               True,  False),
+    ("POST",   r"^/api/bucket/b[0-9a-f]{8}/media$",     True,  False),
+    ("DELETE", r"^/api/bucket/b[0-9a-f]{8}/media/a[0-9a-f]{8}$", True, False),
+    ("GET",    r"^/api/bucket/media/[0-9a-f]{24}(-t)?\.(jpg|mp4)$", True, False),
     # The device's own TTS voice (pick from the TTS server's voices).
     # A phone asks online PAL Rounds to open Bluetooth pairing (BLE relay).
     ("POST", r"^/api/satellite/ble_pair$",              True,  False),
@@ -251,6 +257,7 @@ def _upstream_path(request) -> str:
 NOTE_MAX_BODY = 64 * 1024 * 1024
 _STREAM_UPLOADS = [
     ("POST", re.compile(r"^/api/satellite/note$"), NOTE_MAX_BODY, 300),
+    ("POST", re.compile(r"^/api/bucket/b[0-9a-f]{8}/media$"), BUCKET_MAX_UPLOAD, 600),
 ]
 
 

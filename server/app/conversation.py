@@ -213,6 +213,14 @@ def _add_bucket_intent(match: "re.Match[str]", text: str) -> IntentHint | None:
         return IntentHint(tool="add_to_bucket_list",
                           sentence="The user wants to add something to the bucket list: ask what.",
                           guard_args=None)
+    if re.fullmatch(r"(?:this|that|it|these|those|this one|that one|them)", wish, re.I):
+        # "add this to my bucket list" — about a photo, video or link they sent
+        return IntentHint(
+            tool="add_to_bucket_list",
+            sentence=("Call `add_to_bucket_list` NOW for what the user just shared: put a link in "
+                      "url, set attach=true for photos/videos they sent, and give a short text "
+                      "describing it if you can tell what it is."),
+            guard_args=None)
     return IntentHint(
         tool="add_to_bucket_list",
         sentence=(f"Call the `add_to_bucket_list` tool NOW with text={wish!r}, then "
