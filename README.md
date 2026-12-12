@@ -656,7 +656,7 @@ See [`openclaw-channel/hal/README.md`](./openclaw-channel/hal/README.md) for ful
 
 | Variable               | Default                                              | Description                                                       |
 |------------------------|------------------------------------------------------|-------------------------------------------------------------------|
-| `POSTGRES_PASSWORD`    | (empty = log disabled)                               | Password for the bundled `postgres` service (compose-network only, no published port) |
+| `POSTGRES_PASSWORD`    | (empty = log disabled)                               | Password for the bundled `postgres` service (compose-network only, no published port). No default: without it the postgres container does not start and the log stays off |
 | `CONVERSATION_LOG_DSN` | `postgresql://hal:${POSTGRES_PASSWORD}@postgres:5432/hal` | Override to point at an external PostgreSQL instead              |
 
 Every user request, assistant answer, and announcement is stored forever

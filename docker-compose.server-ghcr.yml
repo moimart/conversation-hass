@@ -152,7 +152,7 @@ services:
     environment:
       - POSTGRES_DB=hal
       - POSTGRES_USER=hal
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-hal-dev-password}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-}   # no default: set it in .env (the log stays off without it)
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - /etc/localtime:/etc/localtime:ro

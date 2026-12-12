@@ -9,7 +9,7 @@ import pytest
 from server.app import push
 
 GW = "https://pal.example"
-SECRET = "s3cr3t-signing-key"
+SECRET = "test-signing-key-not-a-secret"
 
 
 # --- signed image URLs -------------------------------------------------------
