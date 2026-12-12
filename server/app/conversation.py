@@ -191,7 +191,46 @@ def _pair_phone_intent(match: "re.Match[str]", text: str) -> IntentHint | None:
 # Order matters: cancel before start so "stop the 10 minute timer" never
 # creates one. Patterns stay conservative — anything nuanced falls through
 # with no hint and the model handles the turn unaided.
+def _show_bucket_intent(match: "re.Match[str]", text: str) -> IntentHint | None:
+    return IntentHint(
+        tool="show_bucket_list",
+        sentence=("This is a display command: call the `show_bucket_list` tool NOW. "
+                  "Reply with one short line."),
+        guard_args={},
+    )
+
+
+def _hide_bucket_intent(match: "re.Match[str]", text: str) -> IntentHint | None:
+    return IntentHint(tool="hide_bucket_list",
+                      sentence="Call the `hide_bucket_list` tool NOW. Reply with one short line.",
+                      guard_args={})
+
+
+def _add_bucket_intent(match: "re.Match[str]", text: str) -> IntentHint | None:
+    wish = " ".join((match.group("wish") or "").split()).strip(" ,.!?\"'")
+    wish = re.sub(r"^(?:that\s+)?(?:i|we)\s+(?:want|would like|'d like)\s+to\s+", "", wish, flags=re.I)
+    if not wish:
+        return IntentHint(tool="add_to_bucket_list",
+                          sentence="The user wants to add something to the bucket list: ask what.",
+                          guard_args=None)
+    return IntentHint(
+        tool="add_to_bucket_list",
+        sentence=(f"Call the `add_to_bucket_list` tool NOW with text={wish!r}, then "
+                  f"answer in one short line. Never say it's added without calling it."),
+        guard_args={"text": wish},
+    )
+
+
+_BUCKET = r"bucket[\s-]*list"
+
 _INTENT_HINTS: list = [
+    # "add skydiving to my bucket list", "put see Japan on the bucket list"
+    (re.compile(r"\b(?:add|put)\s+(?P<wish>.{2,200}?)\s+(?:to|on(?:to)?)\s+(?:my|our|the)\s+" + _BUCKET, re.I),
+     _add_bucket_intent),
+    (re.compile(r"\b(show|open|display|bring up|pull up)\b.{0,20}\b(my|our|the)\s+" + _BUCKET, re.I),
+     _show_bucket_intent),
+    (re.compile(r"\b(hide|close|dismiss)\b.{0,20}\b(my|our|the)\s+" + _BUCKET, re.I),
+     _hide_bucket_intent),
     (re.compile(r"\b(show|open|display|bring up|pull up|see)\b.{0,40}\b(conversation|chat) (log|history)\b", re.I),
      _show_log_intent),
     (re.compile(r"\b(hide|close|dismiss)\b.{0,40}\b(conversation|chat) (log|history)\b", re.I),

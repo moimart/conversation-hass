@@ -1,0 +1,293 @@
+/* Bucket list overlay — a sibling of the conversation log and the notes view.
+   The card, header, close button and countdown bar reuse the .clog-* rules
+   from conversation_log.css (loaded before this file); only the stage and the
+   list are defined here. Every colour comes from the theme variables. */
+
+/* === The 3D wrapper (same rotate-in-from-the-left as .notes-stage) ====== */
+
+.bucket-stage {
+    position: fixed;
+    inset: 0;
+    background: var(--bg);
+    z-index: 5;
+    transform-origin: 0% 50%;
+    transform: perspective(1800px) rotateY(-90deg);
+    transition: transform 700ms cubic-bezier(.7, .05, .25, 1);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    pointer-events: none;
+    will-change: transform;
+    contain: layout paint;
+}
+body.show-bucket .bucket-stage {
+    transform: perspective(1800px) rotateY(0deg);
+    pointer-events: auto;
+}
+body.show-bucket #clock { visibility: hidden; }
+
+/* === Header ============================================================= */
+
+.bucket-overlay .clog-header { align-items: center; }
+.bucket-overlay .clog-header-titles { flex: 1 1 auto; min-width: 0; }
+.bucket-overlay .clog-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bucket-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.bucket-tidy {
+    background: rgba(var(--accent-rgb), 0.12);
+    border: 1px solid rgba(var(--accent-rgb), 0.45);
+    border-radius: 10px;
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    font-size: 13px;
+    padding: 8px 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+}
+.bucket-tidy:active { background: rgba(var(--accent-rgb), 0.25); }
+.bucket-tidy:disabled { opacity: 0.6; }
+
+/* === Add field, status, morning note ==================================== */
+
+.bucket-add { display: flex; gap: 8px; margin: 2px 0 12px; }
+.bucket-add-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 42px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: rgba(var(--accent-rgb), 0.05);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    font-size: 16px;            /* >=16px so iOS doesn't zoom on focus */
+    outline: none;
+    -webkit-appearance: none;
+    appearance: none;
+}
+.bucket-add-input::placeholder { color: var(--text-dim); }
+.bucket-add-input:focus { border-color: rgba(var(--accent-rgb), 0.6); }
+.bucket-add-btn {
+    flex: 0 0 42px;
+    height: 42px;
+    border-radius: 12px;
+    border: none;
+    background: rgb(var(--accent-rgb));
+    color: var(--bg);
+    font-size: 24px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.bucket-status {
+    margin: 0 0 10px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(var(--accent-rgb), 0.08);
+    color: var(--text);
+    font-size: 13px;
+}
+.bucket-status.err { background: rgba(255, 123, 123, 0.12); color: #ff9b9b; }
+
+.bucket-summary {
+    margin: 0 0 18px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    border: 1px solid rgba(var(--accent-rgb), 0.35);
+    background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.16), rgba(var(--accent-rgb), 0.04));
+}
+.bucket-summary-k {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 4px;
+}
+.bucket-spark { color: rgb(var(--accent-rgb)); }
+.bucket-summary-t { color: var(--text); font-size: 1.05em; line-height: 1.5; }
+
+/* === Groups ============================================================= */
+
+/* Categories flow into columns on the wide hub screen; one column on a phone. */
+.bucket-kiosk .bucket-groups { column-width: 380px; column-gap: 28px; }
+.bucket-group { break-inside: avoid; margin: 0 0 18px; }
+
+.bucket-cat {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    width: 100%;
+    padding: 0 2px 6px;
+    margin: 0 0 6px;
+    border: none;
+    border-bottom: 1px solid var(--border);
+    background: none;
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    text-align: left;
+}
+.bucket-cat-name { font-size: 1.05em; font-weight: 500; letter-spacing: 0.01em; }
+.bucket-cat-count {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+}
+.bucket-group.is-new .bucket-cat-name { color: rgb(var(--accent-rgb)); font-weight: 400; font-style: italic; }
+
+button.bucket-cat { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.is-donegroup .bucket-cat-name { color: var(--text-dim); }
+.is-donegroup .bucket-cat::after {
+    content: "\25BE";            /* ▾ */
+    margin-left: auto;
+    color: var(--text-dim);
+    transition: transform 0.2s ease;
+}
+.is-donegroup.collapsed .bucket-cat::after { transform: rotate(-90deg); }
+.is-donegroup.collapsed .bucket-list { display: none; }
+
+/* === Items ============================================================== */
+
+.bucket-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 9px 6px;
+    border-radius: 10px;
+    transition: background 0.3s ease;
+    -webkit-user-select: none;
+    user-select: none;
+}
+.bucket-item + .bucket-item { border-top: 1px solid rgba(var(--accent-rgb), 0.07); }
+.bucket-item.is-soon { background: rgba(var(--accent-rgb), 0.05); }
+
+.bucket-check {
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    margin-top: 1px;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid rgba(var(--accent-rgb), 0.55);
+    background: transparent;
+    color: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+button.bucket-check { cursor: pointer; }
+.is-done .bucket-check {
+    background: rgb(var(--accent-rgb));
+    border-color: rgb(var(--accent-rgb));
+    color: var(--bg);
+}
+
+.bucket-main { flex: 1 1 auto; min-width: 0; }
+.bucket-title {
+    color: var(--text);
+    font-size: 1.02em;
+    line-height: 1.4;
+    word-break: break-word;
+}
+.is-done .bucket-title {
+    color: var(--text-dim);
+    text-decoration: line-through;
+    text-decoration-color: rgba(var(--accent-rgb), 0.6);
+}
+.bucket-details {
+    margin-top: 2px;
+    color: var(--text-dim);
+    font-size: 0.88em;
+    line-height: 1.45;
+}
+
+.bucket-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+.bucket-badge, .bucket-when {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    padding: 2px 7px;
+    border-radius: 999px;
+}
+.bucket-badge { border: 1px solid var(--border); color: var(--text-dim); text-transform: uppercase; }
+.bucket-badge.soon {
+    border-color: rgba(var(--accent-rgb), 0.6);
+    color: rgb(var(--accent-rgb));
+    background: rgba(var(--accent-rgb), 0.1);
+}
+.bucket-badge.new { border-style: dashed; }
+.bucket-when { color: var(--text-dim); padding-left: 0; }
+
+.bucket-more {
+    flex: 0 0 auto;
+    width: 34px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.bucket-more:active { background: rgba(var(--accent-rgb), 0.12); }
+
+.bucket-rename {
+    width: 100%;
+    box-sizing: border-box;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(var(--accent-rgb), 0.6);
+    background: rgba(var(--accent-rgb), 0.06);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    font-size: 16px;
+    outline: none;
+}
+
+/* Inline menu under an item (no browser dialogs). */
+.bucket-menu {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 2px 0 8px 38px;
+    padding: 8px;
+    border-radius: 10px;
+    background: rgba(var(--accent-rgb), 0.07);
+}
+.bucket-menu button {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: 'Inter', sans-serif;
+    font-size: 13px;
+    padding: 7px 12px;
+    cursor: pointer;
+}
+.bucket-menu button.danger { color: #ff8d8d; border-color: rgba(255, 123, 123, 0.4); }
+.bucket-menu button.ghost { border-color: transparent; background: none; color: var(--text-dim); }
+.bucket-menu-q { color: var(--text); font-size: 13px; margin-right: 4px; }
+
+/* === Empty state + footer ================================================ */
+
+.bucket-empty { font-family: 'Inter', sans-serif; letter-spacing: 0; line-height: 1.6; }
+.bucket-empty-big { font-size: 18px; color: var(--text); margin-bottom: 6px; }
+.bucket-foot {
+    margin-top: 8px;
+    text-align: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: var(--text-dim);
+}
+
+/* The hub screen is read from across the room: larger type. */
+.bucket-kiosk .clog-scroll { font-size: 19px; }
+.bucket-kiosk .bucket-check { width: 28px; height: 28px; }

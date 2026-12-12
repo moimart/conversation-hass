@@ -34,6 +34,7 @@
     </div>
     <div class="top-actions">
       <a id="browser" class="ghost hidden" href="live/" target="_blank" rel="noopener" title="PAL's browser: watch it, or sign in to a site yourself">Browser</a>
+      <button id="bucket" class="ghost bk-btn" title="Bucket list: the things you want to do one day" aria-label="Bucket list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h2v18H5V3zm3 1h10.5l-2.2 4 2.2 4H8V4z" fill="currentColor"/></svg><span>Bucket list</span></button>
       <button id="new" class="ghost" title="Start a new conversation">New</button>
       <button id="signout" class="ghost" title="Sign out this browser">Sign out</button>
     </div>
@@ -54,6 +55,25 @@
     </div>
   </footer>
 </main>
+
+<div id="bucket-scrim" class="bk-scrim hidden"></div>
+<aside id="bucket-panel" class="bk-panel hidden" aria-label="Bucket list">
+  <div class="bk-phead">
+    <div>
+      <div class="bk-ptitle">Bucket list</div>
+      <div id="bucket-count" class="ec-sub"></div>
+    </div>
+    <button id="bucket-close" class="ghost" aria-label="Close">✕</button>
+  </div>
+  <div class="bk-addrow">
+    <input id="bucket-add" type="text" maxlength="300" placeholder="Add something you want to do one day" autocomplete="off" enterkeyhint="done">
+    <button id="bucket-add-btn" class="send" title="Add">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z" fill="currentColor"/></svg>
+    </button>
+  </div>
+  <div id="bucket-summary" class="bk-summary hidden"></div>
+  <div id="bucket-list" class="bk-scroll"></div>
+</aside>
 
 <div id="viewer" class="viewer hidden"><img alt=""></div>
 <div id="toast" class="toast"></div>

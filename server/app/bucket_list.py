@@ -1,0 +1,441 @@
+"""The household bucket list: things to do, see, learn or try one day.
+
+Items come in from anywhere (voice, the apps, the web chat, MCP) exactly as
+said. Every morning PAL hands the open items to its local model, which tidies
+them up: a clean title, a category, a short helpful detail, a priority, and
+duplicates merged. The organizer never loses anything — the words as added are
+kept on each item, merged items keep the other wordings, and nothing is
+deleted or marked done by the model.
+
+Stored in runtime/bucket_list.json (small; rewritten atomically).
+
+Item: {id, text, title, category, details, priority (1 high … 3 low | None),
+       status "open"|"done", added_by, added_at, done_at, updated_at,
+       merged [texts], new (added since the last organize)}
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import secrets
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+
+log = logging.getLogger("hal.bucket")
+
+MAX_ITEMS = 500
+MAX_TEXT = 300
+MAX_DETAILS = 300
+MAX_CATEGORY = 40
+DEFAULT_TIME = "07:00"
+ORGANIZE_MIN_GAP_S = 60          # "organize now" can't be hammered
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _clean(text, limit: int) -> str:
+    return " ".join(str(text or "").split())[:limit]
+
+
+def default_path() -> str:
+    from .hermes_agent import runtime_dir
+    return os.path.join(runtime_dir(), "bucket_list.json")
+
+
+class BucketList:
+    def __init__(self, path: str | None = None):
+        self.path = path or default_path()
+        self._lock = asyncio.Lock()
+        self.data = self._load()
+        self.listeners: list = []       # async fn(change: dict) — live updates
+
+    # ---- storage ------------------------------------------------------------------
+    def _load(self) -> dict:
+        try:
+            with open(self.path) as f:
+                d = json.load(f)
+            if isinstance(d, dict) and isinstance(d.get("items"), list):
+                d.setdefault("categories", [])
+                d.setdefault("organized_at", None)
+                d.setdefault("summary", "")
+                d.setdefault("last_run_date", "")
+                return d
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            log.warning(f"[bucket] {self.path} unreadable ({e}); starting empty")
+        return {"items": [], "categories": [], "organized_at": None, "summary": "", "last_run_date": ""}
+
+    def _save(self) -> None:
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.path) or ".", suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
+            json.dump(self.data, f, indent=1, ensure_ascii=False)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, self.path)
+
+    async def _changed(self, change: dict) -> None:
+        for fn in list(self.listeners):
+            try:
+                await fn(change)
+            except Exception as e:
+                log.debug(f"[bucket] listener failed: {e}")
+
+    # ---- reads --------------------------------------------------------------------
+    def items(self, status: str | None = None) -> list[dict]:
+        return [dict(i) for i in self.data["items"] if status is None or i["status"] == status]
+
+    def get(self, item_id: str) -> dict | None:
+        for i in self.data["items"]:
+            if i["id"] == item_id:
+                return i
+        return None
+
+    def find(self, words: str) -> list[dict]:
+        """Items matching an id, or whose title/text/merged wording contains the
+        words (best matches first). For "tick off the Japan one"."""
+        w = _clean(words, MAX_TEXT).lower()
+        if not w:
+            return []
+        exact = self.get(w)
+        if exact:
+            return [exact]
+        tokens = [t for t in re.findall(r"[\w']+", w) if len(t) > 2] or [w]
+        scored = []
+        for i in self.data["items"]:
+            hay = " ".join([i["title"], i["text"], *i.get("merged", [])]).lower()
+            if w in hay:
+                scored.append((100, i))
+                continue
+            hits = sum(1 for t in tokens if t in hay)
+            if hits:
+                scored.append((hits * 100 // len(tokens), i))
+        scored.sort(key=lambda s: (-s[0], s[1]["status"] != "open"))
+        best = scored[0][0] if scored else 0
+        return [i for s, i in scored if s == best and s >= 50]
+
+    def snapshot(self) -> dict:
+        """What the views get: items in the organized order, categories, summary."""
+        return {"items": self.ordered(), "categories": list(self.data["categories"]),
+                "organized_at": self.data["organized_at"], "summary": self.data["summary"]}
+
+    def ordered(self) -> list[dict]:
+        cats = {c: n for n, c in enumerate(self.data["categories"])}
+        def key(i):
+            # open before done; new (not yet organized) first; then the
+            # organizer's category order, priority and position
+            return (i["status"] != "open", i["category"] != "",
+                    cats.get(i["category"], len(cats)), i.get("priority") or 9, i.get("order", 0),
+                    i["added_at"])
+        return [dict(i) for i in sorted(self.data["items"], key=key)]
+
+    # ---- writes -------------------------------------------------------------------
+    async def add(self, text: str, added_by: str = "") -> dict:
+        text = _clean(text, MAX_TEXT)
+        if not text:
+            raise ValueError("Say what to add to the bucket list.")
+        async with self._lock:
+            for i in self.data["items"]:     # the same words again → that item
+                if i["status"] == "open" and i["text"].lower() == text.lower():
+                    return dict(i)
+            if len(self.data["items"]) >= MAX_ITEMS:
+                raise ValueError("The bucket list is full (500 items). Tick some off first.")
+            item = {"id": "b" + secrets.token_hex(4), "text": text, "title": text,
+                    "category": "", "details": "", "priority": None, "status": "open",
+                    "added_by": _clean(added_by, 60), "added_at": _now(), "done_at": None,
+                    "updated_at": _now(), "merged": [], "new": True, "order": 0}
+            self.data["items"].append(item)
+            self._save()
+        await self._changed({"op": "add", "id": item["id"]})
+        return dict(item)
+
+    async def update(self, item_id: str, **fields) -> dict | None:
+        async with self._lock:
+            item = self.get(item_id)
+            if item is None:
+                return None
+            if "title" in fields and fields["title"] is not None:
+                t = _clean(fields["title"], MAX_TEXT)
+                if t:
+                    item["title"] = t
+            if "details" in fields and fields["details"] is not None:
+                item["details"] = _clean(fields["details"], MAX_DETAILS)
+            if "category" in fields and fields["category"] is not None:
+                item["category"] = _clean(fields["category"], MAX_CATEGORY)
+                if item["category"] and item["category"] not in self.data["categories"]:
+                    self.data["categories"].append(item["category"])
+            if "priority" in fields:
+                p = fields["priority"]
+                item["priority"] = p if p in (1, 2, 3) else None
+            if "status" in fields and fields["status"] in ("open", "done"):
+                if fields["status"] != item["status"]:
+                    item["status"] = fields["status"]
+                    item["done_at"] = _now() if item["status"] == "done" else None
+            item["updated_at"] = _now()
+            self._save()
+            out = dict(item)
+        await self._changed({"op": "update", "id": item_id})
+        return out
+
+    async def remove(self, item_id: str) -> bool:
+        async with self._lock:
+            before = len(self.data["items"])
+            self.data["items"] = [i for i in self.data["items"] if i["id"] != item_id]
+            gone = len(self.data["items"]) != before
+            if gone:
+                self._save()
+        if gone:
+            await self._changed({"op": "remove", "id": item_id})
+        return gone
+
+    # ---- the morning tidy-up --------------------------------------------------------
+    async def organize(self, llm) -> dict:
+        """Ask the model to organize the open items; apply what it returns.
+        `llm(messages) -> str` (the model's reply text). Returns a short report."""
+        open_items = [i for i in self.data["items"] if i["status"] == "open"]
+        if not open_items:
+            async with self._lock:
+                self.data["organized_at"] = _now()
+                self.data["summary"] = ""
+                self._save()
+            return {"organized": 0, "merged": 0}
+        payload = [{"id": i["id"], "text": i["text"], "title": i["title"],
+                    "category": i["category"], "details": i["details"],
+                    "priority": i["priority"], "also_said": i.get("merged", [])}
+                   for i in open_items]
+        done = [i["title"] for i in self.data["items"] if i["status"] == "done"][-30:]
+        messages = [{"role": "system", "content": ORGANIZER_PROMPT},
+                    {"role": "user", "content": json.dumps(
+                        {"items": payload, "already_done": done,
+                         "current_categories": self.data["categories"],
+                         "today": datetime.now().strftime("%A %d %B %Y")}, ensure_ascii=False)}]
+        raw = await llm(messages)
+        plan = parse_plan(raw)
+        if plan is None:
+            raise RuntimeError("the model's answer wasn't a usable plan")
+        async with self._lock:
+            report = apply_plan(self.data, plan)
+            self.data["organized_at"] = _now()
+            self._save()
+        await self._changed({"op": "organize"})
+        return report
+
+
+ORGANIZER_PROMPT = """You organize a household's bucket list: things they want to do, see, learn or
+try one day. You get the open items as JSON. Return ONLY a JSON object:
+
+{"categories": ["Travel", "Adventures", ...],      // the categories you used, best first
+ "items": [{"id": "...", "title": "...", "category": "...", "details": "...",
+            "priority": 1|2|3, "order": 1, "merge_into": null}],
+ "summary": "..."}
+
+Rules:
+- Return every id you were given, exactly once.
+- title: short and clear, in the user's language, keeps their meaning (fix typos,
+  drop filler like "I want to"). Never invent a different goal.
+- category: 3 to 8 broad categories overall (e.g. Travel, Adventures, Learning,
+  Food & drink, Experiences, Home & making, Health, People). Reuse the current
+  ones when they fit.
+- details: one short helpful line (best season, how to start, rough effort) or "".
+  No prices you aren't sure of, no links.
+- priority: 1 = soon / time-sensitive / easy win, 2 = normal, 3 = someday.
+- order: position inside its category (1 = first).
+- merge_into: when an item is the same wish as another, the id of the item to
+  keep; otherwise null. Only merge true duplicates.
+- summary: one or two friendly sentences: what stands out, e.g. a good pick for
+  this season or an easy one to do this week. Mention the today date only if useful.
+"""
+
+
+def parse_plan(raw: str) -> dict | None:
+    """The JSON object in the model's reply (tolerates code fences / prose)."""
+    if not raw:
+        return None
+    s = raw.strip()
+    s = re.sub(r"^```(?:json)?|```$", "", s, flags=re.M).strip()
+    start, end = s.find("{"), s.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        plan = json.loads(s[start:end + 1])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(plan, dict) or not isinstance(plan.get("items"), list):
+        return None
+    return plan
+
+
+def apply_plan(data: dict, plan: dict) -> dict:
+    """Apply an organizer plan to the stored data. Unknown ids are ignored, items
+    the plan skipped stay as they were, nothing is deleted except merged
+    duplicates — whose wording moves onto the item they merge into."""
+    by_id = {i["id"]: i for i in data["items"] if i["status"] == "open"}
+    organized = merged = 0
+    cats: list[str] = []
+    for c in plan.get("categories") or []:
+        c = _clean(c, MAX_CATEGORY)
+        if c and c not in cats:
+            cats.append(c)
+    merges: list[tuple[dict, dict]] = []
+    for p in plan["items"]:
+        if not isinstance(p, dict):
+            continue
+        item = by_id.get(str(p.get("id", "")))
+        if item is None:
+            continue
+        target = by_id.get(str(p.get("merge_into") or ""))
+        if target is not None and target is not item:
+            merges.append((item, target))
+            continue
+        title = _clean(p.get("title"), MAX_TEXT)
+        if title:
+            item["title"] = title
+        cat = _clean(p.get("category"), MAX_CATEGORY)
+        if cat:
+            item["category"] = cat
+            if cat not in cats:
+                cats.append(cat)
+        item["details"] = _clean(p.get("details"), MAX_DETAILS)
+        pr = p.get("priority")
+        item["priority"] = pr if pr in (1, 2, 3) else item.get("priority")
+        try:
+            item["order"] = int(p.get("order") or 0)
+        except (TypeError, ValueError):
+            item["order"] = 0
+        item["new"] = False
+        item["updated_at"] = _now()
+        organized += 1
+    gone = set()
+    for item, target in merges:
+        if target["id"] in gone or item["id"] in gone:
+            continue
+        for t in [item["text"], *item.get("merged", [])]:
+            if t not in target["merged"] and t != target["text"]:
+                target["merged"].append(t)
+        if not target["details"] and item["details"]:
+            target["details"] = item["details"]
+        gone.add(item["id"])
+        merged += 1
+    if gone:
+        data["items"] = [i for i in data["items"] if i["id"] not in gone]
+    used = {i["category"] for i in data["items"] if i["category"]}
+    data["categories"] = [c for c in cats if c in used] + \
+        [c for c in data["categories"] if c in used and c not in cats]
+    data["summary"] = _clean(plan.get("summary"), 400)
+    return {"organized": organized, "merged": merged}
+
+
+# ---- formatting for the agent ---------------------------------------------------------
+
+def format_list(snap: dict, include_done: bool = False) -> str:
+    items = [i for i in snap["items"] if include_done or i["status"] == "open"]
+    if not items:
+        return "The bucket list is empty." if include_done else "Nothing open on the bucket list."
+    lines, cat = [], None
+    for i in items:
+        c = i["category"] or ("Done" if i["status"] == "done" else "New")
+        if i["status"] == "done":
+            c = "Done"
+        if c != cat:
+            lines.append(f"{c}:")
+            cat = c
+        extra = f" — {i['details']}" if i["details"] else ""
+        pr = {1: " [soon]", 3: " [someday]"}.get(i.get("priority"), "")
+        lines.append(f"  - {i['title']}{pr}{extra} (id {i['id']})")
+    open_n = sum(1 for i in snap["items"] if i["status"] == "open")
+    done_n = sum(1 for i in snap["items"] if i["status"] == "done")
+    head = f"Bucket list: {open_n} open, {done_n} done."
+    if snap.get("summary"):
+        head += f" This morning's note: {snap['summary']}"
+    return head + "\n" + "\n".join(lines)
+
+
+def card(snap: dict, touched: list[str] | None = None) -> dict:
+    """The web chat card: categories with their items (done ones last)."""
+    groups: dict[str, list] = {}
+    order: list[str] = []
+    for i in snap["items"]:
+        name = "Done" if i["status"] == "done" else (i["category"] or "New")
+        if name not in groups:
+            groups[name] = []
+            order.append(name)
+        groups[name].append({"id": i["id"], "title": i["title"], "details": i["details"],
+                             "priority": i.get("priority"), "status": i["status"],
+                             "new": bool(i.get("new"))})
+    return {"domain": "bucket", "title": "Bucket list",
+            "summary": snap.get("summary", ""), "organized_at": snap.get("organized_at"),
+            "open": sum(1 for i in snap["items"] if i["status"] == "open"),
+            "done": sum(1 for i in snap["items"] if i["status"] == "done"),
+            "categories": [{"name": n, "items": groups[n]} for n in order],
+            "touched": list(touched or [])}
+
+
+# ---- the schedule -------------------------------------------------------------------
+
+_TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+def valid_time(s: str) -> bool:
+    return bool(_TIME.match(s or ""))
+
+
+def due(now: datetime, at: str, last_run_date: str) -> bool:
+    """True when today's run (local time `at`) has come and hasn't happened yet."""
+    m = _TIME.match(at or "") or _TIME.match(DEFAULT_TIME)
+    target = now.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+    return now >= target and last_run_date != now.date().isoformat()
+
+
+async def run_daily(state, bucket: BucketList, llm, *, tick_s: float = 60.0) -> None:
+    """Every morning at the settings page's time: organize the list once."""
+    while True:
+        try:
+            cfg = getattr(state, "runtime_config", None)
+            enabled = bool(cfg.get("bucket_organize_enabled", True)) if cfg is not None else True
+            at = str(cfg.get("bucket_organize_time", DEFAULT_TIME) or DEFAULT_TIME) if cfg is not None else DEFAULT_TIME
+            now = datetime.now()
+            if enabled and due(now, at, bucket.data.get("last_run_date", "")):
+                bucket.data["last_run_date"] = now.date().isoformat()
+                try:
+                    report = await bucket.organize(llm)
+                    log.info(f"[bucket] morning organize: {report}")
+                except Exception as e:
+                    log.warning(f"[bucket] morning organize failed: {e}")
+                    bucket.data["last_run_date"] = ""     # try again next tick…
+                    await asyncio.sleep(max(tick_s, 15 * 60))   # …but not in a tight loop
+                    continue
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning(f"[bucket] scheduler: {e}")
+        await asyncio.sleep(tick_s)
+
+
+def model_caller(state):
+    """llm(messages) -> text on PAL's local model (thinking off, JSON-sized answer)."""
+    async def llm(messages: list[dict]) -> str:
+        conv = getattr(state, "conversation", None)
+        vllm = getattr(conv, "vllm", None) if conv is not None else None
+        if vllm is None:
+            raise RuntimeError("the local model isn't available")
+        resp, _usage = await vllm.chat(messages, None, max_tokens=8000, temperature=0.2)
+        return (resp.get("message", {}) or {}).get("content") or ""
+    return llm
+
+
+class OrganizeGate:
+    """'Organize it now' at most once a minute."""
+    def __init__(self):
+        self.last = 0.0
+
+    def allow(self) -> bool:
+        if time.monotonic() - self.last < ORGANIZE_MIN_GAP_S:
+            return False
+        self.last = time.monotonic()
+        return True

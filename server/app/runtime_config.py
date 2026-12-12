@@ -81,6 +81,8 @@ DEFAULT_KEYS: dict[str, tuple[str, Any]] = {
     "sendspin_player_entity":    ("SENDSPIN_PLAYER_ENTITY", ""),
     "webchat_enabled":           ("PAL_WEBCHAT", False),
     "webchat_theme":             ("PAL_WEBCHAT_THEME", ""),
+    "bucket_organize_enabled":   ("PAL_BUCKET_ORGANIZE", True),
+    "bucket_organize_time":      ("PAL_BUCKET_ORGANIZE_TIME", "07:00"),
 }
 
 

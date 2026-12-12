@@ -1300,10 +1300,14 @@ def build_local_tools(state) -> LocalToolsClient:
         "hide_conversation_log": web_nothing_to_hide,
         "show_notes": web_notes,
         "hide_notes": web_nothing_to_hide,
+        "hide_bucket_list": web_nothing_to_hide,
         "stream_camera": web_stream,
         "stream_rtsp": web_rtsp,
         "pair_phone": web_pair,
     }
+    from . import bucket_tools
+    bucket_tools.register(tools, state, _conversation_log_targets)
+
     tools.override = lambda name: (web_alternatives.get(name)
                                    if getattr(state, "webchat_sink", None) is not None else None)
 

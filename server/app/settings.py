@@ -7,6 +7,7 @@ env var on first boot), validated here and applied live — no restart:
   phone      phone_greeting, phone_barge_in, phone_idle_s, phone_voice
   kiosk      kiosk_snapshot_s, sendspin_pause_during_tts, sendspin_player_entity
   webchat    webchat_enabled, webchat_theme
+  bucket     bucket_organize_enabled, bucket_organize_time
 
 Plus the persona (PAL's system prompt): an edited copy is kept in
 runtime/persona.txt; resetting deletes it and the shipped prompt comes back.
@@ -79,6 +80,11 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("webchat_theme", "webchat", "theme", "Chat theme",
             "The colours of the web chat. Same as the hub follows whatever theme the "
             "hub shows (including its day / night switch). Reload the chat to see a change."),
+    Setting("bucket_organize_enabled", "bucket", "bool", "Tidy up the bucket list every morning",
+            "Each morning PAL sorts the bucket list into categories, cleans up the wording, "
+            "merges duplicates and picks out what stands out. Your own words are always kept."),
+    Setting("bucket_organize_time", "bucket", "text", "Tidy-up time",
+            "When the morning tidy-up runs, as HH:MM (24 hours), e.g. 07:00.", max_len=5),
     Setting("sendspin_player_entity", "kiosk", "entity", "Music player to pause",
             "The Home Assistant media player for the hub speaker, e.g. media_player.hub_speaker."),
 )
@@ -124,6 +130,12 @@ def validate(key: str, value: Any, voices: list[str] | None = None,
         raise SettingError(f"{s.label}: unknown theme")
     if s.kind == "voice" and v and voices and v not in voices:
         raise SettingError(f"{s.label}: unknown voice")
+    if key == "bucket_organize_time":
+        from .bucket_list import valid_time
+        if not valid_time(v):
+            raise SettingError(f"{s.label}: a time like 07:00")
+        h, m = v.split(":")
+        v = f"{int(h):02d}:{m}"
     if s.kind == "entity" and v and not _ENTITY_RE.match(v):
         raise SettingError(f"{s.label}: expected media_player.<name>")
     return v

@@ -20,6 +20,7 @@ and [`MQTT.md`](./MQTT.md). For theme authoring see
 - [Camera / video / image in the orb](#camera--video--image-in-the-orb)
 - [Conversation log](#conversation-log)
 - [Voice timers](#voice-timers)
+- [Bucket list](#bucket-list)
 - [Mobile satellites & pairing](#mobile-satellites--pairing)
 - [Satellite HA cards + layouts](#satellite-ha-cards--layouts)
 - [Custom orbs](#custom-orbs)
@@ -460,6 +461,34 @@ app) paginates by keyset (`before_id`, 100 rows/page, capped at 1500
 rendered rows). On mobile, image thumbnails are tappable into a
 pinch-to-zoom lightbox. Writes never raise — a DB hiccup degrades to
 warn-and-drop so a turn is never broken.
+
+---
+
+## Bucket list
+
+`server/app/bucket_list.py` keeps the list in `runtime/bucket_list.json` (0600, rewritten
+atomically under a lock). Items are only ever added as said. Every change calls the store's
+listeners, and `main.py` turns that into a `bucket_updated` message to the hub
+(`_push_to_rpi`, forward-allowlisted by the audio_streamer) and every satellite
+(`broadcast_force_action`), so an open view refetches.
+
+The agent tools (`bucket_tools.py`) are local tools, so the same set reaches voice turns,
+Hermes (through the agent MCP), the LAN MCP server (`mcp_server.py` wrappers) and the remote
+MCP tiers. Items are named by id or by a few of their words; an ambiguous match makes the tool
+ask which. In a web chat turn every bucket tool replaces the turn's bucket card, so a reply
+carries one card with every item the turn touched. Voice intent hints ("add X to my bucket
+list", "show/hide the bucket list") steer the model, and the guard calls the tool when the
+model doesn't.
+
+**The morning tidy-up** (`run_daily`) checks once a minute whether today's run, at
+`bucket_organize_time` in house-local time, is due. It sends the open items, the recently
+finished titles and the current categories to the local model (vLLM, thinking off,
+temperature 0.2) and asks for a JSON plan: categories in order, and per item a title,
+category, details, priority, order and `merge_into`. `apply_plan` is defensive. It ignores
+unknown ids, keeps items the plan skipped as they were, and never touches `text` or `status`.
+A merge folds the duplicate's wordings into the kept item's `merged` list before removing it.
+An answer that isn't a usable plan changes nothing, and the run is retried after 15 minutes.
+"Tidy it up now" (settings page, apps, tool) runs the same thing at most once a minute.
 
 ---
 

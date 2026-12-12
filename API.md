@@ -561,6 +561,35 @@ Degraded: `{"rows": [], "has_more": false, "disabled": true}` without a DSN;
 
 ---
 
+## Bucket list
+
+The household bucket list (`server/app/bucket_list.py`). LAN-open like the notes routes
+(with `HAL_REQUIRE_TOKEN` set a valid token is required); the `bucket` permission is granted
+to `full` tokens only (watch tokens get `403`). Every route is on the gateway allowlist
+(token required). Any change broadcasts `{"type": "bucket_updated", "op": …}` to the hub and
+satellites; `{"type": "show_bucket_list", "duration_s": 45}` / `{"type": "hide_bucket_list"}`
+open and close the view.
+
+| Route | |
+|---|---|
+| `GET /api/bucket` | `{items, categories, organized_at, summary}`, items in display order (new first, then by category, done last) |
+| `POST /api/bucket` | `{"text": "see the northern lights"}` → the item (`201`); the same words again return the existing item; `400` when empty |
+| `PATCH /api/bucket/{id}` | any of `title`, `category`, `details`, `status` (`open`/`done`), `priority` (`1` soon, `2`, `3` someday, `null`) → the item, or `404` |
+| `DELETE /api/bucket/{id}` | `204`, or `404` |
+| `POST /api/bucket/organize` | tidy it up now with the local model → `{report: {organized, merged}, …list}`; `429` within a minute of the last one, `503` when the model can't |
+
+Item: `{id, text, title, category, details, priority, status, added_by, added_at, done_at,
+updated_at, merged, new}`. `text` is the wording as added, never changed. `title` is the
+tidied version, and `merged` holds the wordings of duplicates folded in.
+
+The web chat has the same list under its session cookie: `GET/POST /webchat/api/bucket`,
+`PATCH/DELETE /webchat/api/bucket/{id}` (same-origin for writes). A web chat reply that used a
+bucket tool carries a card: `{"domain": "bucket", "title", "summary", "organized_at", "open",
+"done", "categories": [{"name", "items": [{id, title, details, priority, status, new}]}],
+"touched": [ids changed this turn]}`.
+
+---
+
 ## Cloud LLM override
 
 Runs every turn (tool calls included) on the cloud model chosen in HA's

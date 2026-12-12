@@ -142,6 +142,23 @@ export function mountOverlay(cfg: HalConfig): void {
   });
   root.appendChild(notesBtn);
 
+  // Bucket list (next to the notes button). Opens the editable list locally
+  // via window.HALBucket (app.js); same open/close behavior.
+  const bucketBtn = document.createElement("button");
+  bucketBtn.className = "hal-gear hal-bucket";
+  bucketBtn.setAttribute("aria-label", "Bucket list");
+  bucketBtn.innerHTML = bucketIcon();
+  bucketBtn.addEventListener("click", () => {
+    const api = bucketApi();
+    if (api) {
+      if (document.body.classList.contains("show-bucket")) api.close();
+      else api.open();
+    } else {
+      setTimeout(() => bucketApi()?.open(), 800);   // app.js still booting
+    }
+  });
+  root.appendChild(bucketBtn);
+
   // Mirror (front camera) — sits left of the conversation-log button. Created
   // hidden; revealed only once hasFrontCamera() confirms the device has one, so
   // a camera-less device never shows a dead button.
@@ -322,6 +339,11 @@ export function mountOverlay(cfg: HalConfig): void {
     if (isRecordingNote()) void endNote();
     else void beginNote();
   });
+}
+
+type BucketApi = { open: () => void; close: () => void; isShown?: () => boolean };
+function bucketApi(): BucketApi | undefined {
+  return (window as unknown as { HALBucket?: BucketApi }).HALBucket;
 }
 
 type NotesApi = { open: () => void; close: () => void; add?: (row: unknown) => void };
@@ -947,6 +969,10 @@ function logIcon(): string {
 
 function notesIcon(): string {
   return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>`;
+}
+
+function bucketIcon(): string {
+  return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/><polyline points="13 17 15 19 19 15"/></svg>`;
 }
 
 function recordIcon(): string {

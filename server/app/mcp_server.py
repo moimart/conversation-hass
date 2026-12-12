@@ -142,6 +142,43 @@ def build_mcp_server(state: "AppState", *, allow: set[str] | None = None,
     async def delete_note(id: int) -> str:
         return await _call("delete_note", {"id": id})
 
+    @mcp.tool(name="list_bucket_list", description=(
+        "Read the household bucket list (things to do, see, learn or try one day): open items "
+        "by category with ids, details and this morning's note. category filters; "
+        "include_done also lists finished ones."))
+    async def list_bucket_list(category: str = "", include_done: bool = False) -> str:
+        return await _call("list_bucket_list", {"category": category, "include_done": include_done})
+
+    @mcp.tool(name="add_to_bucket_list", description="Add a wish to the bucket list, in the user's words (the morning tidy-up categorizes it).")
+    async def add_to_bucket_list(text: str) -> str:
+        return await _call("add_to_bucket_list", {"text": text})
+
+    @mcp.tool(name="update_bucket_item", description=(
+        "Change a bucket list item by id or a few of its words: done=true ticks it off "
+        "(false puts it back), or set title / category / details / priority (soon|normal|someday)."))
+    async def update_bucket_item(item: str, done: bool | None = None, title: str | None = None,
+                                 category: str | None = None, details: str | None = None,
+                                 priority: str | None = None) -> str:
+        return await _call("update_bucket_item", {"item": item, "done": done, "title": title,
+                                                  "category": category, "details": details,
+                                                  "priority": priority})
+
+    @mcp.tool(name="remove_from_bucket_list", description="Delete a bucket list item (id or words). Only when explicitly asked; to finish one use update_bucket_item done=true.")
+    async def remove_from_bucket_list(item: str) -> str:
+        return await _call("remove_from_bucket_list", {"item": item})
+
+    @mcp.tool(name="show_bucket_list", description="Show the bucket list on the hub screen.")
+    async def show_bucket_list() -> str:
+        return await _call("show_bucket_list", {})
+
+    @mcp.tool(name="hide_bucket_list", description="Close the bucket list view on the hub.")
+    async def hide_bucket_list() -> str:
+        return await _call("hide_bucket_list", {})
+
+    @mcp.tool(name="organize_bucket_list", description="Tidy up the bucket list now with PAL's model (categories, clean titles, duplicates merged, priorities). Also runs every morning.")
+    async def organize_bucket_list() -> str:
+        return await _call("organize_bucket_list", {})
+
     @mcp.tool(name="start_timer", description="Start a countdown timer (kitchen-timer style). Pass duration_s as total seconds (e.g. '5 minutes' -> 300). Auto-named Timer 1, Timer 2, ...; every device announces when it finishes.")
     async def start_timer(duration_s: int) -> str:
         return await _call("start_timer", {"duration_s": duration_s})

@@ -596,6 +596,7 @@ class AudioManager:
             "show_calendar", "hide_calendar",
             "show_conversation_log", "hide_conversation_log",
             "show_notes", "hide_notes", "note_added",
+            "show_bucket_list", "hide_bucket_list", "bucket_updated",
             "timer_countdown", "timer_countdown_cancel", "timer_countdown_dismiss",
             "ptt_active",
             "show_photo_frame", "photo_frame_update", "hide_photo_frame",
@@ -1211,6 +1212,7 @@ class AudioManager:
         app.router.add_get("/api/conversation/log/image", self._proxy_to_ai_server)
         # Voice notes view: list (+ ?q= search) and per-note delete.
         app.router.add_get("/api/notes", self._proxy_to_ai_server)
+        app.router.add_get("/api/bucket", self._proxy_to_ai_server)   # kiosk is read-only
         app.router.add_delete(r"/api/notes/{note_id:\d+}", self._proxy_to_ai_server)
         app.router.add_get(r"/themes/{name}/{filename}", self._proxy_to_ai_server)
         app.router.add_get(r"/orbs/{orb}/{filename}", self._proxy_to_ai_server)

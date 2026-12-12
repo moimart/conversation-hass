@@ -775,3 +775,39 @@ async def test_chat_path_serves_the_browser_live_view(client, monkeypatch):
         await cl.ws_connect("/chat/live/ws", protocols=("binary",))
     # not on the main host's other paths
     assert (await cl.get("/webchat/live/")).status == 404
+
+
+# --- bucket list -------------------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/bucket"), ("POST", "/api/bucket"), ("PATCH", "/api/bucket/b0123abcd"),
+    ("DELETE", "/api/bucket/b0123abcd"), ("POST", "/api/bucket/organize"),
+])
+async def test_bucket_routes_need_token(client, method, path):
+    cl, state = client
+    assert (await cl.request(method, path)).status == 401
+    assert state["proxied"] == []
+    assert (await cl.request(method, path, headers=_auth())).status == 200
+    assert (method, path) in state["proxied"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,path", [
+    ("DELETE", "/api/bucket"), ("PATCH", "/api/bucket/xyz"), ("PUT", "/api/bucket/b0123abcd"),
+    ("GET", "/api/bucket/organize"),
+])
+async def test_bucket_surface_tight(client, method, path):
+    cl, _state = client
+    assert (await cl.request(method, path, headers=_auth())).status == 404
+
+
+@pytest.mark.asyncio
+async def test_chat_path_serves_the_bucket_list(client, monkeypatch):
+    cl, _state = client
+    monkeypatch.setattr(gw_mod, "CHAT_PATH", "/chat")
+    for method, path in (("GET", "/chat/api/bucket"), ("POST", "/chat/api/bucket"),
+                         ("PATCH", "/chat/api/bucket/b0123abcd"), ("DELETE", "/chat/api/bucket/b0123abcd")):
+        r = await cl.request(method, path)
+        assert r.status == 200 and (await r.json())["path"] == "/webchat" + path[len("/chat"):], path
+    assert (await cl.request("POST", "/chat/api/bucket/organize")).status == 404

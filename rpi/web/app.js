@@ -544,6 +544,7 @@
     window.HALConversationLog = {
         open: () => {
             if (notesController && notesController.isShown()) notesController.dismiss("preempt");
+            dismissBucketIfShown();
             return getConversationLog().then((c) => c.show({ duration_s: 0 }));
         },
         close: () => { if (conversationLogController) conversationLogController.dismiss("close"); },
@@ -585,11 +586,46 @@
     window.HALNotes = {
         open: () => {
             dismissConversationLogIfShown();
+            dismissBucketIfShown();
             return getNotes().then((n) => n.show({ duration_s: 0 }));
         },
         close: () => { if (notesController) notesController.dismiss("close"); },
         add: (row) => { if (notesController) notesController.add(row); },
         isShown: () => !!(notesController && notesController.isShown()),
+    };
+
+    // --- Bucket list overlay (lazy-loaded; same stage slot as log/notes) ---
+    let bucketController = null;
+    let bucketLoading = null;
+    async function getBucket() {
+        if (bucketController) return bucketController;
+        if (!bucketLoading) {
+            bucketLoading = import("./bucket.js").then((mod) => {
+                const root = document.getElementById("bucket-root");
+                bucketController = mod.mountBucket(root);
+                return bucketController;
+            }).catch((e) => {
+                console.error("[bucket] module load failed:", e);
+                bucketLoading = null;
+                throw e;
+            });
+        }
+        return bucketLoading;
+    }
+    function dismissBucketIfShown() {
+        if (bucketController && bucketController.isShown()) {
+            bucketController.dismiss("preempt").catch(() => {});
+        }
+    }
+    // Mobile companion: the bucket button opens the view locally.
+    window.HALBucket = {
+        open: () => {
+            dismissConversationLogIfShown();
+            dismissNotesIfShown();
+            return getBucket().then((b) => b.show({ duration_s: 0 }));
+        },
+        close: () => { if (bucketController) bucketController.dismiss("close"); },
+        isShown: () => !!(bucketController && bucketController.isShown()),
     };
 
     // --- Timer countdown overlay (lazy-loaded on first timer_countdown) ---
@@ -1029,6 +1065,7 @@
             case "show_conversation_log":
                 withPhotoFramePreempt(() => withCalendarPreempt(() => {
                     dismissNotesIfShown();
+                    dismissBucketIfShown();
                     getConversationLog().then((clog) => {
                         if (clog.isShown()) clog.update(msg);
                         else clog.show(msg);
@@ -1043,6 +1080,7 @@
             case "show_notes":
                 withPhotoFramePreempt(() => withCalendarPreempt(() => {
                     dismissConversationLogIfShown();
+                    dismissBucketIfShown();
                     getNotes().then((notes) => {
                         if (notes.isShown()) notes.update(msg);
                         else notes.show(msg);
@@ -1053,6 +1091,25 @@
                 if (notesController) {
                     notesController.dismiss("explicit").catch(() => {});
                 }
+                break;
+            case "show_bucket_list":
+                withPhotoFramePreempt(() => withCalendarPreempt(() => {
+                    dismissConversationLogIfShown();
+                    dismissNotesIfShown();
+                    getBucket().then((b) => {
+                        if (b.isShown()) b.update(msg);
+                        else b.show(msg);
+                    }).catch((e) => console.error("[bucket] show failed:", e));
+                }));
+                break;
+            case "hide_bucket_list":
+                if (bucketController) {
+                    bucketController.dismiss("explicit").catch(() => {});
+                }
+                break;
+            case "bucket_updated":
+                // Live refresh only — never opens the view by itself.
+                if (bucketController) bucketController.refresh();
                 break;
             case "note_added":
                 // Live append only — never opens the view by itself.
@@ -1065,6 +1122,7 @@
                 withPhotoFramePreempt(() => withCalendarPreempt(() => {
                     dismissConversationLogIfShown();
                     dismissNotesIfShown();
+                    dismissBucketIfShown();
                     getTimerOverlay().then((t) => t.show(msg))
                         .catch((e) => console.error("[timer] show failed:", e));
                 }));

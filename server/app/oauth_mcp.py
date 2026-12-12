@@ -63,7 +63,7 @@ SCOPES = {"pal.read": "read", "pal.control": "control"}
 TIER_TOOLS = {
     "read": {
         "get_theme", "list_timers", "list_notes", "get_note", "list_orbs", "get_sun_times",
-        "list_round_collections",
+        "list_round_collections", "list_bucket_list",
     },
 }
 TIER_TOOLS["control"] = TIER_TOOLS["read"] | {
@@ -72,6 +72,8 @@ TIER_TOOLS["control"] = TIER_TOOLS["read"] | {
     "show_notes", "hide_notes", "start_timer", "cancel_timer",
     "show_photo_frame", "hide_photo_frame", "set_display_power", "set_photo_frame_idle_minutes",
     "select_orb", "show_round_collection", "delete_note", "speak_verbatim", "show_camera", "stop_streaming",
+    "add_to_bucket_list", "update_bucket_item", "remove_from_bucket_list", "show_bucket_list",
+    "hide_bucket_list", "organize_bucket_list",
 }
 # Never remote, whatever the tier (documented here so a future tier can't add
 # them by accident: tests assert they're absent).
@@ -81,8 +83,8 @@ NEVER_REMOTE = {
 }
 
 TIER_LABEL = {
-    "read": "Read only — notes, timers, theme, orbs, sun times",
-    "control": "Read + control — also volume, displays, timers, notes, theme, orb, "
+    "read": "Read only — notes, bucket list, timers, theme, orbs, sun times",
+    "control": "Read + control — also volume, displays, timers, notes, bucket list, theme, orb, "
                "speaking aloud and showing a camera on the hub",
 }
 

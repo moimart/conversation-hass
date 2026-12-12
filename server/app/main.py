@@ -117,6 +117,8 @@ class AppState:
     orbs: object | None = None
     current_orb: str = "default"
     webchat: object | None = None       # webchat.WebChat
+    bucket: object | None = None        # bucket_list.BucketList
+    bucket_gate: object | None = None   # bucket_list.OrganizeGate ("organize now")
     webchat_sink: object | None = None  # webchat.MediaSink while a web turn runs
     # Ollama ⇄ vLLM switch (vllm_backend.LLMBackendManager → pal-llm-control).
     llm_backend_manager: object | None = None
@@ -177,6 +179,7 @@ class AppState:
     photo_frame_idle_minutes: int = 0
     user_last_activity: float = 0.0
     photo_frame_idle_task: object | None = None
+    bucket_task: object | None = None
     # OpenClaw integration
     openclaw_client: object | None = None  # OpenClawClient
     openclaw_enabled: bool = False
@@ -638,6 +641,19 @@ async def lifespan(app: FastAPI):
     from .orbs import OrbStore, orb_message
     state.orbs = OrbStore()
     state.current_orb = orb_message(state.orbs, str(cfg.get("orb", "default") or "default"))["id"]
+
+    # The bucket list (runtime/bucket_list.json): every change refreshes open
+    # views; each morning the local model tidies it up (bucket_list.run_daily).
+    from . import bucket_list as _bucket
+    state.bucket = _bucket.BucketList()
+    state.bucket_gate = _bucket.OrganizeGate()
+
+    async def _bucket_changed(change: dict) -> None:
+        msg = {"type": "bucket_updated", "op": change.get("op", "")}
+        await broadcast_force_action(state, msg)
+        await _push_to_rpi(state, msg)
+    state.bucket.listeners.append(_bucket_changed)
+    state.bucket_task = asyncio.create_task(_bucket.run_daily(state, state.bucket, _bucket.model_caller(state)))
 
     # Persistent conversation log (postgres). connect() is backgrounded with
     # retry/backoff — a slow or absent postgres never blocks startup, and
@@ -1383,6 +1399,7 @@ from .routes_ha import router as _ha_router  # noqa: E402
 from .routes_orbs import router as _orbs_router  # noqa: E402
 from .routes_device import router as _device_router  # noqa: E402
 from .routes_notes import router as _notes_router  # noqa: E402
+from .routes_bucket import router as _bucket_router  # noqa: E402
 from .agent_llm import router as _agent_llm_router  # noqa: E402
 from .routes_agent import router as _agent_router  # noqa: E402
 from .routes_webchat import router as _webchat_router  # noqa: E402
@@ -1395,6 +1412,7 @@ app.include_router(_ha_router)
 app.include_router(_orbs_router)
 app.include_router(_device_router)
 app.include_router(_notes_router)
+app.include_router(_bucket_router)
 app.include_router(_agent_llm_router)
 app.include_router(_agent_router)
 app.include_router(_webchat_router)

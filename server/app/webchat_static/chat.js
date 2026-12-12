@@ -132,6 +132,7 @@
     switch: 'M17 7H7a5 5 0 0 0 0 10h10a5 5 0 0 0 0-10zm0 8a3 3 0 1 1 0-6 3 3 0 0 1 0 6z',
     climate: 'M15 13V5a3 3 0 0 0-6 0v8a5 5 0 1 0 6 0zm-3-9a1 1 0 0 1 1 1v3h-2V5a1 1 0 0 1 1-1z',
     media_player: 'M12 3v10.6A4 4 0 1 0 14 17V7h4V3h-6z',
+    bucket: 'M5 3h2v18H5V3zm3 1h10.5l-2.2 4 2.2 4H8V4z',
     calendar: 'M7 2v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2H7zM5 9h14v11H5V9zm2 2v2h2v-2H7zm4 0v2h2v-2h-2zm4 0v2h2v-2h-2z',
   };
   function icon(domain) {
@@ -291,8 +292,203 @@
     return card;
   }
 
+  // ---- bucket list: a card in replies + the header panel ----
+  const PRIO = { 1: ['Soon', 'soon'], 3: ['Someday', 'someday'] };
+  const CHECK = 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z';
+  function checkSvg() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 24 24');
+    const p = document.createElementNS(ns, 'path'); p.setAttribute('d', CHECK); svg.appendChild(p);
+    return svg;
+  }
+  async function bucketToggle(item, row) {
+    const was = item.status;
+    item.status = was === 'done' ? 'open' : 'done';
+    row.classList.toggle('done', item.status === 'done');
+    row.querySelector('.bk-check').setAttribute('aria-pressed', String(item.status === 'done'));
+    try {
+      await api('PATCH', 'api/bucket/' + encodeURIComponent(item.id), { status: item.status });
+      if (!$('bucket-panel').classList.contains('hidden')) loadBucketPanel();
+    } catch (e) {
+      item.status = was;
+      row.classList.toggle('done', was === 'done');
+      row.querySelector('.bk-check').setAttribute('aria-pressed', String(was === 'done'));
+      toast(e.message, true);
+    }
+  }
+  function bucketRow(item, touched, extra) {
+    const row = el('div', 'bk-item' + (item.status === 'done' ? ' done' : '') + (touched ? ' touched' : ''));
+    row.dataset.id = item.id;
+    const chk = el('button', 'bk-check');
+    chk.type = 'button';
+    chk.setAttribute('aria-label', 'Done');
+    chk.setAttribute('aria-pressed', String(item.status === 'done'));
+    chk.appendChild(checkSvg());
+    chk.addEventListener('click', () => bucketToggle(item, row));
+    const body = el('div', 'bk-body');
+    const line = el('div', 'bk-line');
+    line.appendChild(el('span', 'bk-title', item.title));
+    const pr = PRIO[item.priority];
+    if (pr && item.status !== 'done') line.appendChild(el('span', 'bk-prio ' + pr[1], pr[0]));
+    if (item.new && item.status !== 'done') line.appendChild(el('span', 'bk-prio new', 'New'));
+    body.appendChild(line);
+    if (item.details) body.appendChild(el('div', 'bk-details', item.details));
+    row.append(chk, body);
+    if (extra) row.appendChild(extra(item, row, body));
+    return row;
+  }
+  // groups for the panel (GET gives items in display order)
+  function bucketGroups(items) {
+    const groups = [], by = {};
+    items.forEach((i) => {
+      const name = i.status === 'done' ? 'Done' : (i.category || 'New');
+      if (!by[name]) { by[name] = { name, items: [] }; groups.push(by[name]); }
+      by[name].items.push(i);
+    });
+    return groups;
+  }
+  function bucketList(groups, touched, extra) {
+    const box = el('div', 'bk-groups');
+    groups.forEach((g) => {
+      const sec = el('div', 'bk-group' + (g.name === 'Done' ? ' bk-done' : ''));
+      if (g.name === 'Done') {
+        const tog = el('button', 'bk-done-toggle', g.items.length + ' done');
+        tog.type = 'button';
+        tog.setAttribute('aria-expanded', 'false');
+        const list = el('div', 'bk-items hidden');
+        tog.addEventListener('click', () => {
+          const open = list.classList.toggle('hidden') === false;
+          tog.setAttribute('aria-expanded', String(open));
+        });
+        g.items.forEach((i) => list.appendChild(bucketRow(i, touched.has(i.id), extra)));
+        sec.append(tog, list);
+      } else {
+        sec.appendChild(el('div', 'bk-cat', g.name));
+        const list = el('div', 'bk-items');
+        g.items.forEach((i) => list.appendChild(bucketRow(i, touched.has(i.id), extra)));
+        sec.appendChild(list);
+      }
+      box.appendChild(sec);
+    });
+    return box;
+  }
+  function bucketEl(c) {
+    const card = el('div', 'ec ec-bucket');
+    const head = el('div', 'ec-head');
+    const badge = el('div', 'ec-icon');
+    badge.appendChild(icon('bucket'));
+    const info = el('div', 'ec-info');
+    info.append(el('div', 'ec-name', c.title || 'Bucket list'),
+                el('div', 'ec-sub', (c.open | 0) + ' open · ' + (c.done | 0) + ' done'));
+    head.append(badge, info);
+    card.appendChild(head);
+    if (c.summary) card.appendChild(el('div', 'bk-summary', c.summary));
+    const groups = (c.categories || []).filter((g) => g && Array.isArray(g.items) && g.items.length);
+    if (!groups.length) card.appendChild(el('div', 'bk-empty', 'Nothing on the list yet.'));
+    else card.appendChild(bucketList(groups, new Set(c.touched || []), null));
+    return card;
+  }
+
+  // the header panel: the live list, add / tick off / rename / delete
+  let bucketSeq = 0;
+  function bucketMenu(item, row, body) {
+    const more = el('button', 'bk-more', '⋯');
+    more.type = 'button';
+    more.setAttribute('aria-label', 'More');
+    more.addEventListener('click', () => {
+      const open = row.querySelector('.bk-actions');
+      if (open) { open.remove(); return; }
+      $('bucket-panel').querySelectorAll('.bk-actions').forEach((x) => x.remove());
+      const bar = el('div', 'bk-actions');
+      const ren = el('button', 'ghost', 'Rename');
+      const del = el('button', 'ghost danger', 'Delete');
+      ren.type = del.type = 'button';
+      ren.addEventListener('click', () => {
+        bar.remove();
+        const input = el('input', 'bk-edit');
+        input.value = item.title;
+        input.maxLength = 300;
+        const title = body.querySelector('.bk-line');
+        title.replaceWith(input);
+        input.focus(); input.select();
+        let done = false;
+        const finish = async (save) => {
+          if (done) return; done = true;
+          const v = input.value.trim();
+          if (save && v && v !== item.title) {
+            try { await api('PATCH', 'api/bucket/' + encodeURIComponent(item.id), { title: v }); }
+            catch (e) { toast(e.message, true); }
+          }
+          loadBucketPanel();
+        };
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+          else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        });
+        input.addEventListener('blur', () => finish(true));
+      });
+      del.addEventListener('click', () => {
+        if (!del.classList.contains('confirm')) {
+          del.classList.add('confirm');
+          del.textContent = 'Delete for good?';
+          return;
+        }
+        api('DELETE', 'api/bucket/' + encodeURIComponent(item.id))
+          .then(() => loadBucketPanel()).catch((e) => toast(e.message, true));
+      });
+      bar.append(ren, del);
+      row.appendChild(bar);
+    });
+    return more;
+  }
+  async function loadBucketPanel() {
+    const seq = ++bucketSeq;
+    const box = $('bucket-list');
+    let d;
+    try { d = await api('GET', 'api/bucket'); }
+    catch (e) {
+      if (seq !== bucketSeq) return;
+      if (e.message === 'signed out') return;
+      const why = /^HTTP \d+$/.test(e.message) ? 'The bucket list isn\u2019t available right now' : cap(e.message);
+      box.replaceChildren(el('div', 'bk-empty', why.replace(/\.?$/, '. Try again in a moment.')));
+      return;
+    }
+    if (seq !== bucketSeq) return;
+    const items = Array.isArray(d.items) ? d.items : [];
+    const open = items.filter((i) => i.status === 'open').length;
+    $('bucket-count').textContent = open + ' open · ' + (items.length - open) + ' done';
+    const sum = $('bucket-summary');
+    sum.textContent = d.summary || '';
+    sum.classList.toggle('hidden', !d.summary);
+    if (!items.length) { box.replaceChildren(el('div', 'bk-empty', 'Nothing yet. Add the first thing you want to do one day.')); return; }
+    box.replaceChildren(bucketList(bucketGroups(items), new Set(), bucketMenu));
+  }
+  function openBucket() {
+    $('bucket-panel').classList.remove('hidden');
+    $('bucket-scrim').classList.remove('hidden');
+    document.body.classList.add('bucket-open');
+    loadBucketPanel();
+    if (window.matchMedia('(pointer: fine)').matches) $('bucket-add').focus();
+  }
+  function closeBucket() {
+    $('bucket-panel').classList.add('hidden');
+    $('bucket-scrim').classList.add('hidden');
+    document.body.classList.remove('bucket-open');
+  }
+  async function addBucket() {
+    const input = $('bucket-add');
+    const text = input.value.trim();
+    if (!text) return;
+    input.disabled = true;
+    try { await api('POST', 'api/bucket', { text }); input.value = ''; loadBucketPanel(); }
+    catch (e) { toast(e.message, true); }
+    input.disabled = false;
+    input.focus();
+  }
+
   function cardEl(c) {
     if (c.domain === 'calendar') return calendarEl(c);
+    if (c.domain === 'bucket') return bucketEl(c);
     const card = el('div', 'ec ec-' + c.domain);
     const head = el('div', 'ec-head');
     const badge = el('div', 'ec-icon');
@@ -605,6 +801,18 @@
   $('viewer').addEventListener('click', () => $('viewer').classList.add('hidden'));
   $('new').addEventListener('click', async () => {
     try { await api('POST', 'api/clear'); emptyHint(); lastSeq = 0; } catch (e) { toast(e.message, true); }
+  });
+  $('bucket').addEventListener('click', () => {
+    if ($('bucket-panel').classList.contains('hidden')) openBucket(); else closeBucket();
+  });
+  $('bucket-close').addEventListener('click', closeBucket);
+  $('bucket-scrim').addEventListener('click', closeBucket);
+  $('bucket-add').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addBucket(); }
+  });
+  $('bucket-add-btn').addEventListener('click', addBucket);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('bucket-panel').classList.contains('hidden') && !e.target.closest?.('.bk-edit')) closeBucket();
   });
   $('signout').addEventListener('click', async () => {
     try { await api('POST', 'api/logout'); } catch (_) {}

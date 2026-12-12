@@ -95,14 +95,17 @@
 /* Voice-notes button — sits left of the conversation-log button. */
 .hal-notes { right: 96px; }
 
-/* Mirror (front-camera) button — sits left of the voice-notes button. */
-.hal-mirror { right: 138px; }
+/* Bucket-list button — sits left of the voice-notes button. */
+.hal-bucket { right: 138px; }
+
+/* Mirror (front-camera) button — sits left of the bucket-list button. */
+.hal-mirror { right: 180px; }
 .hal-mirror[hidden] { display: none; }
 
 /* Home Assistant launcher — leftmost of the cluster, accent-tinted so it reads
    as a distinct shortcut while the others stay faint white. Android-only;
    revealed by overlay.ts when the HA app is installed. */
-.hal-ha { right: 180px; color: rgb(var(--accent-rgb)); }
+.hal-ha { right: 222px; color: rgb(var(--accent-rgb)); }
 .hal-ha:active { color: var(--accent-glow, rgb(var(--accent-rgb))); }
 .hal-ha[hidden] { display: none; }
 
@@ -111,6 +114,7 @@
    top of (and tap-fight with) that close affordance. */
 body.show-conversation-log .hal-gear,
 body.show-notes .hal-gear,
+body.show-bucket .hal-gear,
 body.show-mirror .hal-gear { display: none; }
 
 /* During an intercom call (ringing / calling / connected) the call card owns
