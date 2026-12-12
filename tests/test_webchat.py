@@ -517,7 +517,7 @@ async def test_tool_images_reach_the_chat(monkeypatch):
     conv = SimpleNamespace(mcp=mcp)
     out = await agent_mcp._images_to_chat(state, conv, "ha_get_camera_image", {"entity_id": "camera.front_door"})
     assert added == [("image/jpeg", "camera.front_door")]
-    assert "snapshot" in out and "1 image from this tool now in the chat" in out
+    assert "snapshot" in out and "1 image from this tool now in the chat" in out and "Don't put the image" in out
     assert await agent_mcp._images_to_chat(state, conv, "show_camera", {}) is None   # PAL's own: normal path
 
 

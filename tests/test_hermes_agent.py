@@ -459,3 +459,12 @@ async def test_relayed_server_through_agent_mcp_puts_pictures_in_the_chat():
     # removing it from the list drops the connection
     await relay.sync([])
     assert relay.clients == {}
+
+
+def test_pasted_images_are_stripped_from_replies():
+    from server.app.hermes_agent import strip_inline_images
+    b64 = "/9j/4AAQSkZJRgABAQAAAQABAAD" * 10
+    assert strip_inline_images(f"Here's your desktop screenshot, Master.\n\n![image](data:image/jpeg;base64,{b64})") \
+        == "Here's your desktop screenshot, Master."
+    assert strip_inline_images(f"Look: data:image/png;base64,{b64} nice") == "Look:  nice"
+    assert strip_inline_images("![logo](https://example.com/a.png) stays") == "![logo](https://example.com/a.png) stays"

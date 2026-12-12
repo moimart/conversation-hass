@@ -317,6 +317,19 @@ async def probe_mcp(url: str, transport: str, headers: dict | None = None,
 
 # --- the client PAL's turns use ---------------------------------------------------
 
+# A picture pasted into the reply as text: markdown image with a data: URL, or a
+# bare data: URL. Tools' pictures are already shown in the chat (agent_mcp.py),
+# and spoken replies would read the base64 out.
+_MD_DATA_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*data:[^)]*\)", re.I)
+_BARE_DATA_URL = re.compile(r"data:[a-z]+/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]{40,}", re.I)
+
+
+def strip_inline_images(text: str) -> str:
+    text = _MD_DATA_IMAGE.sub("", text or "")
+    text = _BARE_DATA_URL.sub("", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
 @dataclass
 class HermesReply:
     text: str
@@ -346,7 +359,7 @@ class HermesClient:
             raise RuntimeError(f"Hermes {r.status_code}: {r.text[:200]}")
         data = r.json()
         msg = ((data.get("choices") or [{}])[0].get("message") or {})
-        return HermesReply(text=(msg.get("content") or "").strip(),
+        return HermesReply(text=strip_inline_images(msg.get("content") or ""),
                            model=str(data.get("model") or model),
                            elapsed_s=time.monotonic() - t0,
                            usage=data.get("usage") or {})

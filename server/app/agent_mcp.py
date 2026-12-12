@@ -177,11 +177,15 @@ async def _ext_call(state, ext: str, name: str, arguments: dict) -> list:
                 except Exception as e:
                     log.warning(f"[agent-mcp] chat image from {ext}/{name} failed: {e}")
         if shown:
-            content.append(types.TextContent(
-                type="text", text=f"[{shown} image{'s' if shown != 1 else ''} from this tool now in the chat]"))
+            content.append(types.TextContent(type="text", text=_shown_note(shown)))
     if result.isError:
         raise RuntimeError("\n".join(texts) or f"{name} failed")
     return content
+
+
+def _shown_note(shown: int) -> str:
+    return (f"[{shown} image{'s' if shown != 1 else ''} from this tool now in the chat. "
+            "Don't put the image in your reply, just talk about it.]")
 
 
 # Tools whose results can carry pictures (e.g. Home Assistant's
@@ -212,7 +216,7 @@ async def _images_to_chat(state, conv, name: str, arguments: dict) -> str | None
                     log.warning(f"[agent-mcp] chat image from {name} failed: {e}")
         elif getattr(item, "text", None):
             texts.append(item.text)
-    note = f"[{shown} image{'s' if shown != 1 else ''} from this tool now in the chat]" if shown else ""
+    note = _shown_note(shown) if shown else ""
     return "\n".join(t for t in texts + [note] if t) or "(no content)"
 
 
