@@ -94,6 +94,11 @@ code with the PAL app, the way WhatsApp Web works. There's no password.
   - thermostats: current and target temperature, plus heating or cooling;
   - media players: what's playing, with album artwork and volume;
   - switches: on or off.
+
+  The cards are also controls: tap to switch a light or switch, slide to dim,
+  step a thermostat's target or change its mode, and play, pause, skip, mute or
+  set the volume of a player. Only devices already shown in that chat can be
+  controlled from it.
 - 📅 **Calendar previews.** Ask what's on this month, this week, today or
   tomorrow, and a calendar card comes with the answer.
   - **Month:** a grid with every event named in its day (thin coloured bars on a phone).
