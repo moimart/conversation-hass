@@ -293,16 +293,21 @@ class BucketList:
         if not item.get("placeholder_title"):
             return
         atts = item.get("attachments", [])
-        link = next((a for a in atts if a["kind"] == "link" and a.get("title")), None)
         who = item.get("added_by") or "someone"
+        link = next((a for a in atts if a["kind"] == "link" and a.get("title")), None)
+        any_link = next((a for a in atts if a["kind"] == "link"), None)
+        media = [a for a in atts if a["kind"] in ("image", "video")]
         if link:
             item["title"] = _clean(link["title"], MAX_TEXT)
-        elif atts:
-            kinds = {a["kind"] for a in atts}
-            n = len(atts)
-            noun = ("Video" if kinds == {"video"} else "Photo" if kinds == {"image"} else "Media")
-            if n > 1:
-                noun = {"Video": "Videos", "Photo": "Photos"}.get(noun, noun)
+        elif any_link:
+            item["title"] = title_from_url(any_link.get("url", ""), any_link.get("site", ""))
+        elif media:
+            photos = sum(1 for a in media if a["kind"] == "image")
+            videos = len(media) - photos
+            parts = ([("Photo" if photos == 1 else "Photos")] if photos else []) + \
+                    ([("Video" if videos == 1 else "Videos")] if videos else [])
+            noun = " and ".join(parts)
+            noun = noun[0] + noun[1:].lower()
             item["title"] = f"{noun} shared by {who}"
 
     # ---- the morning tidy-up --------------------------------------------------------
@@ -454,6 +459,24 @@ def apply_plan(data: dict, plan: dict) -> dict:
 
 
 # ---- formatting for the agent ---------------------------------------------------------
+
+def title_from_url(url: str, site: str = "") -> str:
+    """'https://en.wikipedia.org/wiki/Northern_lights' → 'Northern lights · en.wikipedia.org'."""
+    from urllib.parse import unquote, urlsplit
+    p = urlsplit(url or "")
+    site = site or (p.hostname or "").removeprefix("www.")
+    segs = [x for x in p.path.split("/") if x]
+    words = ""
+    for seg in reversed(segs):
+        w = re.sub(r"\.(html?|php|aspx?)$", "", unquote(seg), flags=re.I)
+        w = " ".join(re.sub(r"[-_+]+", " ", w).split())
+        if re.search(r"[A-Za-z]{3,}", w) and not re.fullmatch(r"[0-9a-f]{8,}", w, re.I):
+            words = w[:80]
+            break
+    if words:
+        return f"{words[0].upper()}{words[1:]} · {site}" if site else words
+    return f"Link from {site}" if site else "Shared link"
+
 
 def attachment_summary(item: dict) -> list[str]:
     out = []

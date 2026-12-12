@@ -297,3 +297,14 @@ def test_hub_proxies_bucket_media():
     from pathlib import Path
     src = (Path(__file__).resolve().parent.parent / "rpi" / "audio_streamer" / "main.py").read_text()
     assert "/api/bucket/media/" in src
+
+
+def test_titles_for_wordless_shares():
+    assert bl.title_from_url("https://en.wikipedia.org/wiki/Northern_lights") == "Northern lights · en.wikipedia.org"
+    assert bl.title_from_url("https://www.visitnorway.com/") == "Link from visitnorway.com"
+    assert bl.title_from_url("https://ex.org/p/9f8e7d6c5b4a3921") == "Link from ex.org"
+    assert bl.title_from_url("https://ex.org/places/kyoto-in-spring.html") == "Kyoto in spring · ex.org"
+    item = {"placeholder_title": True, "added_by": "Fold",
+            "attachments": [{"kind": "image"}, {"kind": "video"}, {"kind": "image"}]}
+    bl.BucketList._retitle(item)
+    assert item["title"] == "Photos and video shared by Fold"
