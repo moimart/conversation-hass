@@ -135,8 +135,8 @@ async def test_guard_fires_when_engine_skips_the_tool(cm):
     # ...and the TOOL result is what gets spoken, not the prose.
     assert cm.on_response.await_args.args[0] == "Timer 1 set for 5 minutes."
     # History's last assistant entry was corrected to match what was spoken.
-    assert cm.history[-1] == {"role": "assistant",
-                              "content": "Timer 1 set for 5 minutes."}
+    assert {k: cm.history[-1][k] for k in ("role", "content")} == {
+        "role": "assistant", "content": "Timer 1 set for 5 minutes."}
 
 
 @pytest.mark.asyncio

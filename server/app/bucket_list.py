@@ -11,7 +11,13 @@ Stored in runtime/bucket_list.json (small; rewritten atomically).
 
 Item: {id, text, title, category, details, priority (1 high … 3 low | None),
        status "open"|"done", added_by, added_at, done_at, updated_at,
-       merged [texts], new (added since the last organize)}
+       merged [texts], new (added since the last organize),
+       owner (a person id, "" = the household), private (only the owner sees it)}
+
+Who sees what (people.py): a private item only reaches its owner's devices;
+everything else is shared. Reads and writes take `person` — the asker (None =
+the household / an unknown caller) — and leave out what that person can't see.
+`ALL` is the store's own view (the organizer, internal bookkeeping).
 """
 from __future__ import annotations
 
@@ -26,6 +32,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 log = logging.getLogger("hal.bucket")
+
+ALL = object()          # "every item" (internal use), as opposed to a person's view
 
 MAX_ITEMS = 500
 MAX_TEXT = 300
@@ -67,12 +75,15 @@ class BucketList:
                 d.setdefault("organized_at", None)
                 d.setdefault("summary", "")
                 d.setdefault("last_run_date", "")
+                if not isinstance(d.get("summaries"), dict):
+                    d["summaries"] = {"": d.get("summary", "")}
                 return d
         except FileNotFoundError:
             pass
         except Exception as e:
             log.warning(f"[bucket] {self.path} unreadable ({e}); starting empty")
-        return {"items": [], "categories": [], "organized_at": None, "summary": "", "last_run_date": ""}
+        return {"items": [], "categories": [], "organized_at": None, "summary": "", "last_run_date": "",
+                "summaries": {}}
 
     def _save(self) -> None:
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
@@ -90,27 +101,37 @@ class BucketList:
                 log.debug(f"[bucket] listener failed: {e}")
 
     # ---- reads --------------------------------------------------------------------
-    def items(self, status: str | None = None) -> list[dict]:
-        return [dict(i) for i in self.data["items"] if status is None or i["status"] == status]
+    @staticmethod
+    def _sees(item: dict, person) -> bool:
+        if person is ALL:
+            return True
+        from .people import visible
+        return visible(item, person)
 
-    def get(self, item_id: str) -> dict | None:
+    def _visible(self, person) -> list[dict]:
+        return [i for i in self.data["items"] if self._sees(i, person)]
+
+    def items(self, status: str | None = None, person=ALL) -> list[dict]:
+        return [dict(i) for i in self._visible(person) if status is None or i["status"] == status]
+
+    def get(self, item_id: str, person=ALL) -> dict | None:
         for i in self.data["items"]:
             if i["id"] == item_id:
-                return i
+                return i if self._sees(i, person) else None
         return None
 
-    def find(self, words: str) -> list[dict]:
+    def find(self, words: str, person=ALL) -> list[dict]:
         """Items matching an id, or whose title/text/merged wording contains the
         words (best matches first). For "tick off the Japan one"."""
         w = _clean(words, MAX_TEXT).lower()
         if not w:
             return []
-        exact = self.get(w)
+        exact = self.get(w, person)
         if exact:
             return [exact]
         tokens = [t for t in re.findall(r"[\w']+", w) if len(t) > 2] or [w]
         scored = []
-        for i in self.data["items"]:
+        for i in self._visible(person):
             hay = " ".join([i["title"], i["text"], *i.get("merged", [])]).lower()
             if w in hay:
                 scored.append((100, i))
@@ -122,10 +143,10 @@ class BucketList:
         best = scored[0][0] if scored else 0
         return [i for s, i in scored if s == best and s >= 50]
 
-    def prompt_line(self, limit: int = 40) -> str:
-        """A short standing note for the agent: the list exists, what's on it,
-        and that it is not a Home Assistant to-do list."""
-        open_ = [i for i in self.ordered() if i["status"] == "open"]
+    def prompt_line(self, limit: int = 40, person=None) -> str:
+        """A short standing note for the agent: the list exists, what's on it
+        (what this person may see), and that it is not a Home Assistant to-do list."""
+        open_ = [i for i in self.ordered(person) if i["status"] == "open"]
         if not open_:
             titles = "nothing open yet"
         else:
@@ -138,12 +159,20 @@ class BucketList:
                 "anything about it and never answer about it from memory. Open items: "
                 f"{titles}.]")
 
-    def snapshot(self) -> dict:
-        """What the views get: items in the organized order, categories, summary."""
-        return {"items": self.ordered(), "categories": list(self.data["categories"]),
-                "organized_at": self.data["organized_at"], "summary": self.data["summary"]}
+    def summary_for(self, person) -> str:
+        sums = self.data.get("summaries") or {}
+        parts = [sums.get("", "")]
+        if person is not ALL and person:
+            parts.append(sums.get(person, ""))
+        return " ".join(p for p in parts if p)
 
-    def ordered(self) -> list[dict]:
+    def snapshot(self, person=None) -> dict:
+        """What a view gets: the items this person may see in the organized
+        order, categories, and the morning notes (shared + their own)."""
+        return {"items": self.ordered(person), "categories": list(self.data["categories"]),
+                "organized_at": self.data["organized_at"], "summary": self.summary_for(person)}
+
+    def ordered(self, person=ALL) -> list[dict]:
         cats = {c: n for n, c in enumerate(self.data["categories"])}
         def key(i):
             # open before done; new (not yet organized) first; then the
@@ -151,7 +180,7 @@ class BucketList:
             return (i["status"] != "open", i["category"] != "",
                     cats.get(i["category"], len(cats)), i.get("priority") or 9, i.get("order", 0),
                     i["added_at"])
-        return [dict(i) for i in sorted(self.data["items"], key=key)]
+        return [dict(i) for i in sorted(self._visible(person), key=key)]
 
     # ---- writes -------------------------------------------------------------------
     @property
@@ -164,15 +193,18 @@ class BucketList:
         p = os.path.join(self.media_dir, name)
         return p if os.path.isfile(p) else None
 
-    async def add(self, text: str, added_by: str = "", *, shared: bool = False) -> dict:
+    async def add(self, text: str, added_by: str = "", *, shared: bool = False,
+                  owner: str | None = None, private: bool = False) -> dict:
         """`shared` = a link or media follows, so the text may be empty (the item
-        is titled from the link, or "Shared by …" until someone renames it)."""
+        is titled from the link, or "Shared by …" until someone renames it).
+        `owner` = the person adding it (None = the household); `private` keeps
+        it to them (only possible with an owner)."""
         text = _clean(text, MAX_TEXT)
         if not text and not shared:
             raise ValueError("Say what to add to the bucket list.")
         placeholder = not text
         async with self._lock:
-            for i in self.data["items"]:     # the same words again → that item
+            for i in self._visible(owner):     # the same words again → that item
                 if text and not shared and i["status"] == "open" and i["text"].lower() == text.lower():
                     return dict(i)
             if len(self.data["items"]) >= MAX_ITEMS:
@@ -182,17 +214,27 @@ class BucketList:
                     "category": "", "details": "", "priority": None, "status": "open",
                     "added_by": _clean(added_by, 60), "added_at": _now(), "done_at": None,
                     "updated_at": _now(), "merged": [], "new": True, "order": 0,
-                    "attachments": [], "placeholder_title": placeholder}
+                    "attachments": [], "placeholder_title": placeholder,
+                    "owner": owner or "", "private": bool(private and owner)}
             self.data["items"].append(item)
             self._save()
         await self._changed({"op": "add", "id": item["id"]})
         return dict(item)
 
-    async def update(self, item_id: str, **fields) -> dict | None:
+    async def update(self, item_id: str, person=ALL, **fields) -> dict | None:
+        """Change an item `person` can see (None when they can't). Only its
+        owner can make it private or shared; making a household item private
+        makes it theirs."""
         async with self._lock:
-            item = self.get(item_id)
+            item = self.get(item_id, person)
             if item is None:
                 return None
+            if fields.get("private") is not None and person is not ALL:
+                if not person or item.get("owner") not in ("", person):
+                    raise PermissionError("Only the person it belongs to can change who sees it.")
+                if fields["private"]:
+                    item["owner"] = person
+                item["private"] = bool(fields["private"])
             if "title" in fields and fields["title"] is not None:
                 t = _clean(fields["title"], MAX_TEXT)
                 if t:
@@ -217,9 +259,9 @@ class BucketList:
         await self._changed({"op": "update", "id": item_id})
         return out
 
-    async def remove(self, item_id: str) -> bool:
+    async def remove(self, item_id: str, person=ALL) -> bool:
         async with self._lock:
-            item = self.get(item_id)
+            item = self.get(item_id, person)
             gone = item is not None
             if gone:
                 self.data["items"] = [i for i in self.data["items"] if i["id"] != item_id]
@@ -313,23 +355,44 @@ class BucketList:
     # ---- the morning tidy-up --------------------------------------------------------
     async def organize(self, llm) -> dict:
         """Ask the model to organize the open items; apply what it returns.
-        `llm(messages) -> str` (the model's reply text). Returns a short report."""
-        open_items = [i for i in self.data["items"] if i["status"] == "open"]
-        if not open_items:
-            async with self._lock:
-                used = {i["category"] for i in self.data["items"] if i["category"]}
-                self.data["categories"] = [c for c in self.data["categories"] if c in used]
-                self.data["organized_at"] = _now()
-                self.data["summary"] = ""
-                self._save()
-            await self._changed({"op": "organize"})
-            return {"organized": 0, "merged": 0}
+        `llm(messages) -> str` (the model's reply text). Returns a short report.
+
+        Shared items and each person's private items are organized separately
+        (merges never cross them, and each gets its own morning note)."""
+        groups: dict[str, list[dict]] = {"": []}
+        for i in self.data["items"]:
+            key = i.get("owner", "") if i.get("private") else ""
+            groups.setdefault(key, [])
+            if i["status"] == "open":
+                groups[key].append(i)
+        total = {"organized": 0, "merged": 0}
+        summaries: dict[str, str] = {}
+        for key, open_items in groups.items():
+            if not open_items:
+                continue
+            report = await self._organize_group(llm, key, open_items)
+            total["organized"] += report["organized"]
+            total["merged"] += report["merged"]
+            if report.get("summary"):
+                summaries[key] = report["summary"]
+        async with self._lock:
+            used = {i["category"] for i in self.data["items"] if i["category"]}
+            self.data["categories"] = [c for c in self.data["categories"] if c in used]
+            self.data["summaries"] = summaries
+            self.data["summary"] = summaries.get("", "")
+            self.data["organized_at"] = _now()
+            self._save()
+        await self._changed({"op": "organize"})
+        return total
+
+    async def _organize_group(self, llm, key: str, open_items: list[dict]) -> dict:
         payload = [{"id": i["id"], "text": i["text"], "title": i["title"],
                     "category": i["category"], "details": i["details"],
                     "priority": i["priority"], "also_said": i.get("merged", []),
                     **({"attachments": attachment_summary(i)} if i.get("attachments") else {})}
                    for i in open_items]
-        done = [i["title"] for i in self.data["items"] if i["status"] == "done"][-30:]
+        done = [i["title"] for i in self.data["items"] if i["status"] == "done"
+                and (i.get("owner", "") if i.get("private") else "") == key][-30:]
         messages = [{"role": "system", "content": ORGANIZER_PROMPT},
                     {"role": "user", "content": json.dumps(
                         {"items": payload, "already_done": done,
@@ -340,10 +403,8 @@ class BucketList:
         if plan is None:
             raise RuntimeError("the model's answer wasn't a usable plan")
         async with self._lock:
-            report = apply_plan(self.data, plan)
-            self.data["organized_at"] = _now()
+            report = apply_plan(self.data, plan, {i["id"] for i in open_items})
             self._save()
-        await self._changed({"op": "organize"})
         return report
 
 
@@ -395,11 +456,12 @@ def parse_plan(raw: str) -> dict | None:
     return plan
 
 
-def apply_plan(data: dict, plan: dict) -> dict:
+def apply_plan(data: dict, plan: dict, ids: set | None = None) -> dict:
     """Apply an organizer plan to the stored data. Unknown ids are ignored, items
     the plan skipped stay as they were, nothing is deleted except merged
-    duplicates — whose wording moves onto the item they merge into."""
-    by_id = {i["id"]: i for i in data["items"] if i["status"] == "open"}
+    duplicates — whose wording moves onto the item they merge into. `ids`
+    limits it to the items the model was given (one audience's)."""
+    by_id = {i["id"]: i for i in data["items"] if i["status"] == "open" and (ids is None or i["id"] in ids)}
     organized = merged = 0
     cats: list[str] = []
     for c in plan.get("categories") or []:
@@ -454,8 +516,10 @@ def apply_plan(data: dict, plan: dict) -> dict:
     used = {i["category"] for i in data["items"] if i["category"]}
     data["categories"] = [c for c in cats if c in used] + \
         [c for c in data["categories"] if c in used and c not in cats]
-    data["summary"] = _clean(plan.get("summary"), 400)
-    return {"organized": organized, "merged": merged}
+    summary = _clean(plan.get("summary"), 400)
+    if ids is None:
+        data["summary"] = summary
+    return {"organized": organized, "merged": merged, "summary": summary}
 
 
 # ---- formatting for the agent ---------------------------------------------------------

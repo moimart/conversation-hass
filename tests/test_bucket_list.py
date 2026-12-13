@@ -412,3 +412,66 @@ def test_add_this_is_hint_only():
     from server.app.conversation import _match_intent_hint
     h = _match_intent_hint("add this to my bucket list")
     assert h.tool == "add_to_bucket_list" and h.guard_args is None and "attach=true" in h.sentence
+
+
+# ---- who sees what ------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_private_items_reach_only_their_owner(tmp_path):
+    from server.app.bucket_list import BucketList
+    b = BucketList(str(tmp_path / "b.json"))
+    shared = await b.add("See the northern lights", "Papa", owner="pP")
+    secret = await b.add("Surprise trip for Mama", "Papa", owner="pP", private=True)
+    house = await b.add("Learn to sail", "Kitchen")
+    assert house["owner"] == "" and not house["private"] and not shared["private"]
+    ids = lambda snap: [i["id"] for i in snap["items"]]
+    assert set(ids(b.snapshot("pP"))) == {shared["id"], secret["id"], house["id"]}
+    assert secret["id"] not in ids(b.snapshot("pM"))
+    assert secret["id"] not in ids(b.snapshot(None))
+    assert "Surprise" not in b.prompt_line(person="pM") and "Surprise" in b.prompt_line(person="pP")
+    assert b.find("surprise", person="pM") == [] and b.find("surprise", person="pP")
+    # someone else can't change or remove it, and can't see it to try
+    assert await b.update(secret["id"], person="pM", status="done") is None
+    assert not await b.remove(secret["id"], person="pM")
+    # private without an owner is impossible
+    anon = await b.add("Something", private=True)
+    assert not anon["private"]
+    # the same words from someone who can't see the private one make a new item
+    again = await b.add("Surprise trip for Mama", "Mama", owner="pM")
+    assert again["id"] != secret["id"]
+
+
+@pytest.mark.asyncio
+async def test_only_the_owner_changes_who_sees_it(tmp_path):
+    from server.app.bucket_list import BucketList
+    b = BucketList(str(tmp_path / "b.json"))
+    mine = await b.add("Run a marathon", owner="pP")
+    with pytest.raises(PermissionError):
+        await b.update(mine["id"], person="pM", private=True)
+    with pytest.raises(PermissionError):
+        await b.update(mine["id"], person=None, private=True)
+    assert (await b.update(mine["id"], person="pP", private=True))["private"]
+    house = await b.add("Paint the fence")
+    got = await b.update(house["id"], person="pM", private=True)   # a household item becomes Mama's
+    assert got["owner"] == "pM" and got["private"]
+
+
+@pytest.mark.asyncio
+async def test_each_audience_is_organized_apart(tmp_path):
+    import json as _json
+    from server.app.bucket_list import BucketList
+    b = BucketList(str(tmp_path / "b.json"))
+    await b.add("Visit Japan")
+    await b.add("Secret: propose in Kyoto", owner="pP", private=True)
+    seen = []
+
+    async def llm(messages):
+        given = _json.loads(messages[-1]["content"])["items"]
+        seen.append([i["text"] for i in given])
+        return _json.dumps({"categories": ["Travel"], "summary": "note for " + given[0]["text"],
+                            "items": [{"id": i["id"], "title": i["text"], "category": "Travel",
+                                       "priority": 2, "order": 1} for i in given]})
+    await b.organize(llm)
+    assert sorted(map(len, seen)) == [1, 1]            # never mixed in one request
+    assert "Kyoto" not in b.snapshot("pM")["summary"]
+    assert "Kyoto" in b.snapshot("pP")["summary"] and "Japan" in b.snapshot("pP")["summary"]

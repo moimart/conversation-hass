@@ -45,7 +45,12 @@ class MemoryClient:
     def available(self) -> bool:
         return self._available
 
-    async def remember(self, content: str, memory_type: str = "conversation") -> bool:
+    def user_for(self, person: str | None) -> str:
+        """The memory store of a person (people.py), or the household's."""
+        return f"{self.user_id}:{person}" if person else self.user_id
+
+    async def remember(self, content: str, memory_type: str = "conversation",
+                       person: str | None = None) -> bool:
         """
         Store a memory.
 
@@ -62,7 +67,7 @@ class MemoryClient:
             resp = await self._http.post(
                 f"{self.base_url}/api/remember",
                 json={
-                    "user_id": self.user_id,
+                    "user_id": self.user_for(person),
                     "content": content,
                     "memory_type": memory_type,
                 },
@@ -77,12 +82,24 @@ class MemoryClient:
             log.error(f"Remember error: {e}")
             return False
 
-    async def recall(self, query: str, limit: int = 5) -> list[str]:
+    async def recall(self, query: str, limit: int = 5, person: str | None = None) -> list[str]:
         """
-        Retrieve relevant memories for a query.
+        Retrieve relevant memories for a query: the household's, plus the
+        person's own when `person` is set (theirs first).
 
         Returns a list of memory strings, most relevant first.
         """
+        if person:
+            mine = await self._recall(query, limit, self.user_for(person))
+            shared = await self._recall(query, limit, self.user_id)
+            out = []
+            for m in mine + shared:
+                if m not in out:
+                    out.append(m)
+            return out[:limit]
+        return await self._recall(query, limit, self.user_id)
+
+    async def _recall(self, query: str, limit: int, user_id: str) -> list[str]:
         if not self._available or not query.strip():
             return []
 
@@ -90,7 +107,7 @@ class MemoryClient:
             resp = await self._http.post(
                 f"{self.base_url}/api/recall",
                 json={
-                    "user_id": self.user_id,
+                    "user_id": user_id,
                     "query": query,
                     "limit": limit,
                 },

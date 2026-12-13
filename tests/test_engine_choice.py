@@ -90,7 +90,7 @@ async def test_turn_runs_on_hermes_local_by_default(conv):
     assert model == "pal-local"
     assert messages[0]["role"] == "system" and messages[-1] == {"role": "user", "content": "turn on the lights"}
     assert conv.on_response.call_args[0][0] == "ok"
-    assert conv.history[-1] == {"role": "assistant", "content": "ok"}
+    assert conv.history[-1] == {"role": "assistant", "content": "ok", "owner": ""}
 
 
 @pytest.mark.asyncio

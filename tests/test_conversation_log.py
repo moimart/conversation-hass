@@ -70,7 +70,7 @@ async def test_log_inserts_row_and_returns_id():
     args = conn.fetchval.await_args_list[-1].args
     assert "INSERT INTO conversation_log" in args[0]
     assert "RETURNING id" in args[0]
-    assert args[1:] == ("user", "turn on the lights", "iPhone Air", None, None, None)
+    assert args[1:] == ("user", "turn on the lights", "iPhone Air", None, None, None, "", False)
     assert row_id == 42                              # returned for push image URLs
 
 

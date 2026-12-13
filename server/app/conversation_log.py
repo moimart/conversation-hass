@@ -64,7 +64,19 @@ CREATE TABLE IF NOT EXISTS voice_notes (
     duration_s REAL
 );
 CREATE INDEX IF NOT EXISTS voice_notes_id_desc ON voice_notes (id DESC);
+
+-- People (Dec 2026): rows can belong to a person (people.py). `private` rows
+-- are only returned to their owner; everything older is the household's.
+ALTER TABLE conversation_log ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT '';
+ALTER TABLE conversation_log ADD COLUMN IF NOT EXISTS private BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE voice_notes ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT '';
+ALTER TABLE voice_notes ADD COLUMN IF NOT EXISTS private BOOLEAN NOT NULL DEFAULT FALSE;
 """
+
+# Who may see a row: shared rows, or private rows of the asking person
+# ($n = their person id, '' for the household / an unknown caller).
+def _who(n: int) -> str:
+    return f"(NOT private OR (owner <> '' AND owner = ${n}))"
 
 VALID_KINDS = ("user", "assistant", "announcement", "image")
 
@@ -130,6 +142,8 @@ class ConversationLog:
         meta: dict | None = None,
         image: bytes | None = None,
         image_mime: str | None = None,
+        owner: str | None = None,
+        private: bool = False,
     ) -> int | None:
         """Append one entry. NEVER raises — a DB hiccup must not break a turn.
         `image` stores a (caller-downscaled) thumbnail for kind='image' rows;
@@ -145,11 +159,11 @@ class ConversationLog:
                 return None
             async with self._pool.acquire() as conn:
                 row_id = await conn.fetchval(
-                    "INSERT INTO conversation_log (kind, text, origin, meta, image, image_mime) "
-                    "VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+                    "INSERT INTO conversation_log (kind, text, origin, meta, image, image_mime, owner, private) "
+                    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
                     kind, text, origin,
                     json.dumps(meta) if meta is not None else None,
-                    image, image_mime,
+                    image, image_mime, owner or "", bool(private and owner),
                 )
             return int(row_id) if row_id is not None else None
         except Exception as e:
@@ -159,7 +173,8 @@ class ConversationLog:
             self._pool = None
             return None
 
-    async def fetch(self, limit: int = 100, before_id: int | None = None) -> dict:
+    async def fetch(self, limit: int = 100, before_id: int | None = None,
+                    person: str | None = None) -> dict:
         """One page, newest-first query reversed to ASC (oldest→newest) for
         direct append/prepend in the view. Raises on DB failure (the HTTP
         layer maps it to 503)."""
@@ -171,10 +186,10 @@ class ConversationLog:
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
                 "SELECT id, ts, kind, text, origin, meta, "
-                "(image IS NOT NULL) AS has_image FROM conversation_log "
-                "WHERE ($1::bigint IS NULL OR id < $1) "
+                "(image IS NOT NULL) AS has_image, owner, private FROM conversation_log "
+                "WHERE ($1::bigint IS NULL OR id < $1) AND " + _who(3) + " "
                 "ORDER BY id DESC LIMIT $2",
-                before_id, limit,
+                before_id, limit, person or "",
             )
         out: list[dict[str, Any]] = []
         for r in reversed(rows):  # ASC for the client
@@ -192,10 +207,12 @@ class ConversationLog:
                 "origin": r["origin"],
                 "meta": meta,
                 "has_image": bool(r["has_image"]),
+                "owner": r.get("owner") or "",
+                "private": bool(r.get("private")),
             })
         return {"rows": out, "has_more": len(rows) == limit}
 
-    async def fetch_image(self, row_id: int) -> tuple[bytes, str] | None:
+    async def fetch_image(self, row_id: int, person: str | None = None) -> tuple[bytes, str] | None:
         """The stored thumbnail (bytes, mime) for one row, or None. Raises on
         DB failure (the HTTP layer maps it to 503), like fetch()."""
         if not self.enabled:
@@ -204,8 +221,8 @@ class ConversationLog:
             raise RuntimeError("conversation log database unavailable")
         async with self._pool.acquire() as conn:
             r = await conn.fetchrow(
-                "SELECT image, image_mime FROM conversation_log WHERE id = $1",
-                int(row_id),
+                "SELECT image, image_mime FROM conversation_log WHERE id = $1 AND " + _who(2),
+                int(row_id), person or "",
             )
         if r is None or r["image"] is None:
             return None
@@ -222,10 +239,13 @@ class ConversationLog:
             "text": r["text"],
             "origin": r["origin"],
             "duration_s": round(float(dur), 2) if dur is not None else None,
+            "owner": r.get("owner") or "",
+            "private": bool(r.get("private")),
         }
 
     async def add_note(self, text: str, origin: str | None = None,
-                       duration_s: float | None = None) -> dict | None:
+                       duration_s: float | None = None, owner: str | None = None,
+                       private: bool = False) -> dict | None:
         """Store one transcribed voice note. NEVER raises (same rule as
         log()): returns the stored row dict, or None when disabled / empty /
         postgres unavailable — the caller still hands the text back to the
@@ -239,10 +259,11 @@ class ConversationLog:
                 return None
             async with self._pool.acquire() as conn:
                 r = await conn.fetchrow(
-                    "INSERT INTO voice_notes (text, origin, duration_s) "
-                    "VALUES ($1, $2, $3) RETURNING id, ts, text, origin, duration_s",
+                    "INSERT INTO voice_notes (text, origin, duration_s, owner, private) "
+                    "VALUES ($1, $2, $3, $4, $5) RETURNING id, ts, text, origin, duration_s, owner, private",
                     text, origin,
                     float(duration_s) if duration_s is not None else None,
+                    owner or "", bool(private and owner),
                 )
             return self._note_row(r) if r is not None else None
         except Exception as e:
@@ -251,7 +272,7 @@ class ConversationLog:
             return None
 
     async def fetch_notes(self, limit: int = 100, before_id: int | None = None,
-                          q: str | None = None) -> dict:
+                          q: str | None = None, person: str | None = None) -> dict:
         """One page of voice notes, ASC (oldest→newest) like fetch(). `q` is a
         case-insensitive substring filter. Raises on DB failure (→ 503)."""
         limit = max(1, min(500, int(limit)))
@@ -267,16 +288,16 @@ class ConversationLog:
             pattern = f"%{esc}%"
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
-                "SELECT id, ts, text, origin, duration_s FROM voice_notes "
+                "SELECT id, ts, text, origin, duration_s, owner, private FROM voice_notes "
                 "WHERE ($1::bigint IS NULL OR id < $1) "
-                "AND ($2::text IS NULL OR text ILIKE $2) "
+                "AND ($2::text IS NULL OR text ILIKE $2) AND " + _who(4) + " "
                 "ORDER BY id DESC LIMIT $3",
-                before_id, pattern, limit,
+                before_id, pattern, limit, person or "",
             )
         return {"rows": [self._note_row(r) for r in reversed(rows)],
                 "has_more": len(rows) == limit}
 
-    async def get_note(self, note_id: int) -> dict | None:
+    async def get_note(self, note_id: int, person: str | None = None) -> dict | None:
         """One note by id, or None. Raises on DB failure."""
         if not self.enabled:
             return None
@@ -284,12 +305,29 @@ class ConversationLog:
             raise RuntimeError("conversation log database unavailable")
         async with self._pool.acquire() as conn:
             r = await conn.fetchrow(
-                "SELECT id, ts, text, origin, duration_s FROM voice_notes WHERE id = $1",
-                int(note_id),
+                "SELECT id, ts, text, origin, duration_s, owner, private FROM voice_notes "
+                "WHERE id = $1 AND " + _who(2),
+                int(note_id), person or "",
             )
         return self._note_row(r) if r is not None else None
 
-    async def delete_note(self, note_id: int) -> bool:
+    async def set_note_private(self, note_id: int, person: str, private: bool) -> dict | None:
+        """The note's owner (or anyone, for a household note, which then becomes
+        theirs) decides who sees it. None when they can't."""
+        if not self.enabled or not person:
+            return None
+        if self._pool is None and not await self._try_connect():
+            raise RuntimeError("conversation log database unavailable")
+        async with self._pool.acquire() as conn:
+            r = await conn.fetchrow(
+                "UPDATE voice_notes SET private = $3, owner = CASE WHEN $3 THEN $2 ELSE owner END "
+                "WHERE id = $1 AND owner IN ('', $2) "
+                "RETURNING id, ts, text, origin, duration_s, owner, private",
+                int(note_id), person, bool(private),
+            )
+        return self._note_row(r) if r is not None else None
+
+    async def delete_note(self, note_id: int, person=None, *, any_owner: bool = False) -> bool:
         """Delete one note; True iff a row was removed. Raises on DB failure."""
         if not self.enabled:
             return False
@@ -297,7 +335,8 @@ class ConversationLog:
             raise RuntimeError("conversation log database unavailable")
         async with self._pool.acquire() as conn:
             r = await conn.fetchval(
-                "DELETE FROM voice_notes WHERE id = $1 RETURNING id", int(note_id),
+                "DELETE FROM voice_notes WHERE id = $1 AND ($3 OR " + _who(2) + ") RETURNING id",
+                int(note_id), person or "", bool(any_owner),
             )
         return r is not None
 

@@ -25,6 +25,7 @@ from .engine_choice import CLOUD as CLOUD_MODE, LOCAL as LOCAL_MODE, StickyChoic
 from .engine_choice import confirmation as engine_confirmation, parse as parse_engine_choice
 from .memory import MemoryClient
 from .pairing import demo_mode
+from . import people
 from .tts import TTSEngine
 
 log = logging.getLogger("hal.conversation")
@@ -447,6 +448,10 @@ class ConversationManager:
         # duration of the turn so the output callbacks can route to that device.
         self._pending_origin: str | None = None
         self._turn_origin: str | None = None
+        # People (people.py): who the turn is for. `caller_resolver(origin,
+        # cloud)` → people.Caller, injected by main.py; None = the household.
+        self.caller_resolver: Callable | None = None
+        self._turn_caller = people.HOUSEHOLD
         # True while a Push-to-Talk session owns the audio path. Set/cleared
         # exclusively from server/app/ptt.py. The wake-word + on_silence
         # path doesn't actually need this flag (it reuses _wake_detected),
@@ -694,6 +699,42 @@ class ConversationManager:
             await self._set_state("idle")
             return
 
+        self._turn_caller = self._caller_for_turn()
+        n = people.begin_turn(self._turn_caller)
+        ctx = people.current.set(self._turn_caller)
+        try:
+            await self._process_turn(full_text, mode_reply)
+        finally:
+            people.current.reset(ctx)
+            people.end_turn(n)
+            self._own_history(self._turn_caller.person)
+            self._turn_caller = people.HOUSEHOLD
+
+    def _caller_for_turn(self):
+        """Who this turn is for: the person whose device asked (people.py)."""
+        if self.caller_resolver is None or not self._turn_origin:
+            return people.HOUSEHOLD
+        try:
+            return self.caller_resolver(self._turn_origin, self._cloud() is not None) or people.HOUSEHOLD
+        except Exception as e:
+            log.warning(f"caller_resolver failed: {e}")
+            return people.HOUSEHOLD
+
+    def _own_history(self, person: str | None) -> None:
+        """Stamp this turn's history entries with whose they are."""
+        for m in self.history:
+            m.setdefault("owner", person or "")
+
+    def _visible_history(self) -> list[dict]:
+        """The rolling thread as this turn may see it: the household's turns and
+        this person's own (entries of the turn in flight aren't stamped yet).
+        Returned as clean {role, content} dicts."""
+        me = self._turn_caller.person or ""
+        return [{"role": m["role"], "content": m.get("content") or ""}
+                for m in self.history
+                if m.get("role") in ("user", "assistant") and m.get("owner", me) in ("", me)]
+
+    async def _process_turn(self, full_text: str, mode_reply) -> None:
         log.info(f"[task] START processing: '{full_text}'")
         t_task_start = time.monotonic()
         await self._set_state("processing")
@@ -813,7 +854,8 @@ class ConversationManager:
             if self.memory and self.memory.available:
                 memory_text = f"User said: {full_text}\nHAL responded: {response_text}"
                 t_remember = time.monotonic()
-                await self.memory.remember(memory_text, memory_type="conversation")
+                await self.memory.remember(memory_text, memory_type="conversation",
+                                           person=self._turn_caller.owner())
                 memory_remember_s = time.monotonic() - t_remember
                 log.info(f"[task] memory.remember took {memory_remember_s:.2f}s")
 
@@ -936,7 +978,7 @@ class ConversationManager:
         memory_recall_s = 0.0
         if self.memory and self.memory.available:
             t_recall = time.monotonic()
-            memories = await self.memory.recall(user_text, limit=3)
+            memories = await self.memory.recall(user_text, limit=3, person=self._turn_caller.viewer())
             memory_recall_s = time.monotonic() - t_recall
             log.info(
                 f"[llm] memory.recall took {memory_recall_s:.2f}s "
@@ -960,15 +1002,13 @@ class ConversationManager:
         if len(self.history) > self.max_history:
             self.history = self.history[-self.max_history:]
         system_prompt, memory_recall_s = await self._system_prompt_with_memories(user_text)
-        messages = [{"role": "system", "content": system_prompt}] + [
-            {"role": m["role"], "content": m.get("content") or ""}
-            for m in self.history if m.get("role") in ("user", "assistant")]
+        messages = [{"role": "system", "content": system_prompt}] + self._visible_history()
         if intent is not None:
             messages[-1] = {"role": "user", "content": _with_hint(user_text, intent)}
         t_chat = time.monotonic()
         try:
             from .action_check import chat_checked
-            previous = next((m.get("content") or "" for m in reversed(self.history[:-1])
+            previous = next((m.get("content") or "" for m in reversed(self._visible_history()[:-1])
                              if m.get("role") == "user"), "")
             reply = await chat_checked(self.hermes, messages, model, user_text, previous)
         except Exception as e:
@@ -1010,7 +1050,7 @@ class ConversationManager:
             self.history = self.history[-self.max_history:]
 
         system_prompt, memory_recall_s = await self._system_prompt_with_memories(user_text)
-        messages = [{"role": "system", "content": system_prompt}] + self.history
+        messages = [{"role": "system", "content": system_prompt}] + self._visible_history()
         if intent is not None:
             # Swap in the hinted variant of the just-appended user message
             # (new dict — the history entry itself must stay clean).
@@ -1183,7 +1223,11 @@ class ConversationManager:
             keep = max(0, self.compact_keep)
             older = self.history[:-keep] if keep else list(self.history)
             recent = self.history[-keep:] if keep else []
+            # Someone's own turns never go into the shared summary (they're in
+            # their own conversation log); only the household's are folded in.
+            older = [m for m in older if not m.get("owner")]
             if not older:
+                self.history = recent
                 return
             summary = await self._summarize_history(older)
             if not summary:

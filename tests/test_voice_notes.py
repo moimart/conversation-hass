@@ -71,7 +71,7 @@ async def test_add_note_inserts_and_returns_row():
         note = await cl.add_note("  buy milk ", origin="iPhone", duration_s=3.5)
     args = conn.fetchrow.await_args.args
     assert "INSERT INTO voice_notes" in args[0]
-    assert args[1:] == ("buy milk", "iPhone", 3.5)
+    assert args[1:] == ("buy milk", "iPhone", 3.5, "", False)
     assert note["id"] == 5 and note["text"] == "buy milk"
     assert note["ts"].startswith("2026-11-15T09:00")
     assert note["duration_s"] == 3.5
@@ -94,7 +94,8 @@ async def test_fetch_notes_keyset_asc_and_has_more():
     with _patched_pool(conn):
         cl = ConversationLog("postgresql://x")
         page = await cl.fetch_notes(limit=2, before_id=10)
-    sql, before, pattern, limit = conn.fetch.await_args.args
+    sql, before, pattern, limit, person = conn.fetch.await_args.args
+    assert person == ""                                  # household view by default
     assert "FROM voice_notes" in sql and "id < $1" in sql and "ILIKE" in sql
     assert (before, pattern, limit) == (10, None, 2)
     assert [r["id"] for r in page["rows"]] == [8, 9]    # ASC
