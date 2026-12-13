@@ -96,6 +96,19 @@
                 android:resource="@xml/widget_notes_info" />
         </receiver>
 
+        <!-- Home-screen widget: what's on the bucket list (BucketWidgetProvider). -->
+        <receiver
+            android:name=".BucketWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_bucket_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_bucket_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

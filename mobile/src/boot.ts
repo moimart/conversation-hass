@@ -54,8 +54,9 @@ async function main(): Promise<void> {
   // the reachable one itself) and open the Notes view when launched from it.
   configureWidget(cfg);
   onWidgetLaunch((action) => {
-    if (action !== "notes") return;
-    const api = (window as unknown as { HALNotes?: { open: () => void; isShown?: () => boolean } }).HALNotes;
+    type View = { open: () => void; isShown?: () => boolean };
+    const w = window as unknown as { HALNotes?: View; HALBucket?: View };
+    const api = action === "notes" ? w.HALNotes : action === "bucket" ? w.HALBucket : undefined;
     if (api && !(api.isShown && api.isShown())) api.open();
   });
 

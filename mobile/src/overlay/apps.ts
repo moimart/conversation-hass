@@ -1,10 +1,10 @@
-// Detect + launch other installed apps (Android-only, via the PalApps native
-// plugin). Used to gate the Home Assistant launcher shortcut in the top-right
-// cluster: show it only when the HA companion app is actually installed, the
-// same way mirror.ts gates the mirror button on hasFrontCamera().
+// Detect + launch other installed apps (the PalApps native plugin). Used to
+// gate the Home Assistant launcher shortcut in the top-right cluster: show it
+// only when the HA companion app is actually installed, the same way mirror.ts
+// gates the mirror button on hasFrontCamera().
 //
-// Off Android (iOS/web) hasHomeAssistant() resolves false, so the button never
-// appears there — an iOS version would need the homeassistant:// URL scheme.
+// On iOS the plugin (PalAppsPlugin.swift) maps the HA package names to the
+// homeassistant:// URL scheme. On the web hasHomeAssistant() resolves false.
 
 import { registerPlugin, Capacitor } from "@capacitor/core";
 
@@ -23,7 +23,7 @@ const HA_PACKAGES = [
 let cachedHaPackage: string | null | undefined;   // undefined = not checked, null = absent
 
 /** Is the Home Assistant companion app installed? Resolves the package name into
- *  a cached boolean; false (and no-op) off Android. Never throws. */
+ *  a cached boolean; false (and no-op) on the web. Never throws. */
 export async function hasHomeAssistant(): Promise<boolean> {
   if (cachedHaPackage !== undefined) return cachedHaPackage !== null;
   if (!Capacitor.isNativePlatform()) { cachedHaPackage = null; return false; }

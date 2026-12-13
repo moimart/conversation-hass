@@ -17,6 +17,7 @@ class MainViewController: CAPBridgeViewController, WKUIDelegate {
         bridge?.registerPluginInstance(PalDiscoveryPlugin())
         bridge?.registerPluginInstance(PalMirrorPlugin())
         bridge?.registerPluginInstance(PalWidgetPlugin())
+        bridge?.registerPluginInstance(PalAppsPlugin())
         webView?.uiDelegate = self
     }
 

@@ -14,6 +14,15 @@
     <string name="widget_sample_meta_1">09:41 · 0:11</string>
     <string name="widget_sample_text_2">Call the dentist on Monday about the appointment</string>
     <string name="widget_sample_meta_2">Yesterday 18:20 · 0:04</string>
+    <!-- Bucket list home-screen widget -->
+    <string name="widget_bucket_title">Bucket list</string>
+    <string name="widget_bucket_description">What\'s still on your PAL bucket list</string>
+    <string name="widget_bucket_sample_0">See the northern lights in Tromsø</string>
+    <string name="widget_bucket_sample_meta_0">Travel · Soon</string>
+    <string name="widget_bucket_sample_1">Learn to make fresh pasta</string>
+    <string name="widget_bucket_sample_meta_1">At home</string>
+    <string name="widget_bucket_sample_2">Take the kids to the planetarium</string>
+    <string name="widget_bucket_sample_meta_2">Days out</string>
     <!-- Share sheet: add shared links / photos / videos / text to the bucket list -->
     <string name="share_label">Bucket list</string>
     <string name="share_title">Add to the bucket list</string>

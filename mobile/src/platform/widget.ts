@@ -1,6 +1,7 @@
 // Bridge to the Android home-screen widget (PalWidgetPlugin.java +
 // NotesWidgetProvider.java): the latest voice notes. On iOS the same plugin
-// (PalWidgetPlugin.swift) only keeps the bases + token for the share extension. The widget fetches on its
+// (PalWidgetPlugin.swift) keeps the bases + token for the share extension and
+// the WidgetKit widgets (voice notes, bucket list) and reports widget taps. The widget fetches on its
 // own, so the app hands it the home + gateway bases and the token (stored
 // natively, Keystore-encrypted), pokes it after a note is recorded, and opens
 // the Notes view when the app was launched from it. Android only; no-ops
@@ -18,9 +19,7 @@ interface PalWidgetPlugin {
 }
 
 const PalWidget = registerPlugin<PalWidgetPlugin>("PalWidget");
-const enabled = Capacitor.getPlatform() === "android";
-// configure/clear also run on iOS: the share extension needs the token
-const handOver = enabled || Capacitor.getPlatform() === "ios";
+const handOver = ["android", "ios"].includes(Capacitor.getPlatform());
 
 export function configureWidget(cfg: HalConfig): void {
   if (!handOver) return;
@@ -34,12 +33,12 @@ export function clearWidget(): void {
 }
 
 export function refreshWidget(): void {
-  if (enabled) PalWidget.refresh().catch(() => {});
+  if (handOver) PalWidget.refresh().catch(() => {});
 }
 
 /** Run `open` when the app is (or was just) opened from the widget. */
 export function onWidgetLaunch(open: (action: string) => void): void {
-  if (!enabled) return;
+  if (!handOver) return;
   PalWidget.takeLaunchAction().then((r) => { if (r && r.action) open(r.action); }).catch(() => {});
   PalWidget.addListener("launchAction", (e) => { if (e && e.action) open(e.action); }).catch(() => {});
 }

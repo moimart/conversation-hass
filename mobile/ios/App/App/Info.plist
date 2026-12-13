@@ -22,6 +22,21 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>sh.martinez.pal.companion.widgets</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>palapp</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>homeassistant</string>
+	</array>
 	<key>PALKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)sh.martinez.pal.shared</string>
 	<!-- PAL uses only standard HTTPS/TLS (exempt). Declaring this here means new

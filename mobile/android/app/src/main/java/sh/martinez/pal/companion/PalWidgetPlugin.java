@@ -14,7 +14,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  *   configure({home, gateway, token})  where the widget fetches notes from; refreshes them
  *   clear()                             forget it (unpaired)
  *   refresh()                           refresh now (a note was recorded, the app went away)
- *   takeLaunchAction() → {action}       "notes" if the app was opened from the widget, once
+ *   takeLaunchAction() → {action}       "notes" / "bucket" if the app was opened from a widget, once
  *   "launchAction" event                the same, when the running app is brought up by it
  */
 @CapacitorPlugin(name = "PalWidget")
@@ -41,6 +41,7 @@ public class PalWidgetPlugin extends Plugin {
     protected void handleOnPause() {
         super.handleOnPause();
         NotesWidgetProvider.refreshAll(getContext());
+        BucketWidgetProvider.refreshAll(getContext());
     }
 
     private boolean take(Intent intent) {
@@ -57,6 +58,7 @@ public class PalWidgetPlugin extends Plugin {
         PalWidgetStore.save(getContext(), call.getString("home", ""), call.getString("gateway", ""),
             call.getString("token", ""));
         NotesWidgetProvider.refreshAll(getContext());
+        BucketWidgetProvider.refreshAll(getContext());
         call.resolve();
     }
 
@@ -64,12 +66,14 @@ public class PalWidgetPlugin extends Plugin {
     public void clear(PluginCall call) {
         PalWidgetStore.clear(getContext());
         NotesWidgetProvider.refreshAll(getContext());
+        BucketWidgetProvider.refreshAll(getContext());
         call.resolve();
     }
 
     @PluginMethod
     public void refresh(PluginCall call) {
         NotesWidgetProvider.refreshAll(getContext());
+        BucketWidgetProvider.refreshAll(getContext());
         call.resolve();
     }
 
