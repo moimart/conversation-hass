@@ -609,6 +609,29 @@ bucket tool carries a card: `{"domain": "bucket", "title", "summary", "organized
 
 ---
 
+## Household (people)
+
+Settings-page routes (same check as `/api/settings`; a Bearer or `?token=` says which device
+is asking). Managing needs an admin's device, or first-run setup (no admin owns a device yet).
+
+| Route | |
+|---|---|
+| `GET /api/people` | people, this device (`me`), pending requests, `setup`, `can_manage`; `devices` (with `id` = public id) for managers |
+| `POST /api/people` | `{name, admin?}` → `{id}` |
+| `PATCH /api/people/{pid}` | `{name?, admin?}` (the last admin stays) |
+| `DELETE /api/people/{pid}` | `{items: "delete" \| "household"}`: their private things go or become shared |
+| `POST /api/people/devices/{public_id}` | `{person: pid \| null}` |
+| `POST /api/people/invite` | `{person}` → a pairing code (on the hub) that makes the new device theirs. Home network only |
+| `POST /api/people/claim` | this device: `{person}` ("this is me") or `{person, minutes}` (use a shared device as them) |
+| `POST /api/people/claims/{cid}` | `{allow}`: admin or that person ("this is me"); only that person (lend) |
+| `POST /api/people/lend/end` | this device stops being used as someone |
+| `GET /api/people/voice`, `POST /api/people/voice/learn\|stop`, `DELETE /api/people/voice` | the hub learns your voice (your own device only) |
+
+Per-person filtering elsewhere: `GET /api/bucket` (now also returns `me`), `GET /api/notes`,
+`GET /api/conversation/log` and their writes show and change only what the asking device's
+person may see. `PATCH /api/bucket/{id}` and `PATCH /api/notes/{id}` take `{"private": bool}`
+(only from a person's own device). `POST /api/bucket` takes `private`.
+
 ## Cloud LLM override
 
 Runs every turn (tool calls included) on the cloud model chosen in HA's

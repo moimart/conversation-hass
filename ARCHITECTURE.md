@@ -506,6 +506,42 @@ encrypted store, so sharing never boots the WebView.
 
 ---
 
+## People and privacy
+
+`people.py` keeps the household (`runtime/people.json`, 0600): people (`p…` ids, `admin`),
+which device (pairing public id, never the token) is whose, pending "this is me" / lend
+requests, and current lends. Anything stored per person carries `owner` (a person id, `""` =
+household) and `private`; `people.visible(item, person)` is the one rule.
+
+**Who is asking** is a contextvar, `people.current` (a `Caller`: `person`, `hide_private`,
+`writer`), set where calls come in and read by the tools and routes:
+
+| Entry point | Caller |
+|---|---|
+| Voice / app turn (`conversation.on_silence`) | the origin device's person (`caller_for_token`) |
+| Hub turn | household; a recognised voice (`voice_id.py`) is only the `writer` (owns what it adds) |
+| Web chat turn | the session's person (set when a phone approved the sign-in) |
+| Hermes' tool calls (`agent_mcp`) | the one turn in flight (`people.turn_caller`); two at once → household |
+| Remote MCP | the grant's person |
+| HTTP routes | the Bearer / `?token=` device (`person_for_request`) |
+| Anything else (LAN MCP, scripts) | household |
+
+Hermes' calls carry nothing that ties them to a turn, hence the in-flight registry and the
+fail-closed rule. `hide_private` (setting `people_private_local`) makes a cloud turn or a Claude
+connection see shared things only, while what it adds is still owned.
+
+Per-person data: bucket items, voice notes and conversation-log rows (`owner`/`private` columns,
+filtered in SQL), the rolling history (entries stamped with their owner; others' turns are
+left out of a turn's context and out of the shared summary), Shodh memories (`<user>:<person>`
+store, recalled together with the household's), and the morning organizer (each audience
+organized separately, its own note). A private voice note's `note_added` goes only to its
+owner's devices.
+
+Management (`routes_people.py`, settings page *Household*): admins, or anyone while
+`setup_open()` (no admin owns a device yet). Pairing invites carry a person through
+`/api/pair/redeem`. Voice lessons run at the hub (`/api/people/voice/learn`): for a minute,
+human utterances there feed the speaker's profile and are not requests.
+
 ## Voice timers
 
 `server/app/timers.py` (`TimerManager` on `state.timer_manager`) runs

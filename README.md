@@ -236,6 +236,37 @@ list"* with a photo or video attached keeps that photo or video with the item.
 
 ---
 
+## Household (people and privacy)
+
+PAL has no accounts or passwords. A **person** is a name, and the proof of who is asking is the
+paired device: every phone, watch or tablet belongs to one person or to the household.
+
+- **Who sees what.** A person's devices see their own private things plus everything shared.
+  The hub, the house phones, devices that belong to nobody, the home-network MCP and scripts see
+  only what's shared.
+- **What can be private:** voice notes (a person's notes are private by default), bucket list
+  items ("add X to my bucket list, just for me", or *Only me* in an item's menu), their
+  conversations with PAL (filed under them in the activity log and kept out of the shared
+  conversation and its summary), and their long-term memories.
+- **Setting it up** (settings page → *Household*): add the people and mark who manages the
+  household (admins). Assign existing devices, or *Pair a device* for a person so the new
+  phone is theirs as it pairs. Until an admin has a device of their own, anyone at home can do
+  this; after that only admins can.
+- **"This is me".** A device that belongs to nobody can ask to be someone's. An admin, or one of
+  that person's own devices, allows it.
+- **Using a shared device as yourself.** The kitchen tablet can ask to be used as Mama for
+  15 minutes, an hour or 4 hours; only Mama can allow it, from her own device.
+- **Web chat** sessions belong to the person whose phone approved the sign-in.
+- **Claude connections** (remote MCP): the approval page asks who the connection is for; the code
+  then shows only on that person's devices.
+- **The hub knows voices** (optional): from your own device tap *Teach PAL my voice*, stand by the
+  hub and talk for half a minute. Then what you add at the hub is yours (shared). The hub never
+  reads anything private aloud: a voice can be imitated and the room can hear it.
+- **Cloud AI.** *Keep personal things away from cloud AI* (on by default; admins only): when
+  PAL answers with a cloud model, or a Claude connection asks, it sees only shared things.
+- **What it protects.** This keeps people's things apart from each other. It is not protection
+  from whoever runs the server: they can read the files and the database.
+
 ## The agent: local or cloud
 
 Every turn runs on the **[Hermes agent](https://github.com/NousResearch/hermes-agent)**
