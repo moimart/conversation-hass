@@ -53,6 +53,9 @@ def test_secrets_are_256_bit_and_match_codes_readable():
     assert wc.parse_qr("PALCHAT1:" + "a" * 43) == "a" * 43
     assert wc.parse_qr("https://evil.example/x") is None
     assert wc.parse_qr("PALCHAT1:<script>") is None
+    assert wc.parse_qr("palapp://signin?id=" + "b" * 43) == "b" * 43     # the QR is a link now
+    assert wc.parse_qr("palapp://signin?id=<script>") is None
+    assert wc.parse_qr("https://evil.example/?id=" + "b" * 43) is None
 
 
 @pytest.mark.asyncio

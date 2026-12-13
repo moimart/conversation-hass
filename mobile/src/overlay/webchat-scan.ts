@@ -1,7 +1,8 @@
 // "Sign in a browser" — approve a PAL web chat sign-in by scanning the QR code
 // the browser shows (server: server/app/webchat.py, routes_webchat.py).
 //
-// The QR carries only a one-time request id ("PALCHAT1:<id>"). This app looks
+// The QR carries only a one-time request id, as a link ("palapp://signin?id=<id>",
+// so the phone's own camera opens PAL on it; older ones "PALCHAT1:<id>"). This app looks
 // the request up with its own pairing token, shows which browser is asking
 // (device, address, the match code the browser displays) and allows or denies
 // it. The browser's session goes only to the browser that made the request.
@@ -9,7 +10,12 @@
 import jsQR from "jsqr";
 import type { HalConfig } from "../config/hal-config";
 
-const QR_PREFIX = "PALCHAT1:";
+/** The request id in a scanned QR or an opened link, or null if it isn't ours. */
+export function signInRequestId(text: string): string | null {
+  const t = (text || "").trim();
+  const m = /^(?:PALCHAT1:|palapp:\/\/signin\/?\?(?:[^#]*&)?id=)([A-Za-z0-9_-]{20,100})(?:[&#]|$)/.exec(t);
+  return m ? m[1] : null;
+}
 
 interface LoginRequest { id: string; match: string; ip: string; device: string; expires: number }
 
@@ -35,7 +41,9 @@ function api(cfg: HalConfig) {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
-export function openBrowserSignIn(cfg: HalConfig): void {
+/** Scan a browser's QR code, or (with `requestId`, from a link the phone's camera
+ *  opened) go straight to allowing that request. */
+export function openBrowserSignIn(cfg: HalConfig, requestId?: string): void {
   const root = document.createElement("div");
   root.className = "hal-scan";
   root.innerHTML = `
@@ -72,9 +80,13 @@ export function openBrowserSignIn(cfg: HalConfig): void {
   const message = (html: string) => { panel.innerHTML = html; };
 
   async function found(text: string) {
-    if (!text.startsWith(QR_PREFIX)) return;               // someone else's QR: keep looking
+    const rid = signInRequestId(text);
+    if (!rid) return;                                       // someone else's QR: keep looking
     scanning = false;
-    const rid = text.slice(QR_PREFIX.length);
+    await ask(rid);
+  }
+
+  async function ask(rid: string) {
     message(`<div class="hal-scan-msg">Checking…</div>`);
     let req: LoginRequest;
     try { req = await client.lookup(rid); }
@@ -101,7 +113,8 @@ export function openBrowserSignIn(cfg: HalConfig): void {
       <div class="hal-scan-btns"><button class="hal-sheet-btn" data-a="again">Scan again</button></div>`);
     panel.querySelector("button")!.addEventListener("click", () => {
       message(`<div class="hal-scan-msg">Point the camera at the QR code in the browser.</div>`);
-      scanning = true; tick();
+      scanning = true;
+      if (stream) tick(); else startCamera();
     });
   }
 
@@ -125,9 +138,14 @@ export function openBrowserSignIn(cfg: HalConfig): void {
     if (scanning) raf = requestAnimationFrame(() => { void tick(); });
   }
 
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false })
-    .then((s) => { stream = s; video.srcObject = s; return video.play(); })
-    .then(() => tick())
-    .catch(() => message(`<div class="hal-scan-msg err">PAL needs the camera to scan the code.
-      You can also allow the browser in Agent &amp; tools → Web chat by its match code.</div>`));
+  function startCamera() {
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false })
+      .then((s) => { stream = s; video.srcObject = s; return video.play(); })
+      .then(() => tick())
+      .catch(() => message(`<div class="hal-scan-msg err">PAL needs the camera to scan the code.
+        You can also allow the browser in Agent &amp; tools → Web chat by its match code.</div>`));
+  }
+
+  if (requestId) { scanning = false; void ask(requestId); }
+  else startCamera();
 }

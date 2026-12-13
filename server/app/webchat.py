@@ -52,7 +52,8 @@ log = logging.getLogger("hal.webchat")
 
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"          # match codes: no 0/O/1/I/L
 MATCH_LEN = 6
-QR_PREFIX = "PALCHAT1:"
+QR_PREFIX = "PALCHAT1:"                 # older QR codes (only PAL's own scanner reads them)
+QR_LINK = "palapp://signin?id="          # QR codes now: a phone's camera opens PAL on the request
 REQUEST_TTL_S = 120
 SESSION_TTL_S = 24 * 3600
 COOKIE = "pal_chat"
@@ -102,9 +103,12 @@ def match_code() -> str:
 def parse_qr(text: str) -> str | None:
     """The request id from a scanned QR, or None if it isn't ours."""
     t = (text or "").strip()
-    if not t.startswith(QR_PREFIX):
+    if t.startswith(QR_PREFIX):
+        rid = t[len(QR_PREFIX):]
+    elif t.startswith(QR_LINK):
+        rid = t[len(QR_LINK):]
+    else:
         return None
-    rid = t[len(QR_PREFIX):]
     return rid if 20 <= len(rid) <= 100 and rid.replace("-", "").replace("_", "").isalnum() else None
 
 
@@ -247,7 +251,7 @@ class WebChat:
         r = LoginRequest(rid_hash=digest(rid), browser_hash=digest(browser), match=match_code(),
                          ip=ip[:64], agent=(agent or "")[:300], expires=now + REQUEST_TTL_S)
         self.requests[r.rid_hash] = r
-        return browser, {"qr": QR_PREFIX + rid, "match": r.match, "expires": r.expires}
+        return browser, {"qr": QR_LINK + rid, "match": r.match, "expires": r.expires}
 
     def _request_by_browser(self, browser: str | None) -> LoginRequest | None:
         if not browser or len(browser) > 200:

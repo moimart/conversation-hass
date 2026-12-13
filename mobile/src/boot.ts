@@ -13,6 +13,8 @@ import { startPhotoFrameIdle } from "./overlay/photo-frame-idle";
 import { configurePlatform, hideSplash, onResume } from "./platform/platform";
 import { registerPush } from "./platform/push";
 import { configureWidget, onWidgetLaunch } from "./platform/widget";
+import { App } from "@capacitor/app";
+import { openBrowserSignIn, signInRequestId } from "./overlay/webchat-scan";
 import { configureHaApi } from "./ha/api";
 import { mountLayout } from "./layout/layout";
 
@@ -53,6 +55,15 @@ async function main(): Promise<void> {
   // Home-screen notes widget: give it the stored HOME + gateway bases (it picks
   // the reachable one itself) and open the Notes view when launched from it.
   configureWidget(cfg);
+  // A web chat sign-in QR scanned with the phone's own camera opens
+  // palapp://signin?id=… — go straight to allowing that browser.
+  const signIn = (url?: string) => {
+    const rid = url ? signInRequestId(url) : null;
+    if (rid) openBrowserSignIn(sessionCfg, rid);
+  };
+  App.getLaunchUrl().then((r) => signIn(r?.url)).catch(() => {});
+  App.addListener("appUrlOpen", (e) => signIn(e.url)).catch(() => {});
+
   onWidgetLaunch((action) => {
     type View = { open: () => void; isShown?: () => boolean };
     const w = window as unknown as { HALNotes?: View; HALBucket?: View };
