@@ -73,6 +73,10 @@ def build_server(state):
         conv = state.conversation
         if conv is None or conv.mcp is None:
             raise RuntimeError("PAL's tools are not ready")
+        # Who is asking: the one turn in flight (Hermes' calls carry nothing
+        # that ties them to a turn; with two turns at once, the household).
+        from . import people
+        people.current.set(people.turn_caller())
         log.info(f"[agent-mcp] {name}({json.dumps(arguments or {})[:200]})")
         if getattr(state, "webchat_sink", None) is not None and _IMAGE_TOOL.search(name):
             text = await _images_to_chat(state, conv, name, arguments or {})

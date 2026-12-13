@@ -318,3 +318,54 @@ async def test_revoke_and_persistence(env):
         assert (await client.post("/api/oauth/revoke", json={"all": True})).json()["revoked"] == 1
         assert (await _rpc(client, tok["access_token"], "tools/list")).status_code == 401
 
+
+
+@pytest.mark.asyncio
+async def test_a_connection_for_a_person(env, monkeypatch, tmp_path):
+    """The code shows only on that person's devices, the grant remembers who it
+    is for, and its tool calls run as that person (private things only when
+    the settings let personal things reach cloud AI)."""
+    import sys
+    from server.app import people as pp
+    store = pp.People(str(tmp_path / "people.json"))
+    mama = store.add("Mama")
+    store.assign("0123456789abcdef", mama)
+    env.state.people = store
+    env.state.pairing = SimpleNamespace(tokens=lambda: ["mama_tok", "hub_tok"],
+                                        public_id=lambda t: "0123456789abcdef" if t == "mama_tok" else "ffffffffffffffff")
+    cfg = {"people_private_local": False}
+    env.state.runtime_config = SimpleNamespace(get=lambda k, d=None: cfg.get(k, d))
+    sent = []
+
+    async def send_to_device(state, tok, msg):
+        sent.append((tok, msg))
+        return True
+    monkeypatch.setitem(sys.modules, "server.app.main", SimpleNamespace(send_to_device=send_to_device))
+    seen = []
+    base_call = env.state.local_tools.call_tool
+
+    async def call_tool(name, args):
+        seen.append(pp.current.get())
+        return await base_call(name, args)
+    env.state.local_tools.call_tool = call_tool
+    async with make_client(env) as c:
+        cid = await _register(c)
+        verifier, challenge = _pkce()
+        rid = await _authorize(c, cid, challenge)
+        r = await c.post("/oauth/authorize", data={"rid": rid, "action": "show", "tier": "read",
+                                                   "person": mama})
+        assert r.status_code == 200 and "Mama" in r.text
+        assert [t for t, _ in sent] == ["mama_tok"] and env.shown == []     # not on the hub
+        code = sent[0][1]["code"]
+        r = await c.post("/oauth/authorize", data={"rid": rid, "action": "approve", "code": code})
+        q = parse_qs(urlsplit(r.headers["location"]).query)
+        r = await c.post("/oauth/token", data={"grant_type": "authorization_code", "code": q["code"][0],
+                                               "client_id": cid, "redirect_uri": CLAUDE_CB,
+                                               "code_verifier": verifier})
+        tok = r.json()["access_token"]
+        assert om.store().list_grants()[-1]["person"] == mama
+        await _rpc(c, tok, "tools/call", {"name": "list_notes", "arguments": {}})
+        assert seen and seen[-1].person == mama and seen[-1].viewer() == mama
+        cfg["people_private_local"] = True                     # personal things stay off cloud AI
+        await _rpc(c, tok, "tools/call", {"name": "list_notes", "arguments": {}})
+        assert seen[-1].owner() == mama and seen[-1].viewer() is None

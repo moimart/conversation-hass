@@ -130,6 +130,7 @@ class Session:
     ip: str = ""
     agent: str = ""
     approved_by: str = ""
+    person: str = ""              # whose session (people.py): the approving device's person
 
     @property
     def id(self) -> str:
@@ -137,7 +138,8 @@ class Session:
 
     def public(self) -> dict:
         return {"id": self.id, "created": self.created, "expires": self.expires,
-                "ip": self.ip, "device": describe_agent(self.agent), "approved_by": self.approved_by}
+                "ip": self.ip, "device": describe_agent(self.agent), "approved_by": self.approved_by,
+                "person": self.person}
 
 
 @dataclass
@@ -275,7 +277,7 @@ class WebChat:
         r = self.requests.get(digest(request_id or ""))
         return r if r is not None and r.status == "pending" else None
 
-    def decide(self, r: LoginRequest, allow: bool, by: str) -> None:
+    def decide(self, r: LoginRequest, allow: bool, by: str, person: str = "") -> None:
         now = self.clock()
         if not allow:
             r.status = "denied"
@@ -283,7 +285,7 @@ class WebChat:
             return
         token = secret()
         s = Session(hash=digest(token), created=now, expires=now + SESSION_TTL_S,
-                    ip=r.ip, agent=r.agent, approved_by=by[:60])
+                    ip=r.ip, agent=r.agent, approved_by=by[:60], person=person or "")
         self.sessions[s.hash] = s
         self._save()
         r.status, r.session_token, r.approved_by = "allowed", token, by
@@ -759,7 +761,7 @@ def _model_messages(history: list[dict], user_parts: list[dict]) -> list[dict]:
     return out
 
 
-async def system_prompt(state, text: str) -> str:
+async def system_prompt(state, text: str, person: str | None = None) -> str:
     from datetime import datetime
 
     from .conversation import spoken_now
@@ -777,7 +779,7 @@ async def system_prompt(state, text: str) -> str:
     memory = getattr(conv, "memory", None)
     if memory is not None and getattr(memory, "available", False):
         try:
-            found = await memory.recall(text, limit=3)
+            found = await memory.recall(text, limit=3, person=person)
             if found:
                 prompt += "\n\n" + memory.format_memories_for_prompt(found)
         except Exception as e:
@@ -829,6 +831,19 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
     if intent is not None:
         parts[0] = {"type": "text", "text": f"{parts[0]['text']}\n\n{web_hint_note(intent[0])}"}
     tools = getattr(state, "local_tools", None)
+    from . import people
+    person = getattr(session, "person", "") or None
+    caller = people.Caller(person=person,
+                           hide_private=bool(person) and model.startswith("cloud:")
+                           and people.private_stays_home(state))
+    with people.turn(caller):
+        return await _run_turn_as(state, session, thread, text, parts, model, previous, intent,
+                                  cal_hint, attachments, tools, caller)
+
+
+async def _run_turn_as(state, session, thread, text, parts, model, previous, intent, cal_hint,
+                       attachments, tools, caller) -> dict:
+    conv = state.conversation
     async with state.webchat.turn_lock:
         sink = MediaSink(thread)
         sink.calendar_hint = cal_hint
@@ -838,7 +853,7 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
         state.webchat_sink = sink
         t0 = time.monotonic()
         try:
-            sys_prompt = await system_prompt(state, text)
+            sys_prompt = await system_prompt(state, text, caller.viewer())
             messages = [{"role": "system", "content": sys_prompt}] + _model_messages(thread.messages[:-1], parts)
             client = getattr(conv, "hermes", None)
             if client is None:
@@ -875,7 +890,7 @@ async def run_turn(state, session: Session, thread: Thread, text: str,
     logger = getattr(state, "conversation_event_logger", None)
     if logger is not None:
         try:
-            await logger("assistant", reply, source="Web chat")
+            await logger("assistant", reply, source="Web chat", person=caller.person)
         except Exception:
             pass
     return {"text": reply, "media": media, "cards": cards}

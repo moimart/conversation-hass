@@ -230,11 +230,12 @@ class OAuthStore:
         return {"access_token": access, "token_type": "Bearer", "expires_in": ACCESS_TTL_S,
                 "refresh_token": refresh, "scope": scope}
 
-    def create_grant(self, client_id: str, tier: str) -> dict:
+    def create_grant(self, client_id: str, tier: str, person: str = "") -> dict:
         gid = secrets.token_urlsafe(9)
         self.grants[gid] = {"client_id": client_id,
                             "client_name": self.clients.get(client_id, {}).get("name", "MCP client"),
-                            "tier": tier, "created": time.time(), "last_used": None}
+                            "tier": tier, "created": time.time(), "last_used": None,
+                            "person": person or ""}
         return self._issue(gid)
 
     def refresh(self, client_id: str, token: str) -> dict | None:
@@ -274,7 +275,8 @@ class OAuthStore:
 
     def list_grants(self) -> list[dict]:
         return [{"id": gid, "client": g["client_name"], "tier": g["tier"],
-                 "created": g["created"], "last_used": g.get("last_used")}
+                 "created": g["created"], "last_used": g.get("last_used"),
+                 "person": g.get("person", "")}
                 for gid, g in sorted(self.grants.items(), key=lambda x: x[1]["created"])]
 
     # -- approval-code throttle
@@ -398,25 +400,44 @@ def _page(client: str, body: str, status: int = 200) -> HTMLResponse:
                                  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"})
 
 
-def _consent_body(p: dict, rid: str, err: str = "") -> str:
+def _people_choices(state) -> list[tuple[str, str]]:
+    """(id, name) of the people who have a device to see a code on."""
+    ppl = getattr(state, "people", None)
+    if ppl is None:
+        return []
+    return [(x["id"], x["name"]) for x in ppl.summary() if ppl.devices_of(x["id"])]
+
+
+def _consent_body(p: dict, rid: str, err: str = "", who: list | None = None) -> str:
     host = urlsplit(p["redirect_uri"]).hostname or "?"
     warn = ("<p class=warn>This is a local app on a computer (loopback redirect). Only approve "
             "if you just started this from Claude Code yourself.</p>") if _is_loopback(p["redirect_uri"]) else ""
     tiers = "".join(
         f"<label><input type=radio name=tier value={t} {'checked' if t == p['tier'] else ''}> {html.escape(TIER_LABEL[t])}</label>"
         for t in ("read", "control"))
+    people = ""
+    if who:
+        opts = "".join(f"<label><input type=radio name=person value={html.escape(pid)} "
+                       f"{'checked' if pid == p.get('person') else ''}> {html.escape(name)}</label>"
+                       for pid, name in who)
+        people = (f"<p>Who is this connection for?</p>"
+                  f"<label><input type=radio name=person value='' {'checked' if not p.get('person') else ''}> "
+                  f"The household (shared things only; the code shows on the hub)</label>{opts}"
+                  f"<p class=dim>For a person, the code appears only on their own devices and what "
+                  f"the connection adds is theirs. It sees their private things only when PAL's "
+                  f"settings allow personal things to reach cloud AI.</p>")
     return (f"<div class=card><p>After approval you'll be sent back to <code>{html.escape(host)}</code>.</p>{warn}"
             f"<form method=post action=/oauth/authorize><input type=hidden name=rid value={rid}>"
-            f"<input type=hidden name=action value=show>{tiers}"
+            f"<input type=hidden name=action value=show>{tiers}{people}"
             f"<p class=dim>Never available remotely: pairing new devices, fetching web URLs, "
             f"showing QR codes.</p>"
             f"<button>Show approval code on my PAL screens</button></form>"
             f"{'<p class=err>' + html.escape(err) + '</p>' if err else ''}</div>")
 
 
-def _code_body(rid: str, err: str = "") -> str:
-    return (f"<div class=card><p>A 6-digit code is now on your hub screen (and on your paired "
-            f"phones). Type it here:</p><form method=post action=/oauth/authorize autocomplete=off>"
+def _code_body(rid: str, err: str = "", where: str = "") -> str:
+    where = where or "your hub screen"
+    return (f"<div class=card><p>A 6-digit code is now on {html.escape(where)}. Type it here:</p><form method=post action=/oauth/authorize autocomplete=off>"
             f"<input type=hidden name=rid value={rid}><input type=hidden name=action value=approve>"
             f"<input type=text name=code inputmode=numeric maxlength=6 autofocus>"
             f"<br><button>Approve</button></form>"
@@ -451,7 +472,7 @@ async def oauth_authorize(request: Request):
                       "redirect_uri": redirect_uri, "state": q.get("state"),
                       "challenge": q["code_challenge"], "tier": tier, "created": time.time(),
                       "code": None, "code_exp": 0, "attempts": 0}
-    return _page(client["name"], _consent_body(s.pending[rid], rid))
+    return _page(client["name"], _consent_body(s.pending[rid], rid, who=_people_choices(_state(request))))
 
 
 def _redirect_error(uri: str, state: str | None, err: str, desc: str) -> Response:
@@ -461,16 +482,35 @@ def _redirect_error(uri: str, state: str | None, err: str, desc: str) -> Respons
     return RedirectResponse(f"{uri}{'&' if '?' in uri else '?'}{urlencode(params)}", status_code=302)
 
 
-async def _show_code(request: Request, code: str) -> None:
+async def _show_code(request: Request, code: str, person: str = "") -> int:
+    """Show the approval code: on the hub for the household, or only on the
+    chosen person's own devices. Returns how many places got it."""
     from .pairing import _push_pairing
     st = _state(request)
-    await _push_pairing(st, {"type": "show_pairing_code", "code": code, "expires_in": APPROVAL_CODE_TTL_S,
-                             "title": "Connect Claude", "hint": "Type this code to approve the connection"})
+    msg = {"type": "show_pairing_code", "code": code, "expires_in": APPROVAL_CODE_TTL_S,
+           "title": "Connect Claude", "hint": "Type this code to approve the connection"}
+    if person:
+        from .main import send_to_device
+        from .people import tokens_of
+        toks = tokens_of(st, person)
+        shown = 0
+        for t in toks:
+            if await send_to_device(st, t, msg):
+                shown += 1
+
+        async def _hide_mine():
+            await asyncio.sleep(APPROVAL_CODE_TTL_S)
+            for t in toks:
+                await send_to_device(st, t, {"type": "hide_pairing_code"})
+        asyncio.create_task(_hide_mine())
+        return shown
+    await _push_pairing(st, msg)
 
     async def _hide_later():
         await asyncio.sleep(APPROVAL_CODE_TTL_S)
         await _push_pairing(st, {"type": "hide_pairing_code"})
     asyncio.create_task(_hide_later())
+    return 1
 
 
 @router.post("/oauth/authorize")
@@ -488,19 +528,29 @@ async def oauth_authorize_post(request: Request):
     if action == "show":
         tier = str(form.get("tier", p["tier"]))
         p["tier"] = tier if tier in TIER_TOOLS else "read"
+        who = _people_choices(_state(request))
+        person = str(form.get("person", "") or "")
+        p["person"] = person if person in {pid for pid, _ in who} else ""
         if not s.may_show():
             return _page(p["client_name"], _consent_body(p, rid, "A code was shown moments ago — "
-                         "wait a little and try again."), 429)
+                         "wait a little and try again.", who), 429)
         s.show_times.append(time.time())
         p["code"] = "".join(secrets.choice("0123456789") for _ in range(6))
         p["code_exp"] = time.time() + APPROVAL_CODE_TTL_S
         p["attempts"] = 0
-        await _show_code(request, p["code"])
-        log.info(f"remote mcp: approval code shown for {p['client_name']!r} ({p['tier']})")
-        return _page(p["client_name"], _code_body(rid))
+        shown = await _show_code(request, p["code"], p["person"])
+        name = dict(who).get(p["person"], "")
+        if p["person"] and not shown:
+            return _page(p["client_name"], _consent_body(
+                p, rid, f"None of {name}'s devices has PAL open right now. Open the PAL app on "
+                        f"one of them and try again.", who))
+        log.info(f"remote mcp: approval code shown for {p['client_name']!r} ({p['tier']}"
+                 f"{', for ' + name if name else ''})")
+        return _page(p["client_name"], _code_body(rid, where=f"{name}'s PAL app" if name else ""))
     if action == "approve":
         if not p["code"] or p["code_exp"] < time.time():
-            return _page(p["client_name"], _consent_body(p, rid, "The code expired — show a new one."))
+            return _page(p["client_name"], _consent_body(p, rid, "The code expired — show a new one.",
+                                                         _people_choices(_state(request))))
         p["attempts"] += 1
         typed = "".join(ch for ch in str(form.get("code", "")) if ch.isdigit())
         if not secrets.compare_digest(typed, p["code"]):
@@ -515,7 +565,7 @@ async def oauth_authorize_post(request: Request):
         code = secrets.token_urlsafe(32)
         s.codes[code] = {"client_id": p["client_id"], "redirect_uri": p["redirect_uri"],
                          "challenge": p["challenge"], "tier": p["tier"],
-                         "exp": time.time() + AUTH_CODE_TTL_S}
+                         "person": p.get("person", ""), "exp": time.time() + AUTH_CODE_TTL_S}
         log.info(f"remote mcp: approved {p['client_name']!r} ({p['tier']})")
         params = {"code": code, "iss": public_base()}
         if p.get("state"):
@@ -551,7 +601,7 @@ async def oauth_token(request: Request):
             return _tok_err("invalid_grant")
         if not pkce_ok(str(form.get("code_verifier", "")), c["challenge"]):
             return _tok_err("invalid_grant", desc="PKCE verification failed")
-        out = s.create_grant(client_id, c["tier"])
+        out = s.create_grant(client_id, c["tier"], c.get("person", ""))
     elif gt == "refresh_token":
         out = s.refresh(client_id, str(form.get("refresh_token", "")))
         if out is None:
@@ -589,8 +639,9 @@ class RemoteMCPApp:
     token; it is then served by the FastMCP instance of the grant's tier.
     Anything else gets the 401 + WWW-Authenticate Claude needs to start OAuth."""
 
-    def __init__(self, tier_apps: dict):
+    def __init__(self, tier_apps: dict, state=None):
         self.tier_apps = tier_apps
+        self.state = state
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
@@ -628,10 +679,18 @@ class RemoteMCPApp:
                 return {"type": "http.request", "body": body, "more_body": False}
             return await receive()
 
+        from . import people
         tok = current_grant.set(g)
+        st = self.state
+        pid = g.get("person") or None
+        if pid and (getattr(st, "people", None) is None or pid not in st.people.people):
+            pid = None                      # that person was removed: household only
+        ptok = people.current.set(people.Caller(
+            person=pid, hide_private=bool(pid) and people.private_stays_home(st)))
         try:
             await self.tier_apps[g["tier"]](scope, replay, send)
         finally:
+            people.current.reset(ptok)
             current_grant.reset(tok)
 
 
@@ -659,7 +718,7 @@ async def mount_remote_mcp(app, state, stack) -> bool:
                              streamable_http_path="/mcp")
         apps[tier] = m.streamable_http_app()
         await stack.enter_async_context(m.session_manager.run())
-    app.mount("/remote-mcp", RemoteMCPApp(apps))
+    app.mount("/remote-mcp", RemoteMCPApp(apps, state))
     log.info(f"remote MCP mounted for {resource_url()} (tiers: "
              f"{', '.join(f'{t}={len(a)}' for t, a in TIER_TOOLS.items())})")
     return True

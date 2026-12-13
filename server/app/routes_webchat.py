@@ -434,7 +434,7 @@ async def send(request: Request):
     if logger is not None:
         try:
             note = f" [+{len(media)} attachment{'s' if len(media) > 1 else ''}]" if media else ""
-            await logger("user", text + note, source="Web chat")
+            await logger("user", text + note, source="Web chat", person=s.person or None)
         except Exception:
             pass
     asyncio.create_task(_answer(state, s, thread, text, attachments))
@@ -559,6 +559,7 @@ def _caller(request: Request, permission: str):
             return _err(401, "unauthorized"), None
         if not pairing.scope_allows(token, permission):
             return _err(403, "forbidden_scope"), None
+        request.state.pal_token = token
         return state, pairing.device_name(token) or "a paired device"
     if require_token_enabled():
         return _err(401, "unauthorized"), None
@@ -594,8 +595,12 @@ async def app_decide(request: Request):
     r = state.webchat.lookup(rid)
     if r is None:
         return _err(404, "This sign-in request has expired. Refresh the page in the browser.")
-    state.webchat.decide(r, bool(body.get("allow")), who)
-    return _json({"ok": True, "allowed": bool(body.get("allow"))})
+    # The browser becomes the approving device's person (people.py).
+    from .people import caller_for_token
+    person = caller_for_token(state, getattr(request.state, "pal_token", None)).person or ""
+    state.webchat.decide(r, bool(body.get("allow")), who, person)
+    name = state.people.name(person) if (person and getattr(state, "people", None)) else ""
+    return _json({"ok": True, "allowed": bool(body.get("allow")), "as": name})
 
 
 # ---- the settings page --------------------------------------------------------------------

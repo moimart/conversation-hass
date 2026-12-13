@@ -232,23 +232,30 @@ class People:
         now = time.time()
         self.data["claims"] = {c: v for c, v in self.data["claims"].items() if v.get("expires", 0) > now}
 
-    def claim(self, public_id: str, pid: str, device_name: str = "") -> str:
-        """An unassigned device asks to be `pid`'s. Waits for an admin, or for
-        one of that person's own devices, to allow it."""
+    def claim(self, public_id: str, pid: str, device_name: str = "", minutes: int | None = None) -> str:
+        """An unassigned device asks to be `pid`'s (waits for an admin, or one
+        of that person's own devices, to allow it) — or, with `minutes`, to be
+        used as them for a while (only that person can allow it)."""
         if not _PUBLIC_ID.match(public_id or ""):
             raise PeopleError("No such device.")
         if pid not in self.people:
             raise PeopleError("No such person.")
-        if self.owner_of(public_id):
+        owner = self.owner_of(public_id)
+        if minutes is None and owner:
             raise PeopleError("This device already belongs to someone. An admin can change that.")
+        if minutes is not None and owner:
+            raise PeopleError("This device belongs to someone; only shared devices can be lent.")
         self._prune_claims()
         for cid, v in list(self.data["claims"].items()):
             if v.get("device") == public_id:
                 del self.data["claims"][cid]
         cid = "c" + secrets.token_hex(6)
+        ttl = CLAIM_TTL_S if minutes is None else 10 * 60
         self.data["claims"][cid] = {"device": public_id, "person": pid,
                                     "device_name": str(device_name or "")[:64],
-                                    "created_at": time.time(), "expires": time.time() + CLAIM_TTL_S}
+                                    "created_at": time.time(), "expires": time.time() + ttl}
+        if minutes is not None:
+            self.data["claims"][cid]["minutes"] = max(1, min(MAX_LEND_MIN, int(minutes)))
         self.save()
         return cid
 
@@ -260,13 +267,20 @@ class People:
         c = self.claims().get(cid)
         if c is None or not decider:
             return False
+        if c.get("minutes"):                 # being used as someone: only them
+            return c.get("person") == decider
         return self.is_admin(decider) or c.get("person") == decider
 
     def decide(self, cid: str, allow: bool) -> dict:
         c = self.claims().pop(cid, None)
         if c is None:
             raise PeopleError("That request has expired.")
-        if allow:
+        if allow and c.get("minutes"):
+            self.data["lends"][c["device"]] = {"person": c["person"],
+                                               "until": time.time() + c["minutes"] * 60}
+            log.info(f"people: {c.get('device_name')!r} is used as {self.name(c['person'])!r} "
+                     f"for {c['minutes']} min")
+        elif allow:
             self.data["devices"][c["device"]] = c["person"]
             log.info(f"people: device {c.get('device_name')!r} is now {self.name(c['person'])!r}'s")
         self.save()

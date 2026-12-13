@@ -394,6 +394,7 @@ class PairingManager:
                 "token_prefix": token[:6],
                 "has_push": bool(entry.get("push_token")),
                 "scope": entry.get("scope", "full"),
+                "public_id": self.public_id(token),
             })
         return sorted(out, key=lambda d: d.get("created_at") or 0)
 
@@ -503,9 +504,17 @@ async def pair_redeem(request: Request, req: RedeemRequest):
     scope = (req.scope or "full").strip()
     if scope not in _SCOPE_PERMISSIONS:
         return _json_error({"error": "invalid_scope"}, 400)
-    token = state.pairing.redeem(req.code, req.device_name, scope)
+    code = (req.code or "").strip()
+    token = state.pairing.redeem(code, req.device_name, scope)
     if token is None:
         return _json_error({"error": "invalid_or_expired"}, 400)
+    # An invite from the household page: the new device is that person's.
+    people = getattr(state, "people", None)
+    if people is not None:
+        pid = people.redeem_invite(code)
+        if pid:
+            people.assign(state.pairing.public_id(token), pid)
+            log.info(f"pairing: {req.device_name!r} joined as {people.name(pid)!r}'s device")
     await _push_pairing(state, {"type": "hide_pairing_code"})
     # gateway_url (optional): the public satellite-gateway base. Pairing is
     # local-only, but the device keeps this so it can reach PAL from anywhere
@@ -585,14 +594,21 @@ async def pair_revoke(request: Request, req: RevokeRequest):
 
 
 def _prune_layouts(state) -> None:
-    """Forget the display layouts of devices that are no longer paired."""
+    """Forget the display layouts (and household assignments) of devices
+    that are no longer paired."""
     store = getattr(state, "layouts", None)
     if store is None:
+        people = getattr(state, "people", None)
+        if people is not None:
+            people.forget_devices(state.pairing.public_id(t) for t in state.pairing._tokens)
         return
     try:
         store.prune(state.pairing.public_id(t) for t in state.pairing._tokens)
     except Exception as e:
         log.warning(f"layout prune failed: {e}")
+    people = getattr(state, "people", None)
+    if people is not None:
+        people.forget_devices(state.pairing.public_id(t) for t in state.pairing._tokens)
 
 
 class DeriveRequest(BaseModel):

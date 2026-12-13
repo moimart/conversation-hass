@@ -250,12 +250,17 @@ class PushService:
         return sign_image_url(self._gateway, self._secret, int(row_id))
 
     async def dispatch(self, state, kind: str, text: str, *,
-                       image_row_id: int | None = None, category: str | None = None) -> None:
+                       image_row_id: int | None = None, category: str | None = None,
+                       tokens=None) -> None:
+        """`tokens` (pairing tokens) limits it to those devices, e.g. one person's."""
         if not self._reg.configured():
             return
         category = category or kind
         image_url = self.image_url(image_row_id)
         targets = _offline_targets(state)
+        if tokens is not None:
+            only = set(tokens)
+            targets = [t for t in targets if t[0] in only]
         if not targets:
             return
         # Fire-and-forget: never block the live announce/show path on push I/O.

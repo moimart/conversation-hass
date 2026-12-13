@@ -340,6 +340,21 @@ class ConversationLog:
             )
         return r is not None
 
+    async def hand_over(self, person: str, keep: bool) -> None:
+        """A person was removed: their private notes and log entries are deleted,
+        or (keep) become the household's."""
+        if not self.enabled or not person:
+            return
+        if self._pool is None and not await self._try_connect():
+            raise RuntimeError("conversation log database unavailable")
+        async with self._pool.acquire() as conn:
+            for table in ("voice_notes", "conversation_log"):
+                if keep:
+                    await conn.execute(f"UPDATE {table} SET owner = '', private = FALSE WHERE owner = $1", person)
+                else:
+                    await conn.execute(f"DELETE FROM {table} WHERE owner = $1 AND private", person)
+                    await conn.execute(f"UPDATE {table} SET owner = '' WHERE owner = $1", person)
+
     async def close(self) -> None:
         pool, self._pool = self._pool, None
         if pool is not None:

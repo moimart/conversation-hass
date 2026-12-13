@@ -299,8 +299,15 @@ async def put_settings(request: Request):
         return state
     if state.runtime_config is None:
         return _err(503, "settings are not available yet")
+    body = await _body(request)
+    if isinstance(body, dict) and "people_private_local" in body:
+        ppl = getattr(state, "people", None)
+        token = _token(request)
+        me = ppl.person_for(state.pairing.public_id(token)) if (ppl and token and state.pairing) else None
+        if ppl is not None and not (ppl.setup_open() or ppl.is_admin(me)):
+            return _err(403, "Only an admin can change that.")
     try:
-        values = await st.update(state, await _body(request))
+        values = await st.update(state, body)
     except (st.SettingError, ha.ServerError) as e:
         return _err(400, str(e))
     return {"values": values}

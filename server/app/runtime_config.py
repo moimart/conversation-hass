@@ -83,6 +83,7 @@ DEFAULT_KEYS: dict[str, tuple[str, Any]] = {
     "webchat_theme":             ("PAL_WEBCHAT_THEME", ""),
     "bucket_organize_enabled":   ("PAL_BUCKET_ORGANIZE", True),
     "bucket_organize_time":      ("PAL_BUCKET_ORGANIZE_TIME", "07:00"),
+    "people_private_local":      ("PAL_PEOPLE_PRIVATE_LOCAL", True),
 }
 
 

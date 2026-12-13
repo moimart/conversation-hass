@@ -1415,6 +1415,7 @@ from .routes_orbs import router as _orbs_router  # noqa: E402
 from .routes_device import router as _device_router  # noqa: E402
 from .routes_notes import router as _notes_router  # noqa: E402
 from .routes_bucket import router as _bucket_router  # noqa: E402
+from .routes_people import router as _people_router  # noqa: E402
 from .agent_llm import router as _agent_llm_router  # noqa: E402
 from .routes_agent import router as _agent_router  # noqa: E402
 from .routes_webchat import router as _webchat_router  # noqa: E402
@@ -1428,6 +1429,7 @@ app.include_router(_orbs_router)
 app.include_router(_device_router)
 app.include_router(_notes_router)
 app.include_router(_bucket_router)
+app.include_router(_people_router)
 app.include_router(_agent_llm_router)
 app.include_router(_agent_router)
 app.include_router(_webchat_router)

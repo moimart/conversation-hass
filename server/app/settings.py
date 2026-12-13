@@ -8,6 +8,7 @@ env var on first boot), validated here and applied live — no restart:
   kiosk      kiosk_snapshot_s, sendspin_pause_during_tts, sendspin_player_entity
   webchat    webchat_enabled, webchat_theme
   bucket     bucket_organize_enabled, bucket_organize_time
+  people     people_private_local (only an admin may change it)
 
 Plus the persona (PAL's system prompt): an edited copy is kept in
 runtime/persona.txt; resetting deletes it and the shipped prompt comes back.
@@ -85,6 +86,9 @@ SETTINGS: tuple[Setting, ...] = (
             "merges duplicates and picks out what stands out. Your own words are always kept."),
     Setting("bucket_organize_time", "bucket", "text", "Tidy-up time",
             "When the morning tidy-up runs, as HH:MM (24 hours), e.g. 07:00.", max_len=5),
+    Setting("people_private_local", "people", "bool", "Keep personal things away from cloud AI",
+            "When PAL answers with a cloud model, or a Claude connection asks, it sees only what "
+            "the household shares, never anyone's private notes, list items or conversations."),
     Setting("sendspin_player_entity", "kiosk", "entity", "Music player to pause",
             "The Home Assistant media player for the hub speaker, e.g. media_player.hub_speaker."),
 )
