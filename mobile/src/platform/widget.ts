@@ -1,5 +1,6 @@
 // Bridge to the Android home-screen widget (PalWidgetPlugin.java +
-// NotesWidgetProvider.java): the latest voice notes. The widget fetches on its
+// NotesWidgetProvider.java): the latest voice notes. On iOS the same plugin
+// (PalWidgetPlugin.swift) only keeps the bases + token for the share extension. The widget fetches on its
 // own, so the app hands it the home + gateway bases and the token (stored
 // natively, Keystore-encrypted), pokes it after a note is recorded, and opens
 // the Notes view when the app was launched from it. Android only; no-ops
@@ -18,16 +19,18 @@ interface PalWidgetPlugin {
 
 const PalWidget = registerPlugin<PalWidgetPlugin>("PalWidget");
 const enabled = Capacitor.getPlatform() === "android";
+// configure/clear also run on iOS: the share extension needs the token
+const handOver = enabled || Capacitor.getPlatform() === "ios";
 
 export function configureWidget(cfg: HalConfig): void {
-  if (!enabled) return;
+  if (!handOver) return;
   PalWidget.configure({
     home: cfg.serverBaseUrl || "", gateway: cfg.gatewayBaseUrl || "", token: cfg.token || "",
   }).catch(() => {});
 }
 
 export function clearWidget(): void {
-  if (enabled) PalWidget.clear().catch(() => {});
+  if (handOver) PalWidget.clear().catch(() => {});
 }
 
 export function refreshWidget(): void {

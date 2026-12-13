@@ -16,6 +16,7 @@ class MainViewController: CAPBridgeViewController, WKUIDelegate {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(PalDiscoveryPlugin())
         bridge?.registerPluginInstance(PalMirrorPlugin())
+        bridge?.registerPluginInstance(PalWidgetPlugin())
         webView?.uiDelegate = self
     }
 
