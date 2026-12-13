@@ -18,6 +18,7 @@ Routes (all behind the settings page's own check, routes_agent._authorize):
   DELETE /api/people/{pid}               {items: "delete" | "household"}
   POST   /api/people/devices/{public_id} {person: pid | null}
   POST   /api/people/invite              {person}  → pairing code (shown on the hub)
+  POST   /api/people/join                {code}    this already-paired device takes that invite
   POST   /api/people/claim               {person, minutes?}  (this device: "this is me" / "use as")
   POST   /api/people/claims/{cid}        {allow}
   POST   /api/people/lend/end            (this device: stop being used as someone)
@@ -245,6 +246,34 @@ async def invite(request: Request):
     code, ttl = await begin_pairing(state)
     state.people.invite(code, pid)
     return {"code": code, "expires_in": ttl, "name": state.people.name(pid)}
+
+
+@router.post("/api/people/join")
+async def join(request: Request):
+    """From a device that's already paired: the code from "Pair a device" makes
+    this device that person's, without pairing again. The code is used up (it
+    can't pair a new device afterwards). Wrong codes count against the same
+    limit as pairing."""
+    from .pairing import _push_pairing
+    got = _ctx(request)
+    if isinstance(got, Response):
+        return got
+    state, _token, pub, _me = got
+    if not pub:
+        return _err(400, "Open this page from the PAL app on the device.")
+    if state.pairing.throttled():
+        return _err(429, "Too many tries. Wait a few minutes and try again.")
+    b = await _body(request)
+    code = "".join(ch for ch in str(b.get("code") or "") if ch.isdigit())
+    pid = state.people.redeem_invite(code) if code else None
+    if not pid:
+        return _err(400, "That code isn't right or has run out. Make a new one with Pair a device.")
+    state.pairing.expire_code(code)
+    state.people.assign(pub, pid)
+    await _push_pairing(state, {"type": "hide_pairing_code"})
+    log.info(f"people: a paired device joined as {state.people.name(pid)!r}'s")
+    _changed(state)
+    return {"ok": True, "person": pid, "name": state.people.name(pid)}
 
 
 @router.post("/api/people/claim")

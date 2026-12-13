@@ -33,6 +33,13 @@ class FakePairing:
     def tokens(self):
         return list(self.devices)
 
+    def throttled(self):
+        self.tries = getattr(self, "tries", 0) + 1
+        return self.tries > 5
+
+    def expire_code(self, code):
+        self.expired = getattr(self, "expired", []) + [code]
+
     def list_devices(self):
         return [{"device_name": n, "public_id": self.public_id(t), "scope": "full"}
                 for t, n in self.devices.items()]
@@ -47,7 +54,7 @@ def env(tmp_path, monkeypatch):
 
     async def dispatch(state, kind, text, **kw):
         pushed.append((text, kw.get("tokens")))
-    state = SimpleNamespace(people=people, pairing=FakePairing(), bucket=None, conversation_log=None,
+    state = SimpleNamespace(people=people, pairing=FakePairing(), bucket=None, conversation_log=None, audio_websocket=None,
                             push=SimpleNamespace(dispatch=dispatch), runtime_config=None)
     codes = []
 
@@ -57,7 +64,8 @@ def env(tmp_path, monkeypatch):
 
     async def noop(*a, **k):
         return True
-    fake_main = SimpleNamespace(_get_state=lambda app: state, broadcast_force_action=noop, _push_to_rpi=noop)
+    fake_main = SimpleNamespace(_get_state=lambda app: state, broadcast_force_action=noop, _push_to_rpi=noop,
+                                broadcast_to_ui=noop)
     monkeypatch.setitem(sys.modules, "server.app.main", fake_main)
     import server.app.pairing as pairing_mod
     monkeypatch.setattr(pairing_mod, "begin_pairing", begin_pairing)
@@ -150,6 +158,31 @@ def test_invite_pairs_a_new_device_to_a_person(env):
     assert r.status_code == 200 and r.json()["code"] == "424242"
     assert env.people.redeem_invite("424242") == pid_of(env, "Ernesto")
     assert env.c.post("/api/people/invite", json={"person": pid_of(env, "Ernesto")}).status_code == 403
+
+
+def test_an_already_paired_device_joins_with_the_invite_code(env):
+    setup_household(env)
+    ernesto = pid_of(env, "Ernesto")
+    kid = FakePairing.public_id("kid_tok")
+    assert env.c.post("/api/people/invite", json={"person": ernesto}, headers=H("papa_tok")).status_code == 200
+    # a wrong code changes nothing
+    r = env.c.post("/api/people/join", json={"code": "111111"}, headers=H("kid_tok"))
+    assert r.status_code == 400 and env.people.person_for(kid) is None
+    # no device token → nothing to join
+    assert env.c.post("/api/people/join", json={"code": "424242"}).status_code == 400
+    r = env.c.post("/api/people/join", json={"code": "424 242"}, headers=H("kid_tok"))
+    assert r.status_code == 200 and r.json()["name"] == "Ernesto"
+    assert env.people.person_for(kid) == ernesto
+    assert "424242" in env.state.pairing.expired          # can't pair a new device any more
+    # single use
+    assert env.c.post("/api/people/join", json={"code": "424242"}, headers=H("kitchen_tok")).status_code == 400
+
+
+def test_join_is_rate_limited(env):
+    setup_household(env)
+    codes = [env.c.post("/api/people/join", json={"code": "000000"}, headers=H("kid_tok")).status_code
+             for _ in range(7)]
+    assert codes[:5] == [400] * 5 and codes[5:] == [429, 429]
 
 
 @pytest.mark.asyncio

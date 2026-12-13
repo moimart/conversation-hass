@@ -209,6 +209,7 @@ _ALLOWLIST = [
     ("DELETE", r"^/api/people/p[0-9a-f]{8}$",           True,  False),
     ("POST",   r"^/api/people/devices/[0-9a-f]{16}$",   True,  False),
     ("POST",   r"^/api/people/claim$",                  True,  False),
+    ("POST",   r"^/api/people/join$",                   True,  False),
     ("POST",   r"^/api/people/claims/c[0-9a-f]{12}$",   True,  False),
     ("POST",   r"^/api/people/lend/end$",               True,  False),
     ("GET",    r"^/api/people/voice$",                  True,  False),

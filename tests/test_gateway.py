@@ -870,7 +870,7 @@ async def test_chat_path_serves_bucket_media(client, monkeypatch):
 @pytest.mark.parametrize("method,path", [
     ("GET", "/api/people"), ("POST", "/api/people"), ("PATCH", "/api/people/p0123abcd"),
     ("DELETE", "/api/people/p0123abcd"), ("POST", "/api/people/devices/0123456789abcdef"),
-    ("POST", "/api/people/claim"), ("POST", "/api/people/claims/c0123456789ab"),
+    ("POST", "/api/people/claim"), ("POST", "/api/people/join"), ("POST", "/api/people/claims/c0123456789ab"),
     ("POST", "/api/people/lend/end"), ("PATCH", "/api/notes/12"),
 ])
 async def test_household_routes_need_a_token(client, method, path):

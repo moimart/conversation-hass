@@ -722,6 +722,9 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
         <div class="hh-row"><span class="unit">Use it as</span><select id="hh-lend-who">${personOptions('', false)}</select>
           <span class="unit">for</span><select id="hh-lend-min"><option value="15">15 min</option><option value="60" selected>1 hour</option>
           <option value="240">4 hours</option></select><button id="hh-lend">Ask</button></div>
+        <div class="hh-row"><span class="unit">Have a code from \u201cPair a device\u201d?</span>
+          <input id="hh-join-code" inputmode="numeric" maxlength="8" placeholder="Code" style="width:110px">
+          <button id="hh-join">Use code</button></div>
         <div class="set-help">"This is me" needs an admin or that person to allow it. "Use it as" needs that person to allow it
           from their own device.</div>` : '');
     }
@@ -769,8 +772,9 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
       } else if (ds.hhInvite) {
         const r = await api('POST', '/api/people/invite', { person: ds.hhInvite });
         $('hh-invite').classList.remove('hidden');
-        $('hh-invite').innerHTML = `On the new device, pair PAL with <span class="hh-code">${esc(r.code)}</span>
-          (also on the hub screen). It will be ${esc(r.name)}'s. The code works for ${Math.round(r.expires_in / 60)} minutes.`;
+        $('hh-invite').innerHTML = `On a new device, pair PAL with <span class="hh-code">${esc(r.code)}</span>
+          (also on the hub screen). On a device that's already paired, open this page there and enter it under
+          This device. Either way it will be ${esc(r.name)}'s. The code works for ${Math.round(r.expires_in / 60)} minutes.`;
         setTimeout(() => $('hh-invite').classList.add('hidden'), r.expires_in * 1000);
       } else if (ds.hhRemove) {
         const name = pname(ds.hhRemove);
@@ -803,6 +807,9 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
       } else if (t.id === 'hh-lend') {
         await api('POST', '/api/people/claim', { person: $('hh-lend-who').value, minutes: Number($('hh-lend-min').value) });
         toast(`Asked ${pname($('hh-lend-who').value)} to allow it.`);
+      } else if (t.id === 'hh-join') {
+        const r = await api('POST', '/api/people/join', { code: $('hh-join-code').value });
+        toast(`This device is now ${r.name}\u2019s`);
       } else if (t.id === 'hh-lend-end') {
         await api('POST', '/api/people/lend/end');
         toast('This device is the household\u2019s again');
