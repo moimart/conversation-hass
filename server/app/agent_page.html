@@ -827,6 +827,16 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     const ds = ev.target.dataset || {};
     try {
       if (ds.hhDev !== undefined) {
+        // Giving an admin their first device ends first-time setup: from then on only that
+        // device (opened in the PAL app) can manage the household. Make sure it's a phone.
+        const who = (hh?.people || []).find(p => p.id === ev.target.value);
+        if (hh?.setup && who?.admin) {
+          const dev = (hh.devices || []).find(d => d.id === ds.hhDev);
+          const ok = window.confirm(`After this, only ${who.name}\u2019s devices can manage the household, by opening ` +
+            `this page in the PAL app (Settings \u2192 PAL \u2192 Agent & tools). Is \u201c${dev ? dev.name : 'this device'}\u201d ` +
+            `a phone or tablet ${who.name} uses? (Not a watch, PAL Round or house screen.)`);
+          if (!ok) { loadHousehold(); return; }
+        }
         await api('POST', '/api/people/devices/' + encodeURIComponent(ds.hhDev), { person: ev.target.value || null });
         toast('Saved');
       } else if (ds.hhAdmin) {
