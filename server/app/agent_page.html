@@ -222,6 +222,7 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
         <button class="primary" id="hh-add-btn">Add person</button>
       </div>
       <div id="hh-invite" class="wc-req hidden"></div>
+      <div id="hh-admin-only" class="set-help hidden"></div>
       <div id="hh-devices-wrap" class="hidden">
         <label>Devices</label>
         <div id="hh-devices"></div>
@@ -753,6 +754,11 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
         <div class="srv-url">${p.devices} device${p.devices === 1 ? '' : 's'}</div></div></div>`).join('')
       : '<div class="empty">Nobody yet — everything is shared.</div>';
     $('hh-add').classList.toggle('hidden', !hh.can_manage);
+    const admins = hh.people.filter(p => p.admin).map(p => p.name);
+    $('hh-admin-only').classList.toggle('hidden', hh.can_manage || !admins.length);
+    $('hh-admin-only').innerHTML = `Adding people, pairing a device to someone and choosing whose each device is
+      are for ${esc(admins.join(' or '))}. Open this page in the PAL app on ${esc(admins.length === 1 ? admins[0] + '\u2019s' : 'an admin\u2019s')}
+      phone (Settings \u2192 PAL \u2192 Agent &amp; tools) to do that.`;
     // devices
     $('hh-devices-wrap').classList.toggle('hidden', !hh.devices);
     if (hh.devices) {
