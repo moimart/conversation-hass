@@ -755,7 +755,7 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     if (hh.devices) {
       $('hh-devices').innerHTML = hh.devices.map(d => `
         <div class="srv"><div class="srv-main"><div class="srv-name">${esc(d.name)}${d.this ? '<span class="chip">this one</span>' : ''}</div>
-          <div class="srv-url">${d.kind === 'watch' ? 'Watch' : 'Paired device'}</div></div>
+          <div class="srv-url">${d.kind === 'watch' ? 'Watch' : 'Paired'}${d.paired ? ' ' + esc(day(d.paired)) : ''}${d.push ? ' · notifications on' : ''}</div></div>
           <select data-hh-dev="${esc(d.id)}" style="width:auto">${personOptions(d.owner, true)}</select></div>`).join('');
     }
   }

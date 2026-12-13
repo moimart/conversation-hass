@@ -113,6 +113,7 @@ async def list_people(request: Request):
         out["devices"] = [{"id": d["public_id"], "name": d.get("device_name") or "device",
                            "kind": "watch" if d.get("scope") == "watch" else "device",
                            "owner": ppl.owner_of(d["public_id"]) or "",
+                           "paired": d.get("created_at"), "push": bool(d.get("has_push")),
                            "this": d["public_id"] == pub}
                           for d in state.pairing.list_devices()]
     return out
