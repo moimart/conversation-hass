@@ -502,7 +502,11 @@ item with no words gets a placeholder title from its first link or its media; th
 organizer sees link titles and descriptions and names the item properly. A merge moves the
 duplicate's attachments onto the kept item. Android's share target is a native
 `ShareActivity` that reads the token and the home/gateway choice from the widget's
-encrypted store, so sharing never boots the WebView.
+encrypted store, so sharing never boots the WebView. The iPhone's is a share extension
+(`mobile/ios/App/PALShare`, "Bucket list" with PAL's icon) doing the same two requests; the
+app hands it the bases and token through a keychain item in an access group both share
+(`PalShareStore`, written by the iOS `PalWidget` plugin on every launch). It re-encodes HEIC
+photos as JPEG before sending.
 
 ---
 

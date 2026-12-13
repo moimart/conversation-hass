@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		024FCD27E97B7AF2152354F7 /* PalWidgetPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ECF7343846E731F0CB41DC7 /* PalWidgetPlugin.swift */; };
+		07EA33F4BAF9A537930D3D17 /* PALShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = E213548228C98BE409EEAA05 /* PALShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		0943B5DBF0345A75FD8FAF95 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EA21238DF781256934B686CA /* Foundation.framework */; };
 		18F0240892DAB7A62597AD36 /* EnrollView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F400B844048D60FADBB71CCD /* EnrollView.swift */; };
 		19957089898BCAC6BD1B1CB8 /* PALClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 322ADCA3DA52CAF16F017F2D /* PALClient.swift */; };
@@ -22,17 +24,21 @@
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		515ED9CF4BA98F9DF28159E8 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D98F5FA55853680841571280 /* Foundation.framework */; };
 		622FAB3C52AA110FDA68FA8C /* PalDiscoveryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1653EBFF3C3E9E8F20FFE70 /* PalDiscoveryPlugin.swift */; };
 		6E9EF5EAA89054766FABEB97 /* NotificationServiceExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 61B182AEF6E390C5B5A1331E /* NotificationServiceExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		77675817B66036B77A85AC7D /* PalShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C54A5436D47088142901B6F0 /* PalShareStore.swift */; };
 		7A346DF616DD0755CB9C429B /* Discovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B7E005E27EFC4A968069780 /* Discovery.swift */; };
 		8AA1039361258398F5EE98CD /* PalMirrorPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC80E4CFCBFEDED3EEE40A2B /* PalMirrorPlugin.swift */; };
 		98886CF76B47338CE45B08C4 /* DevConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89BCB100620C0224DE95C9F2 /* DevConfig.swift */; };
 		A5790889B612C9971C5B98BF /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73452A7586CE8D422F6A5182 /* ContentView.swift */; };
+		AF3B6D54BB87F345E9EB897E /* PalShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C54A5436D47088142901B6F0 /* PalShareStore.swift */; };
 		B2319E4F58DEAA5AD9A35BEF /* PALComplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D4C0F4B4434768E8D2D957 /* PALComplication.swift */; };
 		C01E7EBB255ADBFE718C269A /* PairingClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD8382A5F7276CF4088C1145 /* PairingClient.swift */; };
 		C117E658A64AC443F78B1317 /* SpeechManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1274699DFA9878E3842406D7 /* SpeechManager.swift */; };
 		DB2D87EBB8E77E081223C8D0 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 170CCD0CFC80A3BC56E41D23 /* MainViewController.swift */; };
 		EDD4AF27D8D2CF3D36428484 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EA21238DF781256934B686CA /* Foundation.framework */; };
+		FAF23BBE582ABFD356DBBFF7 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF82836B2191BE3853C7D490 /* ShareViewController.swift */; };
 		FD1D4C95CA84D22FCBA7B03D /* PALComplication.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B31F7B9F8BCF44385B3EACB5 /* PALComplication.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -43,6 +49,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 2B5D15CFA98D0CE07AA88939;
 			remoteInfo = PALComplication;
+		};
+		C3C2DD9CCB9317B282D1AB8A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C6F581439987CF8C9442B409;
+			remoteInfo = PALShare;
 		};
 		D3EE7F5D2AA760A0144CE590 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -61,6 +74,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				6E9EF5EAA89054766FABEB97 /* NotificationServiceExtension.appex in Embed App Extensions */,
+				07EA33F4BAF9A537930D3D17 /* PALShare.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -80,11 +94,13 @@
 
 /* Begin PBXFileReference section */
 		074F4A18703FFAACFF6BE367 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		0A3207DA9234B0B633C5C047 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		0B586887DF7FDC930AD287DB /* ConfigStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConfigStore.swift; sourceTree = "<group>"; };
 		1274699DFA9878E3842406D7 /* SpeechManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpeechManager.swift; sourceTree = "<group>"; };
 		170CCD0CFC80A3BC56E41D23 /* MainViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		322ADCA3DA52CAF16F017F2D /* PALClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PALClient.swift; sourceTree = "<group>"; };
+		3ECF7343846E731F0CB41DC7 /* PalWidgetPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PalWidgetPlugin.swift; sourceTree = "<group>"; };
 		3F22BB3E657A001453BCB02F /* NotificationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -106,9 +122,13 @@
 		9F0D43D58B5F2E35BBCB2A82 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AD8382A5F7276CF4088C1145 /* PairingClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PairingClient.swift; sourceTree = "<group>"; };
 		B31F7B9F8BCF44385B3EACB5 /* PALComplication.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PALComplication.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		BA2F071F6D8C7D1CD6C9ED18 /* PALShare.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = PALShare.entitlements; sourceTree = "<group>"; };
 		BC80E4CFCBFEDED3EEE40A2B /* PalMirrorPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PalMirrorPlugin.swift; path = PalMirrorPlugin.swift; sourceTree = "<group>"; };
+		BF82836B2191BE3853C7D490 /* ShareViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		C1653EBFF3C3E9E8F20FFE70 /* PalDiscoveryPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PalDiscoveryPlugin.swift; sourceTree = "<group>"; };
+		C54A5436D47088142901B6F0 /* PalShareStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PalShareStore.swift; sourceTree = "<group>"; };
 		D98F5FA55853680841571280 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		E213548228C98BE409EEAA05 /* PALShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PALShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		EA21238DF781256934B686CA /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/WatchOS.platform/Developer/SDKs/WatchOS11.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		F400B844048D60FADBB71CCD /* EnrollView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EnrollView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -146,6 +166,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D286D32E9DC50FCB6EA9A6B3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				515ED9CF4BA98F9DF28159E8 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -179,6 +207,8 @@
 				32EE525579AFF568365AFD1B /* NotificationServiceExtension */,
 				AD55659B5AD12891C5F571CB /* PALWatch */,
 				01263FEFAF3BD2476D87F31C /* PALComplication */,
+				B1F3266460799DBD0AA34CDC /* PALShare */,
+				7EBC7F7D14364ABF594A8832 /* Shared */,
 			);
 			sourceTree = "<group>";
 		};
@@ -189,6 +219,7 @@
 				61B182AEF6E390C5B5A1331E /* NotificationServiceExtension.appex */,
 				8D86FC8E8CAEDF6B5A25E472 /* PALWatch.app */,
 				B31F7B9F8BCF44385B3EACB5 /* PALComplication.appex */,
+				E213548228C98BE409EEAA05 /* PALShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -207,8 +238,18 @@
 				C1653EBFF3C3E9E8F20FFE70 /* PalDiscoveryPlugin.swift */,
 				170CCD0CFC80A3BC56E41D23 /* MainViewController.swift */,
 				BC80E4CFCBFEDED3EEE40A2B /* PalMirrorPlugin.swift */,
+				3ECF7343846E731F0CB41DC7 /* PalWidgetPlugin.swift */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		7EBC7F7D14364ABF594A8832 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				C54A5436D47088142901B6F0 /* PalShareStore.swift */,
+			);
+			name = Shared;
+			path = Shared;
 			sourceTree = "<group>";
 		};
 		8580939DD7CC2C95A1AD2CF1 /* watchOS */ = {
@@ -235,6 +276,17 @@
 			);
 			name = PALWatch;
 			path = PALWatch;
+			sourceTree = "<group>";
+		};
+		B1F3266460799DBD0AA34CDC /* PALShare */ = {
+			isa = PBXGroup;
+			children = (
+				BF82836B2191BE3853C7D490 /* ShareViewController.swift */,
+				0A3207DA9234B0B633C5C047 /* Info.plist */,
+				BA2F071F6D8C7D1CD6C9ED18 /* PALShare.entitlements */,
+			);
+			name = PALShare;
+			path = PALShare;
 			sourceTree = "<group>";
 		};
 		CB9505508DEEFF2CB56FBC62 /* iOS */ = {
@@ -287,6 +339,7 @@
 			);
 			dependencies = (
 				13C35AAAA6DADA86CBCC2D95 /* PBXTargetDependency */,
+				8DDCF2EE2898830083DA9D06 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -332,6 +385,23 @@
 			productReference = 8D86FC8E8CAEDF6B5A25E472 /* PALWatch.app */;
 			productType = "com.apple.product-type.application";
 		};
+		C6F581439987CF8C9442B409 /* PALShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D74565550754F90051867706 /* Build configuration list for PBXNativeTarget "PALShare" */;
+			buildPhases = (
+				73256B4B31103BF591411CBC /* Sources */,
+				D286D32E9DC50FCB6EA9A6B3 /* Frameworks */,
+				B1F46D2BD9CAED4A3CD3FA16 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PALShare;
+			productName = PALShare;
+			productReference = E213548228C98BE409EEAA05 /* PALShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -368,6 +438,7 @@
 				7F0E1B124772A8748B1574AF /* NotificationServiceExtension */,
 				95858D8F9D881FE62C68EA25 /* PALWatch */,
 				2B5D15CFA98D0CE07AA88939 /* PALComplication */,
+				C6F581439987CF8C9442B409 /* PALShare */,
 			);
 		};
 /* End PBXProject section */
@@ -407,6 +478,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B1F46D2BD9CAED4A3CD3FA16 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -426,6 +504,17 @@
 				622FAB3C52AA110FDA68FA8C /* PalDiscoveryPlugin.swift in Sources */,
 				DB2D87EBB8E77E081223C8D0 /* MainViewController.swift in Sources */,
 				8AA1039361258398F5EE98CD /* PalMirrorPlugin.swift in Sources */,
+				77675817B66036B77A85AC7D /* PalShareStore.swift in Sources */,
+				024FCD27E97B7AF2152354F7 /* PalWidgetPlugin.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		73256B4B31103BF591411CBC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FAF23BBE582ABFD356DBBFF7 /* ShareViewController.swift in Sources */,
+				AF3B6D54BB87F345E9EB897E /* PalShareStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -467,6 +556,12 @@
 			name = PALComplication;
 			target = 2B5D15CFA98D0CE07AA88939 /* PALComplication */;
 			targetProxy = 77EAD3CE9381BD70ED24AC49 /* PBXContainerItemProxy */;
+		};
+		8DDCF2EE2898830083DA9D06 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = PALShare;
+			target = C6F581439987CF8C9442B409 /* PALShare */;
+			targetProxy = C3C2DD9CCB9317B282D1AB8A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -809,6 +904,59 @@
 			};
 			name = Debug;
 		};
+		CCE353272FB29C621ACE0254 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = PALShare/PALShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 33;
+				DEVELOPMENT_TEAM = VDNKLKXK5J;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PALShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.14;
+				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D1DE85B97C14884DA0D68268 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = PALShare/PALShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 33;
+				DEVELOPMENT_TEAM = VDNKLKXK5J;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PALShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.14;
+				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -853,6 +1001,15 @@
 			buildConfigurations = (
 				5612410EB3C1D1494C83B61D /* Release */,
 				C42DDC948AEC15706DE32007 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D74565550754F90051867706 /* Build configuration list for PBXNativeTarget "PALShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D1DE85B97C14884DA0D68268 /* Release */,
+				CCE353272FB29C621ACE0254 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
