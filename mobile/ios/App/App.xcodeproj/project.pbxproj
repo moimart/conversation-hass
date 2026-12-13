@@ -12,11 +12,15 @@
 		0943B5DBF0345A75FD8FAF95 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EA21238DF781256934B686CA /* Foundation.framework */; };
 		18F0240892DAB7A62597AD36 /* EnrollView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F400B844048D60FADBB71CCD /* EnrollView.swift */; };
 		19957089898BCAC6BD1B1CB8 /* PALClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 322ADCA3DA52CAF16F017F2D /* PALClient.swift */; };
+		1CC2A782E41203BAE8BEEBB6 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D98F5FA55853680841571280 /* Foundation.framework */; };
 		2150636A706B70A2A880541D /* PALWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7336BB422165C50E2357CA3D /* PALWatchApp.swift */; };
+		25303A3557A90D9BE6C2F63B /* PALWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 9C1826EC8E8E602C7EDF1233 /* PALWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		302D98D17B50A1BEDDCED14E /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F22BB3E657A001453BCB02F /* NotificationService.swift */; };
 		4007D92955E952185D42221B /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D98F5FA55853680841571280 /* Foundation.framework */; };
+		455E9E8B25C758A7E8E81821 /* PalFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F8CAAD9C4B706EE48D62282 /* PalFetch.swift */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
+		4E090F73757FBB7EB97FFBD9 /* PALWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E471D396014648F492B99F /* PALWidgets.swift */; };
 		4F102CBA62ED175313DC0089 /* ConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B586887DF7FDC930AD287DB /* ConfigStore.swift */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
@@ -25,24 +29,35 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		515ED9CF4BA98F9DF28159E8 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D98F5FA55853680841571280 /* Foundation.framework */; };
+		55359E5200A31C8F7C5AC69D /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AED4511387525F97634C1ABB /* SwiftUI.framework */; };
 		622FAB3C52AA110FDA68FA8C /* PalDiscoveryPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1653EBFF3C3E9E8F20FFE70 /* PalDiscoveryPlugin.swift */; };
 		6E9EF5EAA89054766FABEB97 /* NotificationServiceExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 61B182AEF6E390C5B5A1331E /* NotificationServiceExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		77675817B66036B77A85AC7D /* PalShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C54A5436D47088142901B6F0 /* PalShareStore.swift */; };
 		7A346DF616DD0755CB9C429B /* Discovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B7E005E27EFC4A968069780 /* Discovery.swift */; };
 		8AA1039361258398F5EE98CD /* PalMirrorPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC80E4CFCBFEDED3EEE40A2B /* PalMirrorPlugin.swift */; };
 		98886CF76B47338CE45B08C4 /* DevConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89BCB100620C0224DE95C9F2 /* DevConfig.swift */; };
+		9F7797D42EE8ABC3FA94CD5C /* PalAppsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 874FF33880689B1887EE6B77 /* PalAppsPlugin.swift */; };
 		A5790889B612C9971C5B98BF /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73452A7586CE8D422F6A5182 /* ContentView.swift */; };
 		AF3B6D54BB87F345E9EB897E /* PalShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C54A5436D47088142901B6F0 /* PalShareStore.swift */; };
 		B2319E4F58DEAA5AD9A35BEF /* PALComplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D4C0F4B4434768E8D2D957 /* PALComplication.swift */; };
 		C01E7EBB255ADBFE718C269A /* PairingClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD8382A5F7276CF4088C1145 /* PairingClient.swift */; };
 		C117E658A64AC443F78B1317 /* SpeechManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1274699DFA9878E3842406D7 /* SpeechManager.swift */; };
+		D67E4A2140F2950DE2DBB255 /* PalShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C54A5436D47088142901B6F0 /* PalShareStore.swift */; };
 		DB2D87EBB8E77E081223C8D0 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 170CCD0CFC80A3BC56E41D23 /* MainViewController.swift */; };
+		DD282398E47AD56686D6B870 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 11D6A2D97B8BD98502036196 /* WidgetKit.framework */; };
 		EDD4AF27D8D2CF3D36428484 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EA21238DF781256934B686CA /* Foundation.framework */; };
 		FAF23BBE582ABFD356DBBFF7 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF82836B2191BE3853C7D490 /* ShareViewController.swift */; };
 		FD1D4C95CA84D22FCBA7B03D /* PALComplication.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B31F7B9F8BCF44385B3EACB5 /* PALComplication.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		500B33D855F4D93378357677 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 390E6EA4BC276580BF36FFE9;
+			remoteInfo = PALWidgets;
+		};
 		77EAD3CE9381BD70ED24AC49 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
@@ -75,6 +90,7 @@
 			files = (
 				6E9EF5EAA89054766FABEB97 /* NotificationServiceExtension.appex in Embed App Extensions */,
 				07EA33F4BAF9A537930D3D17 /* PALShare.appex in Embed App Extensions */,
+				25303A3557A90D9BE6C2F63B /* PALWidgets.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -96,6 +112,7 @@
 		074F4A18703FFAACFF6BE367 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		0A3207DA9234B0B633C5C047 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		0B586887DF7FDC930AD287DB /* ConfigStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConfigStore.swift; sourceTree = "<group>"; };
+		11D6A2D97B8BD98502036196 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/WidgetKit.framework; sourceTree = DEVELOPER_DIR; };
 		1274699DFA9878E3842406D7 /* SpeechManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpeechManager.swift; sourceTree = "<group>"; };
 		170CCD0CFC80A3BC56E41D23 /* MainViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -110,17 +127,24 @@
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		5C5A818D0131F4DB3769BA5F /* PALWidgets.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = PALWidgets.entitlements; sourceTree = "<group>"; };
+		60E471D396014648F492B99F /* PALWidgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PALWidgets.swift; sourceTree = "<group>"; };
 		61B182AEF6E390C5B5A1331E /* NotificationServiceExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationServiceExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		7336BB422165C50E2357CA3D /* PALWatchApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PALWatchApp.swift; sourceTree = "<group>"; };
 		73452A7586CE8D422F6A5182 /* ContentView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		874FF33880689B1887EE6B77 /* PalAppsPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PalAppsPlugin.swift; sourceTree = "<group>"; };
 		89BCB100620C0224DE95C9F2 /* DevConfig.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevConfig.swift; sourceTree = "<group>"; };
 		8D86FC8E8CAEDF6B5A25E472 /* PALWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PALWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8F8CAAD9C4B706EE48D62282 /* PalFetch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PalFetch.swift; sourceTree = "<group>"; };
 		91D4C0F4B4434768E8D2D957 /* PALComplication.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PALComplication.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		99ED08189603AF00484C1D50 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		9B7E005E27EFC4A968069780 /* Discovery.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Discovery.swift; sourceTree = "<group>"; };
+		9C1826EC8E8E602C7EDF1233 /* PALWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PALWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		9F0D43D58B5F2E35BBCB2A82 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A880E3C8BB4AC0ED56DE12F7 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AD8382A5F7276CF4088C1145 /* PairingClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PairingClient.swift; sourceTree = "<group>"; };
+		AED4511387525F97634C1ABB /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/SwiftUI.framework; sourceTree = DEVELOPER_DIR; };
 		B31F7B9F8BCF44385B3EACB5 /* PALComplication.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PALComplication.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BA2F071F6D8C7D1CD6C9ED18 /* PALShare.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = PALShare.entitlements; sourceTree = "<group>"; };
 		BC80E4CFCBFEDED3EEE40A2B /* PalMirrorPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PalMirrorPlugin.swift; path = PalMirrorPlugin.swift; sourceTree = "<group>"; };
@@ -139,6 +163,16 @@
 			buildActionMask = 2147483647;
 			files = (
 				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		79083CC6050C4E7B7F3F1EA5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1CC2A782E41203BAE8BEEBB6 /* Foundation.framework in Frameworks */,
+				DD282398E47AD56686D6B870 /* WidgetKit.framework in Frameworks */,
+				55359E5200A31C8F7C5AC69D /* SwiftUI.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -209,6 +243,7 @@
 				01263FEFAF3BD2476D87F31C /* PALComplication */,
 				B1F3266460799DBD0AA34CDC /* PALShare */,
 				7EBC7F7D14364ABF594A8832 /* Shared */,
+				A45F6D05791BF43BCA3278DB /* PALWidgets */,
 			);
 			sourceTree = "<group>";
 		};
@@ -220,6 +255,7 @@
 				8D86FC8E8CAEDF6B5A25E472 /* PALWatch.app */,
 				B31F7B9F8BCF44385B3EACB5 /* PALComplication.appex */,
 				E213548228C98BE409EEAA05 /* PALShare.appex */,
+				9C1826EC8E8E602C7EDF1233 /* PALWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -239,6 +275,7 @@
 				170CCD0CFC80A3BC56E41D23 /* MainViewController.swift */,
 				BC80E4CFCBFEDED3EEE40A2B /* PalMirrorPlugin.swift */,
 				3ECF7343846E731F0CB41DC7 /* PalWidgetPlugin.swift */,
+				874FF33880689B1887EE6B77 /* PalAppsPlugin.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -258,6 +295,18 @@
 				EA21238DF781256934B686CA /* Foundation.framework */,
 			);
 			name = watchOS;
+			sourceTree = "<group>";
+		};
+		A45F6D05791BF43BCA3278DB /* PALWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				60E471D396014648F492B99F /* PALWidgets.swift */,
+				8F8CAAD9C4B706EE48D62282 /* PalFetch.swift */,
+				A880E3C8BB4AC0ED56DE12F7 /* Info.plist */,
+				5C5A818D0131F4DB3769BA5F /* PALWidgets.entitlements */,
+			);
+			name = PALWidgets;
+			path = PALWidgets;
 			sourceTree = "<group>";
 		};
 		AD55659B5AD12891C5F571CB /* PALWatch */ = {
@@ -293,6 +342,8 @@
 			isa = PBXGroup;
 			children = (
 				D98F5FA55853680841571280 /* Foundation.framework */,
+				11D6A2D97B8BD98502036196 /* WidgetKit.framework */,
+				AED4511387525F97634C1ABB /* SwiftUI.framework */,
 			);
 			name = iOS;
 			sourceTree = "<group>";
@@ -326,6 +377,23 @@
 			productReference = B31F7B9F8BCF44385B3EACB5 /* PALComplication.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		390E6EA4BC276580BF36FFE9 /* PALWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 782DD982F0244919C4E67F1B /* Build configuration list for PBXNativeTarget "PALWidgets" */;
+			buildPhases = (
+				4CEE0CA1C32600AA594DEAFC /* Sources */,
+				79083CC6050C4E7B7F3F1EA5 /* Frameworks */,
+				4F47DF20DF556E3385F60829 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PALWidgets;
+			productName = PALWidgets;
+			productReference = 9C1826EC8E8E602C7EDF1233 /* PALWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		504EC3031FED79650016851F /* App */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 504EC3161FED79650016851F /* Build configuration list for PBXNativeTarget "App" */;
@@ -340,6 +408,7 @@
 			dependencies = (
 				13C35AAAA6DADA86CBCC2D95 /* PBXTargetDependency */,
 				8DDCF2EE2898830083DA9D06 /* PBXTargetDependency */,
+				134AD173A07B84E3412294D3 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -439,6 +508,7 @@
 				95858D8F9D881FE62C68EA25 /* PALWatch */,
 				2B5D15CFA98D0CE07AA88939 /* PALComplication */,
 				C6F581439987CF8C9442B409 /* PALShare */,
+				390E6EA4BC276580BF36FFE9 /* PALWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -452,6 +522,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		3FB619D5D671E5FD47DE7B32 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4F47DF20DF556E3385F60829 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -496,6 +573,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4CEE0CA1C32600AA594DEAFC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4E090F73757FBB7EB97FFBD9 /* PALWidgets.swift in Sources */,
+				455E9E8B25C758A7E8E81821 /* PalFetch.swift in Sources */,
+				D67E4A2140F2950DE2DBB255 /* PalShareStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3001FED79650016851F /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -506,6 +593,7 @@
 				8AA1039361258398F5EE98CD /* PalMirrorPlugin.swift in Sources */,
 				77675817B66036B77A85AC7D /* PalShareStore.swift in Sources */,
 				024FCD27E97B7AF2152354F7 /* PalWidgetPlugin.swift in Sources */,
+				9F7797D42EE8ABC3FA94CD5C /* PalAppsPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -545,6 +633,12 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		134AD173A07B84E3412294D3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = PALWidgets;
+			target = 390E6EA4BC276580BF36FFE9 /* PALWidgets */;
+			targetProxy = 500B33D855F4D93378357677 /* PBXContainerItemProxy */;
+		};
 		13C35AAAA6DADA86CBCC2D95 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			name = NotificationServiceExtension;
@@ -589,7 +683,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = VDNKLKXK5J;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -600,7 +694,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.14;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.watch.complications;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -614,11 +708,37 @@
 			};
 			name = Debug;
 		};
+		319675195675F37FC03752DC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = PALWidgets/PALWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 34;
+				DEVELOPMENT_TEAM = VDNKLKXK5J;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PALWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.15;
+				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		32FCE93F40A4C32B41138E4D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = VDNKLKXK5J;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -629,7 +749,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.14;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.watch.complications;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -759,7 +879,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEVELOPMENT_TEAM = VDNKLKXK5J;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -767,7 +887,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.14;
+				MARKETING_VERSION = 1.15;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -783,7 +903,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/AppRelease.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEVELOPMENT_TEAM = VDNKLKXK5J;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -791,7 +911,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.14;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
@@ -804,7 +924,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = VDNKLKXK5J;
 				ENABLE_PREVIEWS = YES;
@@ -818,7 +938,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.14;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.watch;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -836,13 +956,40 @@
 			buildSettings = {
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEVELOPMENT_TEAM = VDNKLKXK5J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NotificationServiceExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.14;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.notifications;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		5C0474B8C576E79E908780F9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = PALWidgets/PALWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 34;
+				DEVELOPMENT_TEAM = VDNKLKXK5J;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PALWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.15;
+				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -857,12 +1004,12 @@
 			buildSettings = {
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEVELOPMENT_TEAM = VDNKLKXK5J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NotificationServiceExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.14;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.notifications;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -876,7 +1023,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = VDNKLKXK5J;
 				ENABLE_PREVIEWS = YES;
@@ -890,7 +1037,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.14;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.watch;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -910,7 +1057,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = PALShare/PALShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEVELOPMENT_TEAM = VDNKLKXK5J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PALShare/Info.plist;
@@ -920,7 +1067,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.14;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -936,7 +1083,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = PALShare/PALShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEVELOPMENT_TEAM = VDNKLKXK5J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PALShare/Info.plist;
@@ -946,7 +1093,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.14;
+				MARKETING_VERSION = 1.15;
 				PRODUCT_BUNDLE_IDENTIFIER = sh.martinez.pal.companion.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1001,6 +1148,15 @@
 			buildConfigurations = (
 				5612410EB3C1D1494C83B61D /* Release */,
 				C42DDC948AEC15706DE32007 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		782DD982F0244919C4E67F1B /* Build configuration list for PBXNativeTarget "PALWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5C0474B8C576E79E908780F9 /* Release */,
+				319675195675F37FC03752DC /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

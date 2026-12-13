@@ -223,8 +223,26 @@ www/                   build output (gitignored)
 android/ ios/          native projects (committed after `cap add`)
 ios/App/PALWatch/      native SwiftUI Apple Watch app (PTT + enrollment)
 ios/App/PALComplication/  watch-face complication (WidgetKit app-extension)
+ios/App/PALWidgets/    home-screen widgets: bucket list + voice notes (WidgetKit)
+ios/App/PALShare/      share extension: "Bucket list" in the share sheet
 wear/                  native Kotlin/Compose Pixel Watch app (separate gradle)
 ```
+
+## Home-screen widgets
+
+Both platforms have two: **Bucket list** (what's still open, in the organizer's
+order, with "Soon" / "Only you" / media marks and the open count) and **Voice
+notes** (the latest ones). Each fetches with the paired token, home first and the
+gateway when away, caches the last answer for offline, refreshes about every 30
+min, on its round button, and when the app goes to the background. A tap opens
+the app on that view. Android: `BucketWidgetProvider` / `NotesWidgetProvider`
+(token Keystore-encrypted in `PalWidgetStore`). iOS: the `PALWidgets` extension
+(iOS 17+) reads the token from the shared keychain item the app writes
+(`PalShareStore`); taps come back as `palapp://open/bucket|notes`.
+
+The Home Assistant launcher button works on both: Android by package name, iOS
+through the `homeassistant://` URL scheme. The only feature Android has and the
+iPhone doesn't is the PAL Round's Bluetooth internet link.
 
 ## Notes / follow-ups
 - Token is stored via `@capacitor/preferences` (app-sandboxed). Hardening

@@ -1027,6 +1027,7 @@ conversation-hass/
 │   ├── android/  ios/                              # native (FCM google-services.json; iOS NSE target)
 │   ├── ios/App/PALWatch/                           # native SwiftUI Apple Watch app (PTT + enrollment)
 │   ├── ios/App/PALComplication/                    # watch-face complication (WidgetKit app-extension)
+│   ├── ios/App/PALWidgets/  ios/App/PALShare/      # home-screen widgets; bucket list share extension
 │   ├── wear/                                       # native Kotlin/Compose Pixel Watch app (separate gradle)
 │   └── scripts/                                    # build.mjs + sync-web.mjs (copies rpi/web → www)
 │
