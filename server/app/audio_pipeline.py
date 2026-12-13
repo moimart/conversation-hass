@@ -29,6 +29,9 @@ class AudioPipeline:
         self._stt_model = stt_model
         self.transcriber: BaseTranscriber | None = None
         self.speaker_filter: SpeakerFilter | None = None
+        # voice_id.Voices.hear: who said a human utterance (people), and whether
+        # it was part of a voice lesson rather than a request.
+        self.voice_hook = None
 
         # VAD state — runs in its own executor to never block the event loop
         self._vad_model = None
@@ -185,7 +188,19 @@ class AudioPipeline:
             "is_partial": False,
             "speaker": speaker,
             "silence_after": True,
+            **(await self._voice(full_audio, speaker)),
         }
+
+    async def _voice(self, audio, speaker: str) -> dict:
+        """{"voice": person | None, "lesson": bool} for a human utterance."""
+        if speaker == "ai" or self.voice_hook is None:
+            return {}
+        try:
+            who, lesson = await asyncio.to_thread(self.voice_hook, audio)
+        except Exception as e:
+            log.debug(f"voice hook failed: {e}")
+            return {}
+        return {"voice": who, "lesson": lesson}
 
     async def _reload_models(self):
         """Reload VAD and STT models in a thread to avoid blocking the event loop."""
@@ -377,7 +392,8 @@ class AudioPipeline:
                                 log.info("Transcription working — reset reload backoff")
                             speaker = self.speaker_filter.identify(full_audio, self._target_rate)
                             log.info(f"Transcribed: '{text.strip()[:80]}' (speaker={speaker})")
-                            return {"text": text.strip(), "is_partial": False, "speaker": speaker, "silence_after": True}
+                            return {"text": text.strip(), "is_partial": False, "speaker": speaker,
+                                    "silence_after": True, **(await self._voice(full_audio, speaker))}
                         else:
                             self._consecutive_empty += 1
                             log.info(f"Transcription returned empty for {len(full_audio)} samples (streak: {self._consecutive_empty})")

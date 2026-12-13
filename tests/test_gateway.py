@@ -864,3 +864,22 @@ async def test_chat_path_serves_bucket_media(client, monkeypatch):
     r = await cl.get("/chat/api/bucket/media/0123456789abcdef01234567-t.jpg")
     assert r.status == 200 and (await r.json())["path"] == "/webchat/api/bucket/media/0123456789abcdef01234567-t.jpg"
     assert (await cl.post("/chat/api/bucket/b0123abcd/media")).status == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/people"), ("POST", "/api/people"), ("PATCH", "/api/people/p0123abcd"),
+    ("DELETE", "/api/people/p0123abcd"), ("POST", "/api/people/devices/0123456789abcdef"),
+    ("POST", "/api/people/claim"), ("POST", "/api/people/claims/c0123456789ab"),
+    ("POST", "/api/people/lend/end"), ("PATCH", "/api/notes/12"),
+])
+async def test_household_routes_need_a_token(client, method, path):
+    cl, state = client
+    assert (await cl.request(method, path)).status == 401
+    assert (await cl.request(method, path, headers=_auth())).status == 200
+
+
+@pytest.mark.asyncio
+async def test_household_invites_stay_home(client):
+    cl, _state = client
+    assert (await cl.post("/api/people/invite", headers=_auth())).status == 404

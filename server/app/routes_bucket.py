@@ -93,7 +93,9 @@ def _fields(body: dict) -> dict:
 # ---- shared handlers ------------------------------------------------------------------
 
 async def _list(state, person):
-    return JSONResponse(state.bucket.snapshot(person))
+    ppl = getattr(state, "people", None)
+    me = {"person": person or "", "name": ppl.name(person) if (ppl is not None and person) else ""}
+    return JSONResponse({**state.bucket.snapshot(person), "me": me})
 
 
 async def _add(state, request: Request, who: str, person):

@@ -201,7 +201,22 @@ export function mountNotes(root) {
             chip.textContent = row.origin;
             meta.appendChild(chip);
         }
+        if (row.private && !isMobile) {
+            const lock = document.createElement("span");
+            lock.className = "note-priv on";
+            lock.textContent = "Only you";
+            meta.appendChild(lock);
+        }
         if (isMobile) {
+            const priv = document.createElement("button");
+            priv.className = "note-priv" + (row.private ? " on" : "");
+            priv.textContent = row.private ? "Only you" : "Shared";
+            priv.setAttribute("aria-label", row.private ? "Share this note with everyone" : "Keep this note to yourself");
+            priv.addEventListener("click", (e) => {
+                e.stopPropagation();
+                void setPrivate(row, priv);
+            });
+            meta.appendChild(priv);
             const del = document.createElement("button");
             del.className = "note-del";
             del.setAttribute("aria-label", "Delete note");
@@ -366,6 +381,26 @@ export function mountNotes(root) {
         }
         if (nearBottom) { stickBottom = true; stickToBottomFor(400); }
         if (!isMobile) scheduleAutoDismiss(currentDuration);   // keep a new note readable
+    }
+
+    async function setPrivate(row, btn) {
+        const want = !row.private;
+        try {
+            const res = await fetch(`${base()}/api/notes/${encodeURIComponent(row.id)}`, {
+                method: "PATCH",
+                headers: { ...authHeaders(), "Content-Type": "application/json" },
+                body: JSON.stringify({ private: want }),
+            });
+            let j = null;
+            try { j = await res.json(); } catch (_) {}
+            if (!res.ok) throw new Error((j && j.error) || `HTTP ${res.status}`);
+            row.private = !!(j && j.private);
+            btn.classList.toggle("on", row.private);
+            btn.textContent = row.private ? "Only you" : "Shared";
+        } catch (e) {
+            console.warn("[notes] privacy change failed:", e);
+            alert(e.message && !/^HTTP/.test(e.message) ? e.message : "Couldn't change who sees the note.");
+        }
     }
 
     async function deleteNote(id, el) {

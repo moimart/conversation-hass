@@ -114,6 +114,15 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
 .wc-req { border: 1px solid rgba(var(--accent-rgb), .55); border-radius: 12px; padding: 12px 14px; margin-top: 12px;
           background: rgba(var(--accent-rgb), .07); }
 #wc-url a { color: var(--accent-glow, var(--accent)); }
+.hh-me { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+.hh-me b { font-weight: 600; }
+.hh-person { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.hh-person:first-child { border-top: 0; }
+.hh-person .srv-main { min-width: 140px; }
+.hh-person input.hh-name { width: auto; flex: 1 1 140px; padding: 6px 10px; }
+.hh-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.hh-row select { width: auto; min-width: 130px; }
+.hh-code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 26px; letter-spacing: .18em; }
 .wc-match { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 20px; letter-spacing: .1em; }
 </style>
 </head>
@@ -188,6 +197,36 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
       <div data-group="bucket"><div class="empty">Loading…</div></div>
       <div class="hint" id="bucket-status"></div>
       <div class="actions"><button id="bucket-organize">Tidy it up now</button></div>
+    </div>
+  </section>
+
+  <section class="card" id="hh-card">
+    <div class="card-h">
+      <div><div class="source mono">Household</div><div class="title">Who lives here</div></div>
+    </div>
+    <div class="card-b">
+      <div class="set-help" style="margin-top:0">Each person's devices see their own private notes, list items and
+        conversations plus everything shared. The hub, the house phones and devices that belong to nobody see
+        only what's shared.</div>
+      <div id="hh-setup" class="wc-req hidden">First-time setup: anyone at home can set up the household until an
+        admin has a device of their own. Add the people, mark who manages it, then give the admin their phone.</div>
+      <label>This device</label>
+      <div id="hh-me" class="hh-me"><div class="empty">Loading…</div></div>
+      <div id="hh-claims"></div>
+      <label>People</label>
+      <div id="hh-people"><div class="empty">Loading…</div></div>
+      <div id="hh-add" class="hh-row hidden">
+        <input id="hh-new" placeholder="Name, e.g. Abuela" maxlength="32" style="flex:1 1 180px;width:auto">
+        <label style="margin:0;display:flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font-size:13px">
+          <input type="checkbox" id="hh-new-admin" style="width:auto"> admin</label>
+        <button class="primary" id="hh-add-btn">Add person</button>
+      </div>
+      <div id="hh-invite" class="wc-req hidden"></div>
+      <div id="hh-devices-wrap" class="hidden">
+        <label>Devices</label>
+        <div id="hh-devices"></div>
+      </div>
+      <div data-group="people" style="margin-top:12px"></div>
     </div>
   </section>
 
@@ -652,6 +691,175 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
   });
   loadBrowser();
   setInterval(() => { if (!document.hidden) loadWebchat(); }, 4000);
+
+  // ---- household ---------------------------------------------------------------
+  let hh = null;
+  const until = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const pname = (id) => (hh.people.find(p => p.id === id) || {}).name || 'someone';
+  function personOptions(sel, withHousehold) {
+    return (withHousehold ? `<option value="">The household</option>` : '') +
+      hh.people.map(p => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  }
+  async function loadHousehold() {
+    try { hh = await api('GET', '/api/people'); } catch (_) { $('hh-card').classList.add('hidden'); return; }
+    const me = hh.me;
+    $('hh-setup').classList.toggle('hidden', !hh.setup);
+    // this device
+    let meHtml;
+    if (!me.paired) {
+      meHtml = `This page isn't open from a paired device, so it sees only what's shared. Open it from the PAL app
+        (Settings → PAL → Agent &amp; tools) to see whose device it is.`;
+    } else if (me.owner) {
+      meHtml = `<b>${esc(me.device)}</b> is <b>${esc(pname(me.owner))}</b>'s${me.admin ? ' (admin)' : ''}.
+        <div id="hh-voice" class="set-help"></div>`;
+    } else if (me.person && me.lend_until) {
+      meHtml = `<b>${esc(me.device)}</b> is being used as <b>${esc(pname(me.person))}</b> until ${esc(until(me.lend_until))}.
+        <div class="hh-row"><button id="hh-lend-end">Stop now</button></div>`;
+    } else {
+      meHtml = `<b>${esc(me.device)}</b> belongs to the household.` + (hh.people.length ? `
+        <div class="hh-row"><span class="unit">This is me:</span><select id="hh-claim-who">${personOptions('', false)}</select>
+          <button id="hh-claim">Ask</button></div>
+        <div class="hh-row"><span class="unit">Use it as</span><select id="hh-lend-who">${personOptions('', false)}</select>
+          <span class="unit">for</span><select id="hh-lend-min"><option value="15">15 min</option><option value="60" selected>1 hour</option>
+          <option value="240">4 hours</option></select><button id="hh-lend">Ask</button></div>
+        <div class="set-help">"This is me" needs an admin or that person to allow it. "Use it as" needs that person to allow it
+          from their own device.</div>` : '');
+    }
+    $('hh-me').innerHTML = meHtml;
+    if (me.owner) loadVoice();
+    // requests
+    $('hh-claims').innerHTML = hh.claims.map(c => `
+      <div class="wc-req"><div class="set-top">
+        <div><div class="set-label">${c.minutes ? `${esc(c.device_name)} asks to be used as ${esc(c.name)} for ${c.minutes} min`
+                                                : `${esc(c.device_name)} says it's ${esc(c.name)}'s`}</div>
+             <div class="set-help">${c.mine ? 'Waiting for an answer…' : c.can_decide ? 'Allow it only if you know that device.' : 'Waiting for an admin or ' + esc(c.name) + '.'}</div></div>
+        <div class="set-ctl">${c.can_decide ? `<button data-hh-deny="${esc(c.id)}">Deny</button><button class="primary" data-hh-allow="${esc(c.id)}">Allow</button>`
+                                            : c.mine ? `<button data-hh-deny="${esc(c.id)}">Cancel</button>` : ''}</div>
+      </div></div>`).join('');
+    // people
+    $('hh-people').innerHTML = hh.people.length ? hh.people.map(p => hh.can_manage ? `
+      <div class="hh-person">
+        <input class="hh-name" data-hh-name="${esc(p.id)}" value="${esc(p.name)}" maxlength="32">
+        <label style="margin:0;display:flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font-size:13px">
+          <input type="checkbox" style="width:auto" data-hh-admin="${esc(p.id)}" ${p.admin ? 'checked' : ''}> admin</label>
+        <span class="unit">${p.devices} device${p.devices === 1 ? '' : 's'}</span>
+        <button class="icon-btn" data-hh-invite="${esc(p.id)}">Pair a device</button>
+        <button class="icon-btn danger" data-hh-remove="${esc(p.id)}">Remove</button>
+      </div>` : `
+      <div class="hh-person"><div class="srv-main"><div class="srv-name">${esc(p.name)}${p.admin ? '<span class="chip">admin</span>' : ''}</div>
+        <div class="srv-url">${p.devices} device${p.devices === 1 ? '' : 's'}</div></div></div>`).join('')
+      : '<div class="empty">Nobody yet — everything is shared.</div>';
+    $('hh-add').classList.toggle('hidden', !hh.can_manage);
+    // devices
+    $('hh-devices-wrap').classList.toggle('hidden', !hh.devices);
+    if (hh.devices) {
+      $('hh-devices').innerHTML = hh.devices.map(d => `
+        <div class="srv"><div class="srv-main"><div class="srv-name">${esc(d.name)}${d.this ? '<span class="chip">this one</span>' : ''}</div>
+          <div class="srv-url">${d.kind === 'watch' ? 'Watch' : 'Paired device'}</div></div>
+          <select data-hh-dev="${esc(d.id)}" style="width:auto">${personOptions(d.owner, true)}</select></div>`).join('');
+    }
+  }
+  document.addEventListener('click', async (ev) => {
+    const t = ev.target, ds = t.dataset || {};
+    try {
+      if (ds.hhAllow || ds.hhDeny) {
+        const allow = !!ds.hhAllow;
+        await api('POST', '/api/people/claims/' + encodeURIComponent(ds.hhAllow || ds.hhDeny), { allow });
+        toast(allow ? 'Allowed' : 'Done');
+      } else if (ds.hhInvite) {
+        const r = await api('POST', '/api/people/invite', { person: ds.hhInvite });
+        $('hh-invite').classList.remove('hidden');
+        $('hh-invite').innerHTML = `On the new device, pair PAL with <span class="hh-code">${esc(r.code)}</span>
+          (also on the hub screen). It will be ${esc(r.name)}'s. The code works for ${Math.round(r.expires_in / 60)} minutes.`;
+        setTimeout(() => $('hh-invite').classList.add('hidden'), r.expires_in * 1000);
+      } else if (ds.hhRemove) {
+        const name = pname(ds.hhRemove);
+        const row = t.closest('.hh-person');
+        row.querySelector('.hh-confirm')?.remove();
+        const box = document.createElement('div');
+        box.className = 'hh-confirm wc-req'; box.style.flex = '1 0 100%';
+        box.innerHTML = `Remove ${esc(name)}? Their devices become the household's. Their private notes, list items and
+          conversations:<div class="hh-row"><button class="danger" data-hh-gone="${esc(ds.hhRemove)}" data-items="delete">Delete them</button>
+          <button data-hh-gone="${esc(ds.hhRemove)}" data-items="household">Give them to the household</button>
+          <button data-hh-cancel="1">Cancel</button></div>`;
+        row.appendChild(box);
+        return;
+      } else if (ds.hhCancel) {
+        t.closest('.hh-confirm')?.remove();
+        return;
+      } else if (ds.hhGone) {
+        const name = pname(ds.hhGone);
+        await api('DELETE', '/api/people/' + encodeURIComponent(ds.hhGone), { items: ds.items });
+        toast(`${name} removed`);
+      } else if (t.id === 'hh-add-btn') {
+        const name = $('hh-new').value.trim();
+        if (!name) return;
+        await api('POST', '/api/people', { name, admin: $('hh-new-admin').checked });
+        $('hh-new').value = ''; $('hh-new-admin').checked = false;
+        toast(`${name} added`);
+      } else if (t.id === 'hh-claim') {
+        await api('POST', '/api/people/claim', { person: $('hh-claim-who').value });
+        toast('Asked. Waiting for an answer.');
+      } else if (t.id === 'hh-lend') {
+        await api('POST', '/api/people/claim', { person: $('hh-lend-who').value, minutes: Number($('hh-lend-min').value) });
+        toast(`Asked ${pname($('hh-lend-who').value)} to allow it.`);
+      } else if (t.id === 'hh-lend-end') {
+        await api('POST', '/api/people/lend/end');
+        toast('This device is the household\u2019s again');
+      } else return;
+    } catch (e) { toast(e.message, true); }
+    loadHousehold();
+  });
+  document.addEventListener('change', async (ev) => {
+    const ds = ev.target.dataset || {};
+    try {
+      if (ds.hhDev !== undefined) {
+        await api('POST', '/api/people/devices/' + encodeURIComponent(ds.hhDev), { person: ev.target.value || null });
+        toast('Saved');
+      } else if (ds.hhAdmin) {
+        await api('PATCH', '/api/people/' + encodeURIComponent(ds.hhAdmin), { admin: ev.target.checked });
+        toast('Saved');
+      } else if (ds.hhName) {
+        await api('PATCH', '/api/people/' + encodeURIComponent(ds.hhName), { name: ev.target.value });
+        toast('Saved');
+      } else return;
+    } catch (e) { toast(e.message, true); }
+    loadHousehold();
+  });
+  let voiceTimer = null;
+  async function loadVoice() {
+    let v;
+    try { v = await api('GET', '/api/people/voice'); } catch (_) { return; }
+    const box = $('hh-voice');
+    if (!box) return;
+    clearTimeout(voiceTimer);
+    if (v.learning) {
+      box.innerHTML = `<b>Talk to the hub now.</b> ${Math.round(v.learning_seconds)} s heard
+        (about 20 s is enough). <div class="hh-row"><button class="primary" data-hh-voice="stop">Done</button></div>`;
+      voiceTimer = setTimeout(loadVoice, 2000);
+    } else {
+      box.innerHTML = (v.ready
+        ? `The hub knows your voice, so what you add there is yours (it never reads your private things aloud).`
+        : `Teach the hub your voice and what you add there becomes yours. Stand by the hub, tap the button and talk for half a minute.`)
+        + `<div class="hh-row"><button data-hh-voice="learn" ${v.hub ? '' : 'disabled'}>${v.ready ? 'Teach it more' : 'Teach PAL my voice'}</button>`
+        + (v.seconds ? `<button class="danger" data-hh-voice="forget">Forget my voice</button>` : '') + `</div>`
+        + (v.hub ? '' : `<div class="set-help">The hub isn't connected right now.</div>`);
+    }
+  }
+  document.addEventListener('click', async (ev) => {
+    const what = ev.target.dataset && ev.target.dataset.hhVoice;
+    if (!what) return;
+    try {
+      if (what === 'learn') await api('POST', '/api/people/voice/learn');
+      else if (what === 'stop') await api('POST', '/api/people/voice/stop');
+      else if (what === 'forget') { await api('DELETE', '/api/people/voice'); toast('Forgotten'); }
+    } catch (e) { toast(e.message, true); }
+    loadVoice();
+  });
+  loadHousehold();
+  setInterval(() => {
+    if (!document.hidden && !document.activeElement?.closest?.('#hh-card') && !document.querySelector('.hh-confirm')) loadHousehold();
+  }, 6000);
 
   load();
   loadSettings().then(loadWebchat);

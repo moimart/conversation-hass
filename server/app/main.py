@@ -119,6 +119,7 @@ class AppState:
     webchat: object | None = None       # webchat.WebChat
     bucket: object | None = None        # bucket_list.BucketList
     people: object | None = None        # people.People (who is who, whose devices)
+    voices: object | None = None        # voice_id.Voices (who speaks to the hub)
     bucket_gate: object | None = None   # bucket_list.OrganizeGate ("organize now")
     webchat_sink: object | None = None  # webchat.MediaSink while a web turn runs
     # Ollama ⇄ vLLM switch (vllm_backend.LLMBackendManager → pal-llm-control).
@@ -676,7 +677,7 @@ async def lifespan(app: FastAPI):
         the raw token must never reach the log. A person's turn (the current
         caller, or `person` passed explicitly) is filed as theirs, private."""
         if person is _people.current:
-            person = _people.owner() if kind in ("user", "assistant") else None
+            person = _people.current.get().person if kind in ("user", "assistant") else None
         origin = source
         if origin is None and origin_token and str(origin_token).startswith("phone:"):
             from .phone import phone_label
@@ -766,6 +767,10 @@ async def lifespan(app: FastAPI):
     stt_model = os.environ.get("STT_MODEL", "")
     state.pipeline = AudioPipeline(sample_rate=sample_rate, stt_engine=stt_engine, stt_model=stt_model)
     await state.pipeline.initialize()
+    from .voice_id import Voices, encoder_from
+    state.voices = Voices(encoder=encoder_from(state.pipeline))
+    state.voices.forget_missing(state.people.people if state.people is not None else [])
+    state.pipeline.voice_hook = state.voices.hear
 
     # Conversation manager
     from .settings import load_persona as _load_persona
@@ -1336,6 +1341,29 @@ async def push_announcement(state: AppState, text: str, kind: str = "speak") -> 
         await state.push.dispatch(state, kind, text, category=kind)
     except Exception as e:
         log.debug(f"push_announcement failed: {type(e).__name__}: {e}")
+
+
+async def speak_on_hub(state: AppState, text: str) -> bool:
+    """Say `text` on the hub's speaker only (no satellites, no log, no push)."""
+    ws = state.audio_websocket
+    if ws is None or not state.tts_engine:
+        return False
+    try:
+        audio_bytes = await state.tts_engine.synthesize(text)
+        await ws.send_json({"type": "response", "text": text})
+        if audio_bytes:
+            await ws.send_json({"type": "tts_start", "size": len(audio_bytes)})
+            if state.pipeline:
+                state.pipeline.set_ai_speaking(True)
+            for i in range(0, len(audio_bytes), 8192):
+                await ws.send_bytes(audio_bytes[i:i + 8192])
+            await ws.send_json({"type": "tts_end"})
+        return True
+    except Exception as e:
+        log.warning(f"hub speak failed: {e}")
+        if state.pipeline:
+            state.pipeline.set_ai_speaking(False)
+        return False
 
 
 async def announce_everywhere(state: AppState, text: str,

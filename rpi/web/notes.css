@@ -105,3 +105,12 @@ body.show-notes .notes-stage {
     word-break: break-word;
     white-space: pre-wrap;
 }
+
+/* who sees a note (people): "Only you" / "Shared" */
+.note-priv {
+    font: inherit; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--text-dim); background: none; border: 1px solid var(--border);
+    border-radius: 999px; padding: 1px 8px; cursor: pointer;
+}
+span.note-priv { cursor: default; }
+.note-priv.on { color: var(--text); border-color: rgba(var(--accent-rgb), 0.55); }

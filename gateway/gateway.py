@@ -137,6 +137,7 @@ _ALLOWLIST = [
     ("POST",   r"^/api/satellite/note$",                True,  False),
     ("GET",    r"^/api/notes$",                         True,  False),
     ("DELETE", r"^/api/notes/\d+$",                     True,  False),
+    ("PATCH",  r"^/api/notes/\d+$",                     True,  False),
     ("GET",    r"^/api/bucket$",                        True,  False),
     ("POST",   r"^/api/bucket$",                        True,  False),
     ("PATCH",  r"^/api/bucket/b[0-9a-f]{8}$",           True,  False),
@@ -200,6 +201,19 @@ _ALLOWLIST = [
     ("PUT",    r"^/api/settings(/persona)?$",           True,  False),
     ("DELETE", r"^/api/settings/persona$",              True,  False),
     ("POST",   r"^/api/settings/kiosk/reload$",         True,  False),
+    # The household (people.py): who is who. The server checks admin rights;
+    # pairing invites stay home-only (the code shows on the hub anyway).
+    ("GET",    r"^/api/people$",                        True,  False),
+    ("POST",   r"^/api/people$",                        True,  False),
+    ("PATCH",  r"^/api/people/p[0-9a-f]{8}$",           True,  False),
+    ("DELETE", r"^/api/people/p[0-9a-f]{8}$",           True,  False),
+    ("POST",   r"^/api/people/devices/[0-9a-f]{16}$",   True,  False),
+    ("POST",   r"^/api/people/claim$",                  True,  False),
+    ("POST",   r"^/api/people/claims/c[0-9a-f]{12}$",   True,  False),
+    ("POST",   r"^/api/people/lend/end$",               True,  False),
+    ("GET",    r"^/api/people/voice$",                  True,  False),
+    ("POST",   r"^/api/people/voice/(learn|stop)$",     True,  False),
+    ("DELETE", r"^/api/people/voice$",                  True,  False),
     # Web chat: a paired app approves a browser's QR sign-in; the settings
     # page lists / ends browser sessions (`webchat` / `agent` scope server-side).
     ("GET",    r"^/api/webchat/request$",               True,  False),

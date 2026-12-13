@@ -452,6 +452,8 @@ class ConversationManager:
         # cloud)` → people.Caller, injected by main.py; None = the household.
         self.caller_resolver: Callable | None = None
         self._turn_caller = people.HOUSEHOLD
+        # Who the hub heard (voice_id.py): owns what a hub turn adds, nothing more.
+        self._pending_voice: str | None = None
         # True while a Push-to-Talk session owns the audio path. Set/cleared
         # exclusively from server/app/ptt.py. The wake-word + on_silence
         # path doesn't actually need this flag (it reuses _wake_detected),
@@ -664,6 +666,8 @@ class ConversationManager:
         self._command_buffer.clear()
         self._turn_origin = self._pending_origin
         self._pending_origin = None
+        self._turn_voice_person = self._pending_voice if self._turn_origin is None else None
+        self._pending_voice = None
         self._turn_cloud = None
         self._turn_force = None
         spoken = parse_engine_choice(full_text)
@@ -712,7 +716,10 @@ class ConversationManager:
 
     def _caller_for_turn(self):
         """Who this turn is for: the person whose device asked (people.py)."""
-        if self.caller_resolver is None or not self._turn_origin:
+        if not self._turn_origin:
+            voice = getattr(self, "_turn_voice_person", None)
+            return people.Caller(writer=voice) if voice else people.HOUSEHOLD
+        if self.caller_resolver is None:
             return people.HOUSEHOLD
         try:
             return self.caller_resolver(self._turn_origin, self._cloud() is not None) or people.HOUSEHOLD
@@ -855,7 +862,7 @@ class ConversationManager:
                 memory_text = f"User said: {full_text}\nHAL responded: {response_text}"
                 t_remember = time.monotonic()
                 await self.memory.remember(memory_text, memory_type="conversation",
-                                           person=self._turn_caller.owner())
+                                           person=self._turn_caller.person)
                 memory_remember_s = time.monotonic() - t_remember
                 log.info(f"[task] memory.remember took {memory_remember_s:.2f}s")
 

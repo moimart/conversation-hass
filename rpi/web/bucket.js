@@ -431,6 +431,17 @@ export function mountBucket(root) {
         await load();
     }
 
+    async function setPrivate(item, priv) {
+        editing = null; editMode = "";
+        try {
+            await request("PATCH", `/api/bucket/${encodeURIComponent(item.id)}`, { private: priv });
+            setStatus(priv ? `Only you see “${item.title}” now.` : `“${item.title}” is shared with everyone.`);
+        } catch (e) {
+            setStatus(e.message || "Couldn't change that.", true);
+        }
+        await load();
+    }
+
     async function remove(item) {
         editing = null; editMode = "";
         try {
@@ -561,6 +572,7 @@ export function mountBucket(root) {
         if (item.status === "open" && item.priority === 1) meta.push(["bucket-badge soon", "Soon"]);
         if (item.status === "open" && item.priority === 3) meta.push(["bucket-badge someday", "Someday"]);
         if (item.status === "open" && item.new) meta.push(["bucket-badge new", "New"]);
+        if (item.private) meta.push(["bucket-badge private", "Only you"]);
         if (item.merged && item.merged.length && item.status === "open") {
             meta.push(["bucket-when", `Added ${item.merged.length + 1}×`]);
         }
@@ -634,6 +646,10 @@ export function mountBucket(root) {
             btn("Keep", "", () => { editMode = "menu"; render(); });
         } else {
             btn("Rename", "", () => { editMode = "rename"; render(); });
+            const me = data && data.me && data.me.person;
+            if (me && (!item.owner || item.owner === me)) {
+                btn(item.private ? "Share with everyone" : "Only me", "", () => void setPrivate(item, !item.private));
+            }
             btn(item.status === "done" ? "Not done yet" : "Done", "", () => {
                 editing = null; editMode = "";
                 const row = bodyEl.querySelector(`.bucket-item[data-id="${item.id}"]`);

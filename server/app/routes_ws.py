@@ -313,7 +313,11 @@ async def audio_endpoint(websocket: WebSocket):
                     await broadcast_to_ui(state, transcription_msg)
                     await websocket.send_json(transcription_msg)
 
+                    if result.get("lesson"):
+                        continue        # someone teaching PAL their voice: not a request
                     if not result.get("is_partial", False) and result.get("speaker") != "ai":
+                        if result.get("voice") is not None or "voice" in result:
+                            conversation._pending_voice = result.get("voice")
                         await conversation.process_text(result["text"])
 
                     if result.get("silence_after", False):

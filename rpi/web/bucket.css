@@ -217,6 +217,7 @@ button.bucket-check { cursor: pointer; }
     background: rgba(var(--accent-rgb), 0.1);
 }
 .bucket-badge.new { border-style: dashed; }
+.bucket-badge.private { border-color: rgba(var(--accent-rgb), .55); color: var(--text); }
 .bucket-when { color: var(--text-dim); padding-left: 0; }
 
 .bucket-more {

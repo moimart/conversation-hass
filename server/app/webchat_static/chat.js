@@ -454,6 +454,7 @@
     const pr = PRIO[item.priority];
     if (pr && item.status !== 'done') line.appendChild(el('span', 'bk-prio ' + pr[1], pr[0]));
     if (item.new && item.status !== 'done') line.appendChild(el('span', 'bk-prio new', 'New'));
+    if (item.private) line.appendChild(el('span', 'bk-prio private', 'Only you'));
     body.appendChild(line);
     if (item.details) body.appendChild(el('div', 'bk-details', item.details));
     const atts = Array.isArray(item.attachments) ? item.attachments.filter((a) => a && a.kind) : [];
@@ -516,6 +517,7 @@
 
   // the header panel: the live list, add / tick off / rename / delete
   let bucketSeq = 0;
+  let bucketMe = null;          // {person, name}: whose browser this is (people)
   function bucketMenu(item, row, body) {
     const more = el('button', 'bk-more', '⋯');
     more.type = 'button';
@@ -528,6 +530,19 @@
       const ren = el('button', 'ghost', 'Rename');
       const del = el('button', 'ghost danger', 'Delete');
       ren.type = del.type = 'button';
+      const me = bucketMe && bucketMe.person;
+      if (me && (!item.owner || item.owner === me)) {
+        const priv = el('button', 'ghost', item.private ? 'Share with everyone' : 'Only me');
+        priv.type = 'button';
+        priv.addEventListener('click', async () => {
+          try {
+            await api('PATCH', 'api/bucket/' + encodeURIComponent(item.id), { private: !item.private });
+            toast(item.private ? 'Shared with everyone' : 'Only you see it now');
+          } catch (e) { toast(e.message, true); }
+          loadBucketPanel();
+        });
+        bar.appendChild(priv);
+      }
       ren.addEventListener('click', () => {
         bar.remove();
         const input = el('input', 'bk-edit');
@@ -579,9 +594,11 @@
       return;
     }
     if (seq !== bucketSeq) return;
+    bucketMe = d.me || null;
     const items = Array.isArray(d.items) ? d.items : [];
     const open = items.filter((i) => i.status === 'open').length;
-    $('bucket-count').textContent = open + ' open · ' + (items.length - open) + ' done';
+    $('bucket-count').textContent = (bucketMe && bucketMe.name ? bucketMe.name + ' · ' : '')
+      + open + ' open · ' + (items.length - open) + ' done';
     const sum = $('bucket-summary');
     sum.textContent = d.summary || '';
     sum.classList.toggle('hidden', !d.summary);

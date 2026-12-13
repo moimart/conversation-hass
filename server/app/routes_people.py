@@ -176,6 +176,8 @@ async def remove_person(pid: str, request: Request):
         state.people.remove(pid)
     except PeopleError as e:
         return _err(400, str(e))
+    if getattr(state, "voices", None) is not None:
+        state.voices.forget(pid)
     await hand_over(state, pid, keep)
     _changed(state)
     return {"ok": True}
@@ -327,3 +329,71 @@ async def end_lend(request: Request):
         state.people.end_lend(pub)
         _changed(state)
     return {"ok": True}
+
+
+# ---- the hub learns a voice (voice_id.py) ------------------------------------------------
+
+def _owner_ctx(request: Request):
+    got = _ctx(request)
+    if isinstance(got, Response):
+        return got
+    state, token, pub, _me = got
+    owner = state.people.owner_of(pub)          # their own device, not a lent one
+    if not owner:
+        return _err(403, "Only from your own device: this one belongs to the household.")
+    if getattr(state, "voices", None) is None:
+        return _err(503, "Voice recognition isn't available.")
+    return state, owner
+
+
+@router.get("/api/people/voice")
+async def voice_status(request: Request):
+    got = _owner_ctx(request)
+    if isinstance(got, Response):
+        return got
+    state, me = got
+    return {**state.voices.status(me), "hub": getattr(state, "audio_websocket", None) is not None}
+
+
+@router.post("/api/people/voice/learn")
+async def voice_learn(request: Request):
+    """Start a voice lesson at the hub: for the next minute or so, what is said
+    there trains this person's voice (and isn't taken as a request)."""
+    from .main import speak_on_hub
+    got = _owner_ctx(request)
+    if isinstance(got, Response):
+        return got
+    state, me = got
+    if getattr(state, "audio_websocket", None) is None:
+        return _err(503, "The hub isn't connected right now.")
+    state.voices.start(me)
+    name = state.people.name(me)
+    await speak_on_hub(state, f"Hi {name}. Talk to me for about half a minute, about anything at all: "
+                              f"your day, a trip, a book. I'm listening.")
+    log.info(f"voice lesson started for {name!r}")
+    return state.voices.status(me)
+
+
+@router.post("/api/people/voice/stop")
+async def voice_stop(request: Request):
+    from .main import speak_on_hub
+    got = _owner_ctx(request)
+    if isinstance(got, Response):
+        return got
+    state, me = got
+    if state.voices.enrolling and state.voices.enrolling["person"] == me:
+        state.voices.stop()
+        ok = state.voices.ready(me)
+        await speak_on_hub(state, "Thanks, I've got it." if ok else
+                           "Thanks. I need a little more to be sure, so we can try again later.")
+    return state.voices.status(me)
+
+
+@router.delete("/api/people/voice")
+async def voice_forget(request: Request):
+    got = _owner_ctx(request)
+    if isinstance(got, Response):
+        return got
+    state, me = got
+    state.voices.forget(me)
+    return state.voices.status(me)

@@ -614,7 +614,8 @@ def card(snap: dict, touched: list[str] | None = None) -> dict:
             order.append(name)
         groups[name].append({"id": i["id"], "title": i["title"], "details": i["details"],
                              "priority": i.get("priority"), "status": i["status"],
-                             "new": bool(i.get("new")),
+                             "new": bool(i.get("new")), "private": bool(i.get("private")),
+                             "owner": i.get("owner", ""),
                              "attachments": [dict(a) for a in i.get("attachments", [])]})
     return {"domain": "bucket", "title": "Bucket list",
             "summary": snap.get("summary", ""), "organized_at": snap.get("organized_at"),
