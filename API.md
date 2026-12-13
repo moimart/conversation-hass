@@ -598,6 +598,8 @@ Item: `{id, text, title, category, details, priority, status, added_by, added_at
 updated_at, merged, new, attachments}`. `text` is the wording as added, never changed. `title` is the
 tidied version, and `merged` holds the wordings of duplicates folded in.
 
+`GET /webchat/bucket` is the web chat page in bucket-only mode (same session cookie; the gateway
+serves it as `<chat path>/bucket` and redirects `/bucket` there).
 The web chat has the same list under its session cookie: `GET/POST /webchat/api/bucket`,
 `PATCH/DELETE /webchat/api/bucket/{id}`, `GET /webchat/api/bucket/media/{name}`,
 `DELETE /webchat/api/bucket/{id}/media/{aid}` (same-origin for writes). A web chat reply that used a

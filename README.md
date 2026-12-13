@@ -210,6 +210,9 @@ A shared list of the things the household wants to do, see, learn or try one day
 - **In the web chat**: answers about the list come with a bucket list card (what just changed is
   highlighted, and you can tick items off on the card), and the **Bucket list** button in the
   header opens the full list.
+- **On its own page**: `https://<gateway>/bucket` (it forwards to `<chat>/bucket`) is just the
+  list (add, tick off, edit, photos and videos), signed in the same way as the web chat. One
+  sign-in covers both.
 - **From MCP clients**: `list_bucket_list`, `add_to_bucket_list`, `update_bucket_item`,
   `remove_from_bucket_list`, `organize_bucket_list`, `show_bucket_list`. Over the remote MCP
   (Claude connectors) the *read* tier can read it and the *control* tier can change it.
