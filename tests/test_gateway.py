@@ -811,6 +811,20 @@ async def test_chat_path_serves_the_bucket_list(client, monkeypatch):
         r = await cl.request(method, path)
         assert r.status == 200 and (await r.json())["path"] == "/webchat" + path[len("/chat"):], path
     assert (await cl.request("POST", "/chat/api/bucket/organize")).status == 404
+    # the bucket list on its own page, signed in like the chat
+    r = await cl.get("/chat/bucket")
+    assert r.status == 200 and (await r.json())["path"] == "/webchat/bucket"
+    for short in ("/bucket", "/bucket/"):
+        r = await cl.get(short, allow_redirects=False)
+        assert r.status == 308 and r.headers["Location"] == "/chat/bucket"
+    assert (await cl.post("/bucket", allow_redirects=False)).status != 308
+
+
+@pytest.mark.asyncio
+async def test_no_bucket_shortcut_without_a_chat_path(client, monkeypatch):
+    cl, _state = client
+    monkeypatch.setattr(gw_mod, "CHAT_PATH", "")
+    assert (await cl.get("/bucket", allow_redirects=False)).status == 404
 
 
 @pytest.mark.asyncio

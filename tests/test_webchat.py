@@ -877,3 +877,11 @@ def test_entity_cards_are_controls_for_shown_entities_only(signed_in, monkeypatc
     assert len(calls) == 1
     c.cookies.clear()
     assert c.post("/webchat/api/entity", json={"entity_id": "light.desk", "action": "toggle"}, headers=H).status_code == 401
+
+
+def test_bucket_page_is_the_chat_page_in_bucket_mode(app):
+    r = app.client.get("/webchat/bucket")
+    assert r.status_code == 200 and 'class="bucket-only"' in r.text and "chat.js" in r.text
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    app.state.runtime_config.set("webchat_enabled", False)
+    assert app.client.get("/webchat/bucket").status_code == 404

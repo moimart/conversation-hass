@@ -28,8 +28,20 @@
   }
 
   // ---- login ---------------------------------------------------------------
+  const BUCKET_ONLY = document.body.classList.contains('bucket-only');
+  let bucketTimer = null;
+  function signedIn() { if (BUCKET_ONLY) showBucketOnly(); else showChat(); }
+  function showBucketOnly() {
+    $('login').classList.add('hidden');
+    $('bucket-panel').classList.remove('hidden');
+    loadBucketPanel();
+    clearInterval(bucketTimer);
+    bucketTimer = setInterval(() => { if (!document.hidden) loadBucketPanel(); }, 30000);
+  }
   function showLogin() {
     polling = false;
+    clearInterval(bucketTimer);
+    if (BUCKET_ONLY) $('bucket-panel').classList.add('hidden');
     $('chat').classList.add('hidden');
     $('login').classList.remove('hidden');
     startLogin();
@@ -60,7 +72,7 @@
     try {
       const r = await fetch('api/login/poll', { credentials: 'same-origin' });
       const d = await r.json();
-      if (d.status === 'allowed') { showChat(); return; }
+      if (d.status === 'allowed') { signedIn(); return; }
       if (d.status === 'denied') {
         $('login-status').className = 'status err';
         $('login-status').textContent = 'The request was denied.';
@@ -1048,7 +1060,14 @@
   $('bucket-add-btn').addEventListener('click', addBucket);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('viewer').classList.contains('hidden')) { closeViewer(); return; }
-    if (e.key === 'Escape' && !$('bucket-panel').classList.contains('hidden') && !e.target.closest?.('.bk-edit')) closeBucket();
+    if (e.key === 'Escape' && !BUCKET_ONLY && !$('bucket-panel').classList.contains('hidden') && !e.target.closest?.('.bk-edit')) closeBucket();
+  });
+  $('bucket-signout').addEventListener('click', async () => {
+    try { await api('POST', 'api/logout'); } catch (_) {}
+    showLogin();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (BUCKET_ONLY && !document.hidden && !$('bucket-panel').classList.contains('hidden')) loadBucketPanel();
   });
   $('signout').addEventListener('click', async () => {
     try { await api('POST', 'api/logout'); } catch (_) {}
@@ -1056,6 +1075,6 @@
   });
 
   fetch('api/me', { credentials: 'same-origin' }).then((r) => r.json()).then((d) => {
-    if (d.signed_in) { $('browser').classList.toggle('hidden', !d.browser); showChat(); } else showLogin();
+    if (d.signed_in) { $('browser').classList.toggle('hidden', !d.browser); signedIn(); } else showLogin();
   }).catch(() => showLogin());
 })();

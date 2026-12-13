@@ -171,6 +171,20 @@ async def page(request: Request):
     return _static("index.html", "text/html; charset=utf-8")
 
 
+@router.get("/webchat/bucket")
+async def bucket_page(request: Request):
+    """The bucket list on its own page: the chat's page in bucket-only mode,
+    so it shares the chat's sign-in (same cookie, same path)."""
+    if not _enabled(_state(request)):
+        return HTMLResponse("<h1>PAL web chat is turned off</h1>", status_code=404,
+                            headers=_SECURITY_HEADERS)
+    with open(os.path.join(_STATIC, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    html = html.replace("<body>", '<body class="bucket-only">', 1) \
+               .replace("<title>PAL</title>", "<title>PAL · Bucket list</title>", 1)
+    return Response(html, media_type="text/html; charset=utf-8", headers=_SECURITY_HEADERS)
+
+
 @router.get("/webchat/chat.js")
 async def script():
     return _static("chat.js", "text/javascript; charset=utf-8")

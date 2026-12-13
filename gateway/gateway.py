@@ -72,6 +72,7 @@ BUCKET_MAX_UPLOAD = 300 * 1024 * 1024     # bucket list photos/videos shared fro
 _CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET",  r"^/$"),
     ("GET",  r"^/(chat\.(js|css)|theme\.css)$"),
+    ("GET",  r"^/bucket$"),
     ("POST", r"^/api/login/start$"),
     ("GET",  r"^/api/login/poll$"),
     ("GET",  r"^/api/me$"),
@@ -400,6 +401,9 @@ class Gateway:
             return web.Response(status=429, text="rate limited")
         if _host(request) in CHAT_HOSTS:
             return await self._handle_chat(request, ip, request.path, "/")
+        if CHAT_PATH and request.path in ("/bucket", "/bucket/") and request.method == "GET":
+            # the bucket list on its own, signed in like the chat (same cookie path)
+            return web.Response(status=308, headers={"Location": CHAT_PATH + "/bucket"})
         if CHAT_PATH and (request.path == CHAT_PATH or request.path.startswith(CHAT_PATH + "/")):
             if request.path == CHAT_PATH:
                 return web.Response(status=308, headers={"Location": CHAT_PATH + "/"})
