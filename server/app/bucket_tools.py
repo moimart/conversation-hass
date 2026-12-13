@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 
 from .bucket_list import card, format_list, spoken_list
+from .people import owner, viewer
 
 log = logging.getLogger("hal.bucket")
 
@@ -19,6 +20,9 @@ def register(tools, state, show_targets) -> None:
         return getattr(state, "bucket", None)
 
     def who() -> str:
+        people = getattr(state, "people", None)
+        if people is not None and owner():
+            return people.name(owner()) or "Someone"
         if getattr(state, "webchat_sink", None) is not None:
             return "Web chat"
         conv = getattr(state, "conversation", None)
@@ -40,7 +44,7 @@ def register(tools, state, show_targets) -> None:
         old = [c for c in sink.extra_cards if c.get("domain") == "bucket"]
         prev = old[0].get("touched", []) if old else []
         sink.extra_cards = [c for c in sink.extra_cards if c.get("domain") != "bucket"]
-        sink.add_card(card(b.snapshot(), prev + ([touched] if touched else [])))
+        sink.add_card(card(b.snapshot(viewer()), prev + ([touched] if touched else [])))
 
     def pick(args: dict):
         """(item, error text) from args.id or args.item (words)."""
@@ -48,7 +52,7 @@ def register(tools, state, show_targets) -> None:
         key = str(args.get("id") or args.get("item") or "").strip()
         if not key:
             return None, "Say which bucket list item."
-        found = b.find(key)
+        found = b.find(key, viewer())
         if not found:
             return None, f"Nothing on the bucket list matches '{key}'."
         if len(found) > 1:
@@ -71,7 +75,8 @@ def register(tools, state, show_targets) -> None:
         sink = getattr(state, "webchat_sink", None)
         media = list(getattr(sink, "user_media", []) or []) if (sink is not None and args.get("attach")) else []
         try:
-            item = await b.add(text, added_by=who(), shared=bool(url or media))
+            item = await b.add(text, added_by=who(), shared=bool(url or media),
+                               owner=owner(), private=bool(args.get("private")))
         except ValueError as e:
             return str(e)
         notes = []
@@ -92,9 +97,10 @@ def register(tools, state, show_targets) -> None:
             notes.append(f"{n_media} photo/video{'s' if n_media != 1 else ''} from the chat")
         item = b.get(item["id"]) or item
         to_chat(item["id"])
-        n = sum(1 for i in b.data["items"] if i["status"] == "open")
+        n = len(b.items("open", viewer()))
         with_ = f" with {' and '.join(notes)}" if notes else ""
-        return (f"Added to the bucket list{with_}: \"{item['title']}\" (id {item['id']}). "
+        mine = " (private: only they will see it)" if item.get("private") else ""
+        return (f"Added to the bucket list{with_}{mine}: \"{item['title']}\" (id {item['id']}). "
                 f"{n} open item{'s' if n != 1 else ''} now; it gets sorted into a category "
                 f"in the morning tidy-up.")
 
@@ -103,7 +109,7 @@ def register(tools, state, show_targets) -> None:
         if b is None:
             return NOT_READY
         to_chat()
-        snap = b.snapshot()
+        snap = b.snapshot(viewer())
         cat = str(args.get("category") or "").strip().lower()
         if cat:
             snap = dict(snap, items=[i for i in snap["items"] if (i["category"] or "").lower() == cat])
@@ -129,14 +135,24 @@ def register(tools, state, show_targets) -> None:
                 fields[k] = args[k]
         if args.get("priority") is not None:
             fields["priority"] = {"soon": 1, "normal": 2, "someday": 3}.get(str(args["priority"]), None)
+        if args.get("private") is not None:
+            fields["private"] = bool(args["private"])
         if not fields:
-            return "Nothing to change: give done, title, category, details or priority."
-        new = await b.update(item["id"], **fields)
+            return "Nothing to change: give done, title, category, details, priority or private."
+        try:
+            new = await b.update(item["id"], person=viewer(), **fields)
+        except PermissionError as e:
+            return str(e)
+        if new is None:
+            return "That item isn't available."
         to_chat(item["id"])
         if fields.get("status") == "done":
             return f"Ticked off: \"{new['title']}\". Well done!"
         if fields.get("status") == "open":
             return f"\"{new['title']}\" is back on the list."
+        if "private" in fields and len(fields) == 1:
+            return (f"\"{new['title']}\" is now private." if new.get("private")
+                    else f"\"{new['title']}\" is now shared with the household.")
         return f"Updated \"{new['title']}\"."
 
     async def remove(args: dict) -> str:
@@ -146,7 +162,7 @@ def register(tools, state, show_targets) -> None:
         item, err = pick(args)
         if item is None:
             return err
-        await b.remove(item["id"])
+        await b.remove(item["id"], person=viewer())
         to_chat()
         return f"Removed \"{item['title']}\" from the bucket list."
 
@@ -182,7 +198,8 @@ def register(tools, state, show_targets) -> None:
         msg = f"Tidied the bucket list: {report['organized']} items sorted"
         if report.get("merged"):
             msg += f", {report['merged']} duplicate{'s' if report['merged'] != 1 else ''} merged"
-        return msg + (f". {b.data['summary']}" if b.data.get("summary") else ".")
+        note = b.summary_for(viewer())
+        return msg + (f". {note}" if note else ".")
 
     ITEM = {"type": "string", "description": "Which item: its id (from list_bucket_list) or a few of its words"}
     tools.register(
@@ -195,6 +212,7 @@ def register(tools, state, show_targets) -> None:
         {"type": "object", "properties": {
             "text": {"type": "string", "description": "The wish, e.g. 'see the northern lights' (may be empty when a link is given)"},
             "url": {"type": "string", "description": "A link to keep with it (a place, recipe, event, video …)"},
+            "private": {"type": "boolean", "description": "Only when the user asks to keep it to themselves ('just for me', 'private', 'secret'); shared with the household otherwise"},
             "attach": {"type": "boolean", "description": "Web chat: attach the photos/videos the user sent with this message"}}},
         add)
     tools.register(
@@ -215,7 +233,8 @@ def register(tools, state, show_targets) -> None:
             "item": ITEM, "id": {"type": "string", "description": "The item id, when known"},
             "done": {"type": "boolean"}, "title": {"type": "string"},
             "category": {"type": "string"}, "details": {"type": "string"},
-            "priority": {"type": "string", "enum": ["soon", "normal", "someday"]}}},
+            "priority": {"type": "string", "enum": ["soon", "normal", "someday"]},
+            "private": {"type": "boolean", "description": "true = only the user sees it; false = share it with the household"}}},
         update)
     tools.register(
         "remove_from_bucket_list",

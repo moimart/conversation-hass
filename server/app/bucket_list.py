@@ -182,6 +182,14 @@ class BucketList:
                     i["added_at"])
         return [dict(i) for i in sorted(self._visible(person), key=key)]
 
+    def item_with_media(self, name: str) -> dict | None:
+        """The item a media file belongs to (to check who may see it)."""
+        for i in self.data["items"]:
+            for a in i.get("attachments", []):
+                if name in (a.get("file"), a.get("thumb"), a.get("image")):
+                    return i
+        return None
+
     # ---- writes -------------------------------------------------------------------
     @property
     def media_dir(self) -> str:

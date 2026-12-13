@@ -70,8 +70,21 @@ async def _body(request: Request) -> dict:
     return b if isinstance(b, dict) else {}
 
 
+def _person(state, request: Request, chat: bool = False) -> str | None:
+    """Whose view this is: the web chat session's person, or the requesting
+    device's (people.py). None = the household."""
+    if chat:
+        from .routes_webchat import _session
+        s = _session(request, state)
+        return getattr(s, "person", None) or None
+    from .people import person_for_request
+    return person_for_request(state, request)
+
+
 def _fields(body: dict) -> dict:
     out = {k: body[k] for k in ("title", "category", "details", "status") if k in body}
+    if isinstance(body.get("private"), bool):
+        out["private"] = body["private"]
     if "priority" in body:
         out["priority"] = body["priority"] if body["priority"] in (1, 2, 3) else None
     return out
@@ -79,11 +92,11 @@ def _fields(body: dict) -> dict:
 
 # ---- shared handlers ------------------------------------------------------------------
 
-async def _list(state):
-    return JSONResponse(state.bucket.snapshot())
+async def _list(state, person):
+    return JSONResponse(state.bucket.snapshot(person))
 
 
-async def _add(state, request: Request, who: str):
+async def _add(state, request: Request, who: str, person):
     from .bucket_media import attach_link
     from .link_preview import Blocked, check_url, find_url
     body = await _body(request)
@@ -101,7 +114,8 @@ async def _add(state, request: Request, who: str):
         except Blocked as e:
             return JSONResponse({"error": f"That link can't be added ({e})."}, status_code=400)
     try:
-        item = await state.bucket.add(text, added_by=who, shared=bool(url or media))
+        item = await state.bucket.add(text, added_by=who, shared=bool(url or media),
+                                      owner=person, private=body.get("private") is True)
         if url:
             await attach_link(state.bucket, item["id"], url)
     except ValueError as e:
@@ -137,9 +151,9 @@ async def _save_body(request: Request, folder: str, cap: int) -> str:
     return path
 
 
-async def _upload(state, request: Request, item_id: str):
+async def _upload(state, request: Request, item_id: str, person):
     from .bucket_media import MAX_UPLOAD, attach_file
-    if not _ID.match(item_id) or state.bucket.get(item_id) is None:
+    if not _ID.match(item_id) or state.bucket.get(item_id, person) is None:
         return Response(status_code=404)
     mime = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if not mime.startswith(("image/", "video/")):
@@ -159,32 +173,37 @@ async def _upload(state, request: Request, item_id: str):
     return JSONResponse({"attachment": att, "item": state.bucket.get(item_id)}, status_code=202)
 
 
-async def _detach(state, item_id: str, att_id: str):
-    if not (_ID.match(item_id) and _AID.match(att_id)):
+async def _detach(state, item_id: str, att_id: str, person):
+    if not (_ID.match(item_id) and _AID.match(att_id)) or state.bucket.get(item_id, person) is None:
         return Response(status_code=404)
     return Response(status_code=204 if await state.bucket.remove_attachment(item_id, att_id) else 404)
 
 
-def _media(state, name: str):
+def _media(state, name: str, person):
+    from .people import visible
     path = state.bucket.media_path(name)
-    if path is None:
+    item = state.bucket.item_with_media(name) if path else None
+    if path is None or (item is not None and not visible(item, person)):
         return Response(status_code=404)
     return FileResponse(path, media_type="video/mp4" if name.endswith(".mp4") else "image/jpeg",
                         headers={"Cache-Control": "private, max-age=604800, immutable",
                                  "X-Content-Type-Options": "nosniff"})
 
 
-async def _patch(state, request: Request, item_id: str):
+async def _patch(state, request: Request, item_id: str, person):
     if not _ID.match(item_id):
         return Response(status_code=404)
-    item = await state.bucket.update(item_id, **_fields(await _body(request)))
+    try:
+        item = await state.bucket.update(item_id, person=person, **_fields(await _body(request)))
+    except PermissionError as e:
+        return JSONResponse({"error": str(e)}, status_code=403)
     return JSONResponse(item) if item else Response(status_code=404)
 
 
-async def _delete(state, item_id: str):
+async def _delete(state, item_id: str, person):
     if not _ID.match(item_id):
         return Response(status_code=404)
-    return Response(status_code=204 if await state.bucket.remove(item_id) else 404)
+    return Response(status_code=204 if await state.bucket.remove(item_id, person=person) else 404)
 
 
 # ---- apps / hub -------------------------------------------------------------------------
@@ -192,37 +211,38 @@ async def _delete(state, item_id: str):
 @router.get("/api/bucket")
 async def get_bucket(request: Request):
     state = _state(request)
-    return _denied(state, request) or await _list(state)
+    return _denied(state, request) or await _list(state, _person(state, request))
 
 
 @router.post("/api/bucket")
 async def post_bucket(request: Request):
     state = _state(request)
-    return _denied(state, request) or await _add(state, request, _who(state, request))
+    return _denied(state, request) or await _add(state, request, _who(state, request),
+                                                 _person(state, request))
 
 
 @router.patch("/api/bucket/{item_id}")
 async def patch_bucket(item_id: str, request: Request):
     state = _state(request)
-    return _denied(state, request) or await _patch(state, request, item_id)
+    return _denied(state, request) or await _patch(state, request, item_id, _person(state, request))
 
 
 @router.delete("/api/bucket/{item_id}")
 async def delete_bucket(item_id: str, request: Request):
     state = _state(request)
-    return _denied(state, request) or await _delete(state, item_id)
+    return _denied(state, request) or await _delete(state, item_id, _person(state, request))
 
 
 @router.post("/api/bucket/{item_id}/media")
 async def upload_bucket_media(item_id: str, request: Request):
     state = _state(request)
-    return _denied(state, request) or await _upload(state, request, item_id)
+    return _denied(state, request) or await _upload(state, request, item_id, _person(state, request))
 
 
 @router.delete("/api/bucket/{item_id}/media/{att_id}")
 async def delete_bucket_media(item_id: str, att_id: str, request: Request):
     state = _state(request)
-    return _denied(state, request) or await _detach(state, item_id, att_id)
+    return _denied(state, request) or await _detach(state, item_id, att_id, _person(state, request))
 
 
 @router.get("/api/bucket/media/{name}")
@@ -238,7 +258,7 @@ async def get_bucket_media(name: str, request: Request):
         return Response(status_code=401)
     if state.bucket is None:
         return Response(status_code=503)
-    return _media(state, name)
+    return _media(state, name, _person(state, request))
 
 
 @router.post("/api/bucket/organize")
@@ -247,10 +267,10 @@ async def organize_bucket(request: Request):
     denied = _denied(state, request)
     if denied:
         return denied
-    return await organize_now(state)
+    return await organize_now(state, _person(state, request))
 
 
-async def organize_now(state):
+async def organize_now(state, person=None):
     from .bucket_list import model_caller
     if not state.bucket_gate.allow():
         return JSONResponse({"error": "It was just tidied. Try again in a minute."}, status_code=429)
@@ -259,7 +279,7 @@ async def organize_now(state):
     except Exception as e:
         log.warning(f"[bucket] organize failed: {e}")
         return JSONResponse({"error": "Couldn't tidy it up right now. Try again later."}, status_code=503)
-    return JSONResponse({"report": report, **state.bucket.snapshot()})
+    return JSONResponse({"report": report, **state.bucket.snapshot(person)})
 
 
 # ---- web chat -----------------------------------------------------------------------------
@@ -279,34 +299,34 @@ def _chat(request: Request, write: bool):
 @router.get("/webchat/api/bucket")
 async def chat_get_bucket(request: Request):
     state, err = _chat(request, False)
-    return err or await _list(state)
+    return err or await _list(state, _person(state, request, True))
 
 
 @router.post("/webchat/api/bucket")
 async def chat_post_bucket(request: Request):
     state, err = _chat(request, True)
-    return err or await _add(state, request, "Web chat")
+    return err or await _add(state, request, "Web chat", _person(state, request, True))
 
 
 @router.patch("/webchat/api/bucket/{item_id}")
 async def chat_patch_bucket(item_id: str, request: Request):
     state, err = _chat(request, True)
-    return err or await _patch(state, request, item_id)
+    return err or await _patch(state, request, item_id, _person(state, request, True))
 
 
 @router.delete("/webchat/api/bucket/{item_id}")
 async def chat_delete_bucket(item_id: str, request: Request):
     state, err = _chat(request, True)
-    return err or await _delete(state, item_id)
+    return err or await _delete(state, item_id, _person(state, request, True))
 
 
 @router.get("/webchat/api/bucket/media/{name}")
 async def chat_bucket_media(name: str, request: Request):
     state, err = _chat(request, False)
-    return err or _media(state, name)
+    return err or _media(state, name, _person(state, request, True))
 
 
 @router.delete("/webchat/api/bucket/{item_id}/media/{att_id}")
 async def chat_delete_bucket_media(item_id: str, att_id: str, request: Request):
     state, err = _chat(request, True)
-    return err or await _detach(state, item_id, att_id)
+    return err or await _detach(state, item_id, att_id, _person(state, request, True))

@@ -790,7 +790,8 @@ def build_local_tools(state) -> LocalToolsClient:
             limit = 20
         query = str(args.get("query") or "").strip() or None
         try:
-            page = await store.fetch_notes(limit=limit, q=query)
+            from .people import viewer
+            page = await store.fetch_notes(limit=limit, q=query, person=viewer())
         except Exception as e:
             return f"Voice notes are unavailable right now ({type(e).__name__})."
         rows = list(reversed(page.get("rows") or []))  # newest first
@@ -828,7 +829,8 @@ def build_local_tools(state) -> LocalToolsClient:
         except (TypeError, ValueError):
             return "I need a numeric note id."
         try:
-            note = await store.get_note(note_id)
+            from .people import viewer
+            note = await store.get_note(note_id, viewer())
         except Exception as e:
             return f"Voice notes are unavailable right now ({type(e).__name__})."
         if note is None:
@@ -857,7 +859,8 @@ def build_local_tools(state) -> LocalToolsClient:
         except (TypeError, ValueError):
             return "I need a numeric note id."
         try:
-            removed = await store.delete_note(note_id)
+            from .people import viewer
+            removed = await store.delete_note(note_id, viewer())
         except Exception as e:
             return f"Voice notes are unavailable right now ({type(e).__name__})."
         return f"Deleted voice note #{note_id}." if removed else f"There is no voice note #{note_id}."
@@ -1178,7 +1181,9 @@ def build_local_tools(state) -> LocalToolsClient:
         query = str(args.get("query") or "").strip().lower()
         images_only = bool(args.get("images_only"))
         try:
-            page = await store.fetch(limit=500 if (kind or query or images_only) else limit)
+            from .people import viewer
+            page = await store.fetch(limit=500 if (kind or query or images_only) else limit,
+                                     person=viewer())
         except Exception as e:
             return f"The activity log is unavailable right now ({type(e).__name__})."
         rows = list(reversed(page.get("rows") or []))          # newest first
@@ -1196,7 +1201,7 @@ def build_local_tools(state) -> LocalToolsClient:
             for r in rows:
                 if r.get("has_image") and shown < 4:
                     try:
-                        got = await store.fetch_image(r["id"])
+                        got = await store.fetch_image(r["id"], viewer())
                     except Exception:
                         got = None
                     if got:

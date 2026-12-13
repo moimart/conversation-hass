@@ -382,8 +382,10 @@ async def get_conversation_log(request: Request):
         before_id = int(before_raw) if before_raw else None
     except ValueError:
         before_id = None
+    from .people import person_for_request
     try:
-        return await clog.fetch(limit=limit, before_id=before_id)
+        return await clog.fetch(limit=limit, before_id=before_id,
+                                person=person_for_request(state, request))
     except Exception as e:
         log.warning(f"conversation log fetch failed: {type(e).__name__}: {e}")
         return Response(
@@ -421,8 +423,9 @@ async def get_conversation_log_image(request: Request):
         row_id = int(request.query_params.get("id", ""))
     except ValueError:
         return Response(status_code=400)
+    from .people import person_for_request
     try:
-        found = await clog.fetch_image(row_id)
+        found = await clog.fetch_image(row_id, person_for_request(state, request))
     except Exception as e:
         log.warning(f"conversation log image fetch failed: {type(e).__name__}: {e}")
         return Response(status_code=503)

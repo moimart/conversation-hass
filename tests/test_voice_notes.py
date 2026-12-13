@@ -223,9 +223,10 @@ def _req(token="full_tok", body=b"", sr="16000", fmt=None, chunk=None, headers=N
 def notes_state(monkeypatch):
     stored = []
 
-    async def add_note(text, origin=None, duration_s=None):
+    async def add_note(text, origin=None, duration_s=None, owner=None, private=False):
         row = {"id": 11, "ts": "2026-11-15T09:00:00+00:00", "text": text,
-               "origin": origin, "duration_s": duration_s}
+               "origin": origin, "duration_s": duration_s, "owner": owner or "",
+               "private": bool(private)}
         stored.append(row)
         return row
 
@@ -436,7 +437,7 @@ async def test_get_notes_passes_paging_and_query(notes_state):
     out = await routes_notes.get_notes(_get_req(limit="50", before_id="9", q="milk"))
     assert out["rows"] == [{"id": 1}]
     notes_state.conversation_log.fetch_notes.assert_awaited_once_with(
-        limit=50, before_id=9, q="milk")
+        limit=50, before_id=9, q="milk", person=None)
 
 
 @pytest.mark.asyncio
@@ -524,7 +525,7 @@ async def test_local_notes_tools(local_tools):
     tools, store, pushed = local_tools
     assert {"show_notes", "hide_notes", "list_notes", "get_note", "delete_note"} <= set(tools.tool_names)
     out = await tools.call_tool("list_notes", {"limit": 5, "query": "x"})
-    store.fetch_notes.assert_awaited_once_with(limit=5, q="x")
+    store.fetch_notes.assert_awaited_once_with(limit=5, q="x", person=None)
     assert out.index("#2") < out.index("#1")        # newest first
     assert "unknown device" in out
     assert "#2" in await tools.call_tool("get_note", {"id": 2})
@@ -566,3 +567,53 @@ def test_audio_streamer_forwards_notes_messages():
     # the hub page (same-origin :8080) reaches the notes API through the proxy
     assert 'add_get("/api/notes", self._proxy_to_ai_server)' in src
     assert "add_delete(r\"/api/notes/{note_id:\\d+}\", self._proxy_to_ai_server)" in src
+
+
+# ---- people: whose note it is ---------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_a_persons_note_is_private_and_reaches_only_their_devices(notes_state, monkeypatch, tmp_path):
+    from server.app import people as pp
+    store = pp.People(str(tmp_path / "people.json"))
+    mama = store.add("Mama")
+    notes_state.people = store
+    notes_state.pairing.public_id = lambda t: {"full_tok": "0123456789abcdef"}.get(t, "ffffffffffffffff")
+    notes_state.pairing.tokens = lambda: ["full_tok", "other_tok"]
+    store.assign("0123456789abcdef", mama)
+    sent = []
+
+    async def send_to_device(state, tok, msg):
+        sent.append((tok, msg["type"]))
+        return True
+    notes_state.main.send_to_device = send_to_device
+    body = np.full(32000, 0.1, dtype=np.float32).tobytes()
+    resp = await routes_notes.post_satellite_note(_req("full_tok", body))
+    assert _status(resp) == 200
+    row = notes_state.stored[-1]
+    assert row["owner"] == mama and row["private"] is True
+    assert sent == [("full_tok", "note_added")]                # only Mama's phone
+    notes_state.main.broadcast_force_action.assert_not_awaited()
+    notes_state.main._push_to_rpi.assert_not_awaited()         # never the hub
+
+
+@pytest.mark.asyncio
+async def test_only_a_persons_device_can_change_who_sees_a_note(notes_state, tmp_path):
+    from server.app import people as pp
+    store = pp.People(str(tmp_path / "people.json"))
+    papa = store.add("Papa", admin=True)
+    notes_state.people = store
+    notes_state.pairing.public_id = lambda t: "0123456789abcdef"
+    store.assign("0123456789abcdef", papa)
+    notes_state.conversation_log.set_note_private = AsyncMock(return_value={"id": 3, "private": True})
+
+    def req(token, body):
+        r = _get_req(token)
+        async def js():
+            return body
+        r.json = js
+        return r
+    assert _status(await routes_notes.patch_note(3, req(None, {"private": True}))) == 403
+    out = await routes_notes.patch_note(3, req("full_tok", {"private": True}))
+    assert out == {"id": 3, "private": True}
+    notes_state.conversation_log.set_note_private.assert_awaited_once_with(3, papa, True)
+    assert _status(await routes_notes.patch_note(3, req("full_tok", {"private": "yes"}))) == 400

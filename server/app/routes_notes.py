@@ -149,9 +149,19 @@ async def _read_body(request: Request, cap: int) -> bytes:
 async def broadcast_note_added(state, note: dict) -> None:
     """New note → every display surface: web mirrors + satellites
     (broadcast_force_action) AND the hub RPi (audio_websocket; the
-    audio_streamer forward-allowlists `note_added`)."""
-    from .main import _push_to_rpi, broadcast_force_action
+    audio_streamer forward-allowlists `note_added`). A private note only
+    reaches its owner's own devices."""
     msg = {"type": "note_added", "note": note}
+    if note.get("private"):
+        from .main import send_to_device
+        from .people import tokens_of
+        for tok in tokens_of(state, note.get("owner") or ""):
+            try:
+                await send_to_device(state, tok, msg)
+            except Exception:
+                log.debug("[notes] note_added to owner failed", exc_info=True)
+        return
+    from .main import _push_to_rpi, broadcast_force_action
     try:
         await broadcast_force_action(state, msg)
     except Exception:
@@ -223,7 +233,11 @@ async def post_satellite_note(request: Request):
     origin = state.pairing.device_name(token)
     duration_s = round(duration_s, 2)
     store = _notes_store(state)
-    note = await store.add_note(text, origin=origin, duration_s=duration_s) if store else None
+    # A person's note is theirs alone; a household device's note is shared.
+    from .people import caller_for_token
+    owner = caller_for_token(state, token).person
+    note = await store.add_note(text, origin=origin, duration_s=duration_s,
+                                owner=owner, private=bool(owner)) if store else None
     log.info(f"[notes] {duration_s:.1f}s note from {origin or '?'}: "
              f"{len(text)} chars, stored={note is not None}")
     if note is None:
@@ -267,8 +281,10 @@ async def get_notes(request: Request):
     except ValueError:
         before_id = None
     q = request.query_params.get("q") or None
+    from .people import person_for_request
     try:
-        return await store.fetch_notes(limit=limit, before_id=before_id, q=q)
+        return await store.fetch_notes(limit=limit, before_id=before_id, q=q,
+                                       person=person_for_request(state, request))
     except Exception as e:
         log.warning(f"notes fetch failed: {type(e).__name__}: {e}")
         return JSONResponse({"error": "notes_unavailable", "rows": []}, status_code=503)
@@ -294,12 +310,46 @@ async def delete_note(note_id: int, request: Request):
     store = _notes_store(state)
     if store is None:
         return Response(status_code=404)
+    from .people import person_for_request
     try:
-        removed = await store.delete_note(note_id)
+        removed = await store.delete_note(note_id, person_for_request(state, request))
     except Exception as e:
         log.warning(f"note delete failed: {type(e).__name__}: {e}")
         return Response(status_code=503)
     return Response(status_code=204 if removed else 404)
+
+
+@router.patch("/api/notes/{note_id}")
+async def patch_note(note_id: int, request: Request):
+    """{"private": true|false} — who sees a note. Only from a person's own
+    device: their note, or a household note (which then becomes theirs)."""
+    from .main import _get_state
+    from .people import person_for_request
+    from .routes_http import _scope_forbids
+    state = _get_state(request.app)
+    if _scope_forbids(state, request, "notes"):
+        return Response(status_code=403)
+    person = person_for_request(state, request)
+    if not person:
+        return JSONResponse({"error": "Only a device that belongs to someone can do that."},
+                            status_code=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid JSON"}, status_code=400)
+    if not isinstance(body, dict) or not isinstance(body.get("private"), bool):
+        return JSONResponse({"error": "private (true|false) is needed"}, status_code=400)
+    store = _notes_store(state)
+    if store is None:
+        return Response(status_code=404)
+    try:
+        note = await store.set_note_private(note_id, person, body["private"])
+    except Exception as e:
+        log.warning(f"note update failed: {type(e).__name__}: {e}")
+        return Response(status_code=503)
+    if note is None:
+        return Response(status_code=404)
+    return note
 
 
 # --- shared by the local tools / MCP ------------------------------------------------

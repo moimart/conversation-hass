@@ -150,18 +150,18 @@ def build_mcp_server(state: "AppState", *, allow: set[str] | None = None,
         return await _call("list_bucket_list", {"category": category, "include_done": include_done})
 
     @mcp.tool(name="add_to_bucket_list", description="Add a wish to the bucket list, in the user's words (the morning tidy-up categorizes it). url: a link to keep with it (PAL fetches its title and preview); text may then be empty.")
-    async def add_to_bucket_list(text: str = "", url: str = "") -> str:
-        return await _call("add_to_bucket_list", {"text": text, "url": url})
+    async def add_to_bucket_list(text: str = "", url: str = "", private: bool = False) -> str:
+        return await _call("add_to_bucket_list", {"text": text, "url": url, "private": private})
 
     @mcp.tool(name="update_bucket_item", description=(
         "Change a bucket list item by id or a few of its words: done=true ticks it off "
         "(false puts it back), or set title / category / details / priority (soon|normal|someday)."))
     async def update_bucket_item(item: str, done: bool | None = None, title: str | None = None,
                                  category: str | None = None, details: str | None = None,
-                                 priority: str | None = None) -> str:
+                                 priority: str | None = None, private: bool | None = None) -> str:
         return await _call("update_bucket_item", {"item": item, "done": done, "title": title,
                                                   "category": category, "details": details,
-                                                  "priority": priority})
+                                                  "priority": priority, "private": private})
 
     @mcp.tool(name="remove_from_bucket_list", description="Delete a bucket list item (id or words). Only when explicitly asked; to finish one use update_bucket_item done=true.")
     async def remove_from_bucket_list(item: str) -> str:

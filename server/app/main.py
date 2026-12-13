@@ -118,6 +118,7 @@ class AppState:
     current_orb: str = "default"
     webchat: object | None = None       # webchat.WebChat
     bucket: object | None = None        # bucket_list.BucketList
+    people: object | None = None        # people.People (who is who, whose devices)
     bucket_gate: object | None = None   # bucket_list.OrganizeGate ("organize now")
     webchat_sink: object | None = None  # webchat.MediaSink while a web turn runs
     # Ollama ⇄ vLLM switch (vllm_backend.LLMBackendManager → pal-llm-control).
@@ -644,6 +645,11 @@ async def lifespan(app: FastAPI):
 
     # The bucket list (runtime/bucket_list.json): every change refreshes open
     # views; each morning the local model tidies it up (bucket_list.run_daily).
+    from . import people as _people
+    state.people = _people.People()
+    if state.pairing is not None:
+        state.people.forget_devices(state.pairing.public_id(t) for t in state.pairing.tokens())
+
     from . import bucket_list as _bucket
     state.bucket = _bucket.BucketList()
     state.bucket_gate = _bucket.OrganizeGate()
@@ -663,17 +669,22 @@ async def lifespan(app: FastAPI):
     asyncio.create_task(state.conversation_log.connect())
 
     async def _conversation_event_logger(kind: str, text: str, origin_token: str | None = None,
-                                         source: str | None = None, meta: dict | None = None):
+                                         source: str | None = None, meta: dict | None = None,
+                                         person=_people.current):
         """Injected into ConversationManager + the announcement sites. Resolves
         a satellite origin TOKEN to its non-secret device_name at write time —
-        the raw token must never reach the log."""
+        the raw token must never reach the log. A person's turn (the current
+        caller, or `person` passed explicitly) is filed as theirs, private."""
+        if person is _people.current:
+            person = _people.owner() if kind in ("user", "assistant") else None
         origin = source
         if origin is None and origin_token and str(origin_token).startswith("phone:"):
             from .phone import phone_label
             origin = phone_label(origin_token)
         if origin is None and origin_token and state.pairing is not None:
             origin = state.pairing.device_name(origin_token)
-        await state.conversation_log.log(kind, text, origin=origin, meta=meta)
+        await state.conversation_log.log(kind, text, origin=origin, meta=meta,
+                                         owner=person, private=bool(person))
 
     state.conversation_event_logger = _conversation_event_logger
     state.theme_day = cfg.get("theme_day", "birch")
@@ -785,13 +796,15 @@ async def lifespan(app: FastAPI):
     # path, so its call log sees every engine).
     state.conversation.tool_call_probe = state.local_tools.called_since
     if state.bucket is not None:
-        state.conversation.prompt_extras.append(state.bucket.prompt_line)
+        state.conversation.prompt_extras.append(
+            lambda: state.bucket.prompt_line(person=_people.viewer()))
     # Live device directory for the call-intent hint (the LLM maps the spoken
     # name against the REAL paired devices each turn).
     from .intercom import directory as _intercom_directory
     state.conversation.intercom_directory = lambda: _intercom_directory(state)
     # Per-device voice for satellite-origin turns.
     state.conversation.voice_resolver = lambda tok: device_voice(state, tok)
+    state.conversation.caller_resolver = lambda tok, cloud: _people.caller_for_token(state, tok, cloud=cloud)
     # PAL Round: its first turns of a conversation go to the cloud model.
     from .round_cloud import cloud_for_turn as _round_cloud
     state.conversation.turn_cloud_resolver = lambda tok: _round_cloud(state, tok)
