@@ -75,6 +75,7 @@ _CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("GET",  r"^/bucket$"),
     ("POST", r"^/api/login/start$"),
     ("GET",  r"^/api/login/poll$"),
+    ("GET",  r"^/api/login/link$"),
     ("GET",  r"^/api/me$"),
     ("GET",  r"^/api/orb$"),
     ("GET",  r"^/orb/(idle|listening|processing|speaking)$"),
@@ -218,6 +219,7 @@ _ALLOWLIST = [
     # Web chat: a paired app approves a browser's QR sign-in; the settings
     # page lists / ends browser sessions (`webchat` / `agent` scope server-side).
     ("GET",    r"^/api/webchat/request$",               True,  False),
+    ("POST",   r"^/api/webchat/app-link$",              True,  False),
     ("POST",   r"^/api/webchat/request$",               True,  False),
     ("GET",    r"^/api/webchat/admin$",                 True,  False),
     ("POST",   r"^/api/webchat/admin/(decide|signout)$", True, False),

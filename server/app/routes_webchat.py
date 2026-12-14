@@ -17,6 +17,9 @@ maps / → /webchat/):
 
 Paired app (Bearer, not watch tokens):
 
+    POST /api/webchat/app-link           → {code, chat_url}  open the chat signed in as this device
+    GET  /webchat/api/login/link?code=…  (the browser) trades the code for a session, → the chat
+
     GET  /api/webchat/request?id=…       what a scanned QR asks for
     POST /api/webchat/request            {id, allow}
 
@@ -276,6 +279,26 @@ async def login_poll(request: Request):
     resp = _json({"status": status})
     if status != "pending":
         _clear_cookie(resp, request, wc.REQUEST_COOKIE)
+    if token:
+        _set_cookie(resp, request, wc.COOKIE, token, wc.SESSION_TTL_S)
+    return resp
+
+
+@router.get("/webchat/api/login/link")
+async def login_link(request: Request):
+    """A one-time code from the paired app (POST /api/webchat/app-link) → a
+    session cookie, then the chat page. A bad or used code lands on the page
+    signed out (it shows the QR sign-in)."""
+    from fastapi.responses import RedirectResponse
+    state = _state(request)
+    if not _enabled(state):
+        return _err(404, "web chat is off")
+    token = state.webchat.redeem_link(request.query_params.get("code"), _ip(request),
+                                      request.headers.get("user-agent", ""))
+    path = _cookie_path(request)
+    resp = RedirectResponse(path.rstrip("/") + "/", status_code=303)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Referrer-Policy"] = "no-referrer"
     if token:
         _set_cookie(resp, request, wc.COOKIE, token, wc.SESSION_TTL_S)
     return resp
@@ -601,6 +624,27 @@ async def app_decide(request: Request):
     state.webchat.decide(r, bool(body.get("allow")), who, person)
     name = state.people.name(person) if (person and getattr(state, "people", None)) else ""
     return _json({"ok": True, "allowed": bool(body.get("allow")), "as": name})
+
+
+@router.post("/api/webchat/app-link")
+async def app_link(request: Request):
+    """The app's chat button: a one-time code (60 s) for its in-app browser. The
+    session belongs to this device's person, like a QR sign-in it approved."""
+    state, who = _caller(request, "webchat")
+    if who is None:
+        return state
+    token = getattr(request.state, "pal_token", None)
+    if not token:
+        return _err(401, "unauthorized")
+    if not _enabled(state):
+        return _err(404, "The web chat is turned off. Turn it on in PAL's settings page.")
+    from .people import caller_for_token
+    person = caller_for_token(state, token).person or ""
+    pub = getattr(state.pairing, "public_id", lambda t: None)(token)
+    code = state.webchat.app_link(pub or who, who, person)
+    if code is None:
+        return _err(429, "Too many tries. Wait a few minutes.")
+    return _json({"code": code, "chat_url": os.environ.get("PAL_WEBCHAT_URL", "").strip()})
 
 
 # ---- the settings page --------------------------------------------------------------------

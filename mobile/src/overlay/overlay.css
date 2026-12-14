@@ -363,6 +363,8 @@ body.show-mirror .hal-input-bar { display: none; }   /* mirror owns the screen *
 .hal-rec.busy { opacity: 0.55; pointer-events: none; }
 /* While typing, the bar needs the room — hide the idle record button. */
 .hal-input-bar:not(.collapsed):not(.recording-note) .hal-rec { display: none; }
+.hal-input-bar:not(.collapsed) .hal-chat,
+.hal-input-bar.recording-note .hal-chat { display: none; }
 
 /* Elapsed-time pill next to the record button. */
 .hal-rec-time {

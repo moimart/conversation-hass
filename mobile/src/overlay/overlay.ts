@@ -18,6 +18,7 @@ import {
   NOTE_MAX_SECONDS, isRecordingNote, noteElapsedSeconds, startNoteRecording, stopNoteAndUpload,
 } from "./voice-note";
 import { mountMirror, hasFrontCamera } from "./mirror";
+import { openChat } from "./chat";
 import { hasHomeAssistant, markDevice, openHomeAssistant } from "./apps";
 import {
   PalLink, isBleLinkSupported, gatewayHostFor, requestRoundPairingMode, bleStatusText,
@@ -70,8 +71,21 @@ export function mountOverlay(cfg: HalConfig): void {
   recTime.className = "hal-rec-time";
   recTime.hidden = true;
 
+  // PAL's web chat (threads, photos, cards) in an in-app browser sheet.
+  const chatBtn = document.createElement("button");
+  chatBtn.className = "hal-btn hal-chat";
+  chatBtn.setAttribute("aria-label", "Chat");
+  chatBtn.innerHTML = chatIcon();
+  chatBtn.addEventListener("click", async () => {
+    void haptic();
+    chatBtn.disabled = true;
+    const err = await openChat(cfg);
+    chatBtn.disabled = false;
+    if (err) showToast(err);
+  });
+
   bar.classList.add("collapsed");
-  bar.append(mic, rec, recTime, kbd, input, send);
+  bar.append(mic, rec, recTime, kbd, chatBtn, input, send);
   root.appendChild(bar);
 
   function setTyping(on: boolean) {
@@ -999,6 +1013,10 @@ function micIcon(): string {
 
 function keyboardIcon(): string {
   return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12.5h.01M10 12.5h.01M14 12.5h.01M18 12.5h.01M7 16h10"/></svg>`;
+}
+
+function chatIcon(): string {
+  return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11h7M8.5 14h4.5"/></svg>`;
 }
 
 function closeIcon(): string {

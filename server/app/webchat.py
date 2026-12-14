@@ -56,6 +56,9 @@ QR_PREFIX = "PALCHAT1:"                 # older QR codes (only PAL's own scanner
 QR_LINK = "palapp://signin?id="          # QR codes now: a phone's camera opens PAL on the request
 REQUEST_TTL_S = 120
 SESSION_TTL_S = 24 * 3600
+LINK_TTL_S = 60                    # the app's one-time "open the chat" code
+LINKS_PER_DEVICE = 10              # … at most this many per device …
+LINK_WINDOW_S = 10 * 60            # … in this window
 COOKIE = "pal_chat"
 REQUEST_COOKIE = "pal_chat_req"
 STARTS_PER_IP, START_WINDOW_S = 20, 10 * 60
@@ -178,6 +181,8 @@ class WebChat:
         self.sessions: dict[str, Session] = {}
         self.requests: dict[str, LoginRequest] = {}     # by rid_hash, memory only
         self._starts: dict[str, deque] = {}
+        self.links: dict[str, dict] = {}                 # sha3(code) → {expires, by, person}, memory only
+        self._link_times: dict[str, deque] = {}
         self.turn_lock = asyncio.Lock()
         self.notify = None          # async (kind, text) → push to the phones
         self._threads: dict[str, Thread] = {}
@@ -225,6 +230,9 @@ class WebChat:
         for h, r in list(self.requests.items()):
             if now >= r.expires:
                 del self.requests[h]
+        for h, link in list(self.links.items()):
+            if now >= link["expires"]:
+                del self.links[h]
         # Media dirs left behind by sessions that no longer exist.
         try:
             live = {s.id for s in self.sessions.values()}
@@ -306,6 +314,39 @@ class WebChat:
             return False
         self.decide(r, allow, by)
         return True
+
+    # ---- the paired app opens the chat ----
+    def app_link(self, device: str, by: str, person: str = "") -> str | None:
+        """A paired app asks to open the chat: a one-time code (60 s) that a browser
+        trades for a session of that device's person. None when asked too often."""
+        now = self.clock()
+        self._purge()
+        q = self._link_times.setdefault(device, deque())
+        while q and now - q[0] > LINK_WINDOW_S:
+            q.popleft()
+        if len(q) >= LINKS_PER_DEVICE:
+            return None
+        q.append(now)
+        code = secret()
+        self.links[digest(code)] = {"expires": now + LINK_TTL_S, "by": by[:60], "person": person or ""}
+        return code
+
+    def redeem_link(self, code: str | None, ip: str, agent: str) -> str | None:
+        """The browser's side: a session token, once; None for an unknown/used/old code."""
+        if not code or len(code) > 200:
+            return None
+        self._purge()
+        link = self.links.pop(digest(code), None)
+        if link is None:
+            return None
+        now = self.clock()
+        token = secret()
+        s = Session(hash=digest(token), created=now, expires=now + SESSION_TTL_S, ip=ip[:64],
+                    agent=(agent or "")[:300], approved_by=link["by"], person=link["person"])
+        self.sessions[s.hash] = s
+        self._save()
+        log.info(f"[webchat] browser {s.id} ({describe_agent(s.agent)}, {s.ip}) opened from the app on {link['by']}")
+        return token
 
     # ---- sessions ----
     def session_for(self, token: str | None) -> Session | None:

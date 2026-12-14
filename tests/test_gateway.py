@@ -667,7 +667,7 @@ async def test_chat_host_serves_only_the_chat(client, monkeypatch):
     r = await cl.get("/", headers=chat)
     assert r.status == 200 and (await r.json())["path"] == "/webchat/"
     for method, path in (("GET", "/chat.js"), ("POST", "/api/login/start"), ("GET", "/api/login/poll"),
-                         ("GET", "/api/thread"), ("POST", "/api/send"), ("POST", "/api/entity"),
+                         ("GET", "/api/login/link"), ("GET", "/api/thread"), ("POST", "/api/send"), ("POST", "/api/entity"),
                          ("GET", "/media/out-0123456789ab.jpg"), ("GET", "/media/in-0123456789ab-f2.jpg")):
         r = await cl.request(method, path, headers=chat)
         assert r.status == 200, path
@@ -706,6 +706,8 @@ async def test_webchat_app_routes_token_gated(client):
     assert (await cl.get("/api/webchat/request?id=x")).status == 401
     assert (await cl.get("/api/webchat/request?id=x", headers=_auth())).status == 200
     assert (await cl.post("/api/webchat/request", headers=_auth())).status == 200
+    assert (await cl.post("/api/webchat/app-link")).status == 401
+    assert (await cl.post("/api/webchat/app-link", headers=_auth())).status == 200
     assert (await cl.get("/api/webchat/admin", headers=_auth())).status == 200
     assert (await cl.post("/api/webchat/admin/signout", headers=_auth())).status == 200
     assert (await cl.post("/api/webchat/admin/decide")).status == 401

@@ -888,3 +888,42 @@ def test_bucket_page_is_the_chat_page_in_bucket_mode(app):
     assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
     app.state.runtime_config.set("webchat_enabled", False)
     assert app.client.get("/webchat/bucket").status_code == 404
+
+
+# ---- the app's chat button: a one-time link ---------------------------------------------------
+
+def test_app_link_signs_a_browser_in_once(app, monkeypatch):
+    monkeypatch.setenv("PAL_WEBCHAT_URL", "https://pal.example.com/chat/")
+    c = app.client
+    assert c.post("/api/webchat/app-link").status_code == 401                         # needs the app's token
+    assert c.post("/api/webchat/app-link", headers={"Authorization": "Bearer watch"}).status_code == 403
+    r = c.post("/api/webchat/app-link", headers={"Authorization": "Bearer full"})
+    assert r.status_code == 200 and r.json()["chat_url"] == "https://pal.example.com/chat/"
+    code = r.json()["code"]
+    assert len(code) >= 43
+    r = c.get("/webchat/api/login/link", params={"code": code}, follow_redirects=False,
+              headers={"X-Forwarded-Prefix": "/chat"})
+    assert r.status_code == 303 and r.headers["location"] == "/chat/"
+    assert "pal_chat=" in r.headers["set-cookie"] and "Path=/chat" in r.headers["set-cookie"]
+    assert r.headers["referrer-policy"] == "no-referrer"
+    s = next(iter(app.state.webchat.sessions.values()))
+    assert s.approved_by == "Pixel"
+    # the same code again: signed out, just the page
+    c.cookies.clear()
+    r = c.get("/webchat/api/login/link", params={"code": code}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/webchat/" and "set-cookie" not in r.headers
+    assert len(app.state.webchat.sessions) == 1
+
+
+def test_app_link_expires_is_limited_and_off_with_the_chat(app):
+    clock = Clock()
+    store = wc.WebChat(str(app.dir / "x"), clock=clock)
+    code = store.app_link("dev", "Pixel")
+    clock.t += wc.LINK_TTL_S + 1
+    assert store.redeem_link(code, "1.2.3.4", "ua") is None
+    assert all(store.app_link("dev", "Pixel") for _ in range(wc.LINKS_PER_DEVICE - 1))
+    assert store.app_link("dev", "Pixel") is None
+    assert store.app_link("other", "Fold")                                             # per device
+    assert store.redeem_link("x" * 300, "1.2.3.4", "ua") is None
+    app.state.runtime_config.set("webchat_enabled", False)
+    assert app.client.post("/api/webchat/app-link", headers={"Authorization": "Bearer full"}).status_code == 404
