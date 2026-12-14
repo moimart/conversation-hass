@@ -807,6 +807,16 @@ A browser chat with PAL (`webchat.py`, `routes_webchat.py`, page in
   cookie once. Requests live 2 min in memory; sessions 24 h, stored as
   SHA3-256 hashes in `runtime/webchat.json` (0600). Seeing a QR approves only
   the browser that showed it.
+- **The apps' chat button** (`mobile/src/overlay/chat.ts`): the app is already a
+  paired device, so it skips the QR. `POST /api/webchat/app-link` (Bearer, `webchat`
+  scope) returns a one-time 256-bit code (60 s, single use, memory only; 10 per device
+  per 10 min) and the public chat address. The app opens
+  `<chat>/api/login/link?code=…` in an in-app browser (`@capacitor/browser`:
+  SFSafariViewController / Custom Tabs). That route trades the code for a session of
+  the device's person and 303s to the chat page (no-store, no-referrer), so the code
+  never stays in the address bar. At home `<chat>` is the server's `/webchat`;
+  through the gateway it's `PAL_WEBCHAT_URL`. A used or stale code lands on the page
+  signed out.
 - **Turns**: each browser has its own thread (`runtime/webchat/<id>/`). A turn
   builds PAL's persona + time + memories + a web-chat note, the thread's last
   20 messages (older media become a short note) and this message with its
