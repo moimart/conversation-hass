@@ -439,6 +439,31 @@ connection_type = per_call_config
 exten => 725,1,Dial(WebSocket/pal/c(slin16)f(json)v(caller=${URIENCODE(${CALLERID(num)})}),60)
 ```
 
+**Putting calls through.** PAL keeps a **house phonebook** that it learns as you
+talk: "the kitchen phone is 102", or, on a call, "I'm on the bedroom phone". On a
+call, "put me through to the kitchen" (or "call 103") makes PAL say so and hang
+up its side. The dialplan then asks PAL where the call should go and rings that
+phone. If nobody answers, the caller comes back to PAL. Only the house's own
+extensions for now. For this, use the longer extension instead (the `g` option
+keeps the call alive when PAL hangs up; adjust the `REGEX` to your extensions;
+add `&key=<PAL_PHONE_KEY>` to the CURL data if you set one):
+
+```ini
+exten => 725,1,Set(PAL_HOPS=0)
+ same => n,Set(PAL_BACK=)
+ same => n(pal),Dial(WebSocket/pal/c(slin16)f(json)v(caller=${URIENCODE(${CALLERID(num)})},call=${UNIQUEID}${PAL_BACK}),60,g)
+ same => n,Set(FWD=${CURL(http://<ai-server>:8765/api/phone/forward,call=${UNIQUEID})})
+ same => n,GotoIf($[${REGEX("^10[1-3]$" ${FWD})}]?fwd)
+ same => n,Hangup()
+ same => n(fwd),Dial(PJSIP/${FWD},30,r)
+ same => n,GotoIf($["${DIALSTATUS}" = "ANSWER"]?done)
+ same => n,Set(PAL_HOPS=$[${PAL_HOPS} + 1])
+ same => n,GotoIf($[${PAL_HOPS} >= 3]?done)
+ same => n,Set(PAL_BACK=,missed=${FWD})
+ same => n,Goto(pal)
+ same => n(done),Hangup()
+```
+
 The first four can also be changed live on the settings page (below); the
 variables only seed them the first time.
 
