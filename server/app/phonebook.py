@@ -205,25 +205,25 @@ class Phonebook:
 
     # ---- prompt ---------------------------------------------------------------
     def prompt_line(self, origin: str | None = None) -> str:
-        """The standing note for every turn; on a phone call it also says which
-        phone is calling (so PAL can learn it when the caller says so)."""
+        """The standing note, on a phone call only (the phonebook is a phone
+        thing): the house's phones, and which one is calling."""
         from .phone import PHONE_PREFIX, active_call, is_phone_origin
+        if not (is_phone_origin(origin) and active_call(origin) is not None):
+            return ""
         entries = self.all()
-        parts = []
+        parts = ["This is a phone call."]
         if entries:
             listing = ", ".join(
                 f"{e['name']} {e['number']}" + (f" (also {', '.join(e['aliases'])})" if e.get("aliases") else "")
                 for e in entries)
             parts.append(f"House phonebook (phone extensions): {listing}.")
-        if is_phone_origin(origin) and active_call(origin) is not None:
-            ext = origin[len(PHONE_PREFIX):]
-            known = self.name_for(ext)
-            if known:
-                parts.append(f"This is a phone call from extension {ext} ({known}). "
-                             "To put the caller through to another phone use `forward_call`.")
-            else:
-                parts.append(f"This is a phone call from extension {ext}, which isn't in the "
-                             "phonebook yet: if the caller says which phone this is, save it "
-                             "with `phonebook_save`. To put the caller through to another "
-                             "phone use `forward_call`.")
+        ext = origin[len(PHONE_PREFIX):]
+        known = self.name_for(ext)
+        if known:
+            parts.append(f"The caller is on extension {ext} ({known}).")
+        else:
+            parts.append(f"The caller is on extension {ext}, which isn't in the phonebook "
+                         "yet: if they say which phone this is, save it with `phonebook_save` "
+                         "(this_phone=true).")
+        parts.append("To put the caller through to another phone use `forward_call`.")
         return " ".join(parts)

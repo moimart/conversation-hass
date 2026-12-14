@@ -33,6 +33,15 @@ def register(tools, state) -> None:
         return "Hub"
 
     NOT_READY = "The phonebook isn't available right now."
+    PHONE_ONLY = ("The phonebook is only used on phone calls to PAL: call PAL from a "
+                  "house phone to teach it or to be put through.")
+
+    def on_call() -> bool:
+        """The phonebook is for phone calls only (not the hub, apps or web chat)."""
+        from .phone import active_call, is_phone_origin
+        o = origin()
+        return (getattr(state, "webchat_sink", None) is None and is_phone_origin(o)
+                and active_call(o) is not None)
 
     def describe(e: dict) -> str:
         s = f"{e['name']}: {e['number']}"
@@ -46,13 +55,12 @@ def register(tools, state) -> None:
         b = book()
         if b is None:
             return NOT_READY
-        from .phone import PHONE_PREFIX, is_phone_origin
+        if not on_call():
+            return PHONE_ONLY
+        from .phone import PHONE_PREFIX
         number = args.get("number")
         if not str(number or "").strip() and args.get("this_phone"):
-            o = origin()
-            if not is_phone_origin(o):
-                return "This isn't a phone call: say the phone's extension."
-            number = o[len(PHONE_PREFIX):]
+            number = origin()[len(PHONE_PREFIX):]
         aliases = args.get("aliases")
         if isinstance(aliases, str):
             aliases = [aliases]
@@ -72,6 +80,8 @@ def register(tools, state) -> None:
         b = book()
         if b is None:
             return NOT_READY
+        if not on_call():
+            return PHONE_ONLY
         q = str(args.get("query") or "").strip()
         entries = b.find(q) if q else b.all()
         if not entries:
@@ -83,6 +93,8 @@ def register(tools, state) -> None:
         b = book()
         if b is None:
             return NOT_READY
+        if not on_call():
+            return PHONE_ONLY
         try:
             e = b.remove(str(args.get("name") or ""))
         except PhonebookError as err:
@@ -92,7 +104,7 @@ def register(tools, state) -> None:
     async def forward(args: dict) -> str:
         from .phone import PHONE_PREFIX, active_call, is_phone_origin, request_forward
         o = origin()
-        if not is_phone_origin(o):
+        if getattr(state, "webchat_sink", None) is not None or not is_phone_origin(o):
             return ("Putting a call through only works during a phone call to PAL. "
                     "From here, use an intercom call instead.")
         call = active_call(o)
@@ -129,7 +141,7 @@ def register(tools, state) -> None:
 
     tools.register(
         "phonebook_save",
-        "Save a phone of the house in the phonebook, or correct one: a name and its extension "
+        "Phone calls to PAL only. Save a phone of the house in the phonebook, or correct one: a name and its extension "
         "(the house's own phones only). Use whenever someone tells you which phone has which "
         "number ('the kitchen phone is 102', 'call 103 the office'), or, on a phone call, says "
         "which phone they're calling from ('I'm on the bedroom phone': this_phone=true). Saving "
@@ -144,14 +156,14 @@ def register(tools, state) -> None:
         save)
     tools.register(
         "phonebook_lookup",
-        "Read the house phonebook (the phones in the house and their extensions). Leave query "
+        "Phone calls to PAL only. Read the house phonebook (the phones in the house and their extensions). Leave query "
         "empty for all of it; to put a call through use forward_call.",
         {"type": "object", "properties": {
             "query": {"type": "string", "description": "A name or a number"}}},
         lookup)
     tools.register(
         "phonebook_remove",
-        "Delete a phone from the house phonebook (only when asked to).",
+        "Phone calls to PAL only. Delete a phone from the house phonebook (only when asked to).",
         {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
         remove)
     tools.register(

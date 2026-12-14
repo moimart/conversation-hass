@@ -70,20 +70,20 @@ def test_garbage_is_refused(tmp_path):
         b.save("the phone", "102")          # no name left
 
 
-def test_prompt_line(tmp_path, monkeypatch):
+def test_prompt_line_only_on_a_phone_call(tmp_path, monkeypatch):
     b = Phonebook(tmp_path / "pb.json")
-    assert b.prompt_line(None) == ""
     b.save("Kitchen", "102")
-    assert "Kitchen 102" in b.prompt_line(None)
+    assert b.prompt_line(None) == ""                      # hub, apps, web chat: nothing
+    assert b.prompt_line("hub") == ""
     call = SimpleNamespace(origin="phone:101", closed=False)
     monkeypatch.setattr(phone, "_active", {"phone:101": call})
     line = b.prompt_line("phone:101")
-    assert "extension 101" in line and "phonebook_save" in line
+    assert "Kitchen 102" in line and "extension 101" in line and "phonebook_save" in line
     b.save("Living room", "101")
     assert "(Living room)" in b.prompt_line("phone:101")
-    # A finished call (stale origin) adds nothing about a call.
+    # A finished call (stale origin) adds nothing.
     monkeypatch.setattr(phone, "_active", {})
-    assert "phone call" not in b.prompt_line("phone:101")
+    assert b.prompt_line("phone:101") == ""
 
 
 # ---- tools --------------------------------------------------------------------------
@@ -121,6 +121,7 @@ def clean_calls(monkeypatch):
 
 def test_tools_learn_this_phone_during_a_call(tmp_path):
     state, fns = make_state(tmp_path, origin="phone:101")
+    phone.register_call(fake_call())
     out = run(fns["phonebook_save"]({"name": "Living room", "this_phone": True}))
     assert "101" in out
     assert state.phonebook.name_for("101") == "Living room"
@@ -128,10 +129,21 @@ def test_tools_learn_this_phone_during_a_call(tmp_path):
     assert state.phonebook.all()[0]["added_by"] == "Phone 101"
 
 
-def test_this_phone_outside_a_call_asks_for_the_number(tmp_path):
-    state, fns = make_state(tmp_path, origin=None)
-    assert "extension" in run(fns["phonebook_save"]({"name": "Kitchen", "this_phone": True}))
+@pytest.mark.parametrize("origin", [None, "hub", "phone:101"])   # phone:101 = call over
+def test_the_phonebook_is_for_phone_calls_only(tmp_path, origin):
+    state, fns = make_state(tmp_path, origin=origin)
+    assert "only used on phone calls" in run(fns["phonebook_save"]({"name": "Kitchen", "number": "102"}))
+    assert "only used on phone calls" in run(fns["phonebook_lookup"]({}))
+    assert "only used on phone calls" in run(fns["phonebook_remove"]({"name": "Kitchen"}))
     assert state.phonebook.all() == []
+
+
+def test_not_from_the_web_chat_even_during_a_call(tmp_path):
+    state, fns = make_state(tmp_path, origin="phone:101")
+    phone.register_call(fake_call())
+    state.webchat_sink = object()
+    assert "only used on phone calls" in run(fns["phonebook_lookup"]({}))
+    assert "only works during a phone call" in run(fns["forward_call"]({"to": "102"}))
 
 
 def fake_call(origin="phone:101", call_id="1700000000.42"):
