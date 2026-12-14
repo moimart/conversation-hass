@@ -142,7 +142,9 @@ body.intercom-in-call .hal-gear { display: none; }
    top-right corner. Gear on top, then log, notes, bucket list, mirror, HA. */
 body.device-duo .hal-gear {
     top: calc(50% + (var(--duo-i, 0) - 3) * 46px);
-    right: calc(env(safe-area-inset-right, 0px) + 6px);
+    /* Not env(safe-area-inset-right): on the Duo that inset is the status pill's
+       width, but the pill only takes the top corner and the column sits below it. */
+    right: 6px;
     background: rgba(0, 0, 0, 0.28);
 }
 body.device-duo .hal-log { --duo-i: 1; }
@@ -153,7 +155,7 @@ body.device-duo .hal-ha { --duo-i: 5; }
 /* keep the column usable while a list panel is open */
 body.device-duo.show-conversation-log .clog-overlay,
 body.device-duo.show-notes .notes-overlay,
-body.device-duo.show-bucket .bucket-overlay { right: calc(env(safe-area-inset-right, 0px) + 54px) !important; }
+body.device-duo.show-bucket .bucket-overlay { right: 54px !important; }
 
 body.show-mirror .hal-input-bar { display: none; }   /* mirror owns the screen */
 .mirror-video {
