@@ -799,10 +799,11 @@ caller audio ─► Endpointer (Silero VAD, 32 ms windows; 0.7 s of silence, or
   thread.
 - A new utterance that arrives while PAL is still answering is ignored.
 - **Phonebook and putting calls through** (`phonebook.py`, `phonebook_tools.py`):
-  `runtime/phonebook.json` maps names to the house's extensions (outside numbers
+  `runtime/phonebook.json` maps names to the house's extensions, used only on phone calls (outside numbers
   are refused until there's a line out). The agent fills it in through
-  `phonebook_save`. Every turn's standing note lists it, and on a call the note also
-  names the calling extension so PAL can learn it. `forward_call` (steered on phone
+  `phonebook_save`. A call's standing note lists it and names the calling extension so
+  PAL can learn it. Outside a live call (hub, apps, web chat) the note is empty and
+  the tools refuse. `forward_call` (steered on phone
   turns by `_phone_call_hint`, which replaces the intercom hint) records the target
   for the call id that the dialplan passed in `v(call=${UNIQUEID})` (memory only,
   60 s). PAL then hangs up its leg after the reply. Dial's `g` option keeps the
