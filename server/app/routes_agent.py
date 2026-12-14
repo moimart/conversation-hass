@@ -288,10 +288,10 @@ async def get_settings(request: Request):
         return state
     if state.runtime_config is None:
         return _err(503, "settings are not available yet")
-    from .calendar_ha import list_calendars
+    from .calendar_ha import writable_calendars
     out = _settings_payload(state)
     try:
-        out["calendars"] = await list_calendars()
+        out["calendars"] = await writable_calendars()
     except Exception:
         out["calendars"] = []
     return out

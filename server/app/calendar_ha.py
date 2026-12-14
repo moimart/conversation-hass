@@ -434,3 +434,36 @@ async def create_event(entity_id: str, summary: str, start, end, *, all_day: boo
         log.warning(f"HA create_event on {entity_id}: {r.status_code} {r.text[:200]}")
         return "that calendar doesn't take new events" if r.status_code in (400, 500) else f"Home Assistant said {r.status_code}"
     return None
+
+
+_CREATE_EVENT = 1               # CalendarEntityFeature.CREATE_EVENT
+_writable_cache: tuple[float, list[dict]] | None = None
+
+
+async def writable_calendars(*, force_refresh: bool = False) -> list[dict]:
+    """The calendars that take new events: [{entity_id, name}] (60 s cache).
+    Subscribed / read-only ones (public holidays, an ICS feed) are left out."""
+    global _writable_cache
+    now = time.monotonic()
+    if not force_refresh and _writable_cache and (now - _writable_cache[0]) < _LIST_TTL_S:
+        return list(_writable_cache[1])
+    creds = _ha_creds()
+    if not creds:
+        return []
+    url, token = creds
+    try:
+        async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
+            r = await client.get(f"{url}/api/states", headers={"Authorization": f"Bearer {token}"})
+            r.raise_for_status()
+            states = r.json() or []
+    except Exception as e:
+        log.warning(f"HA states fetch failed: {e}")
+        return []
+    out = []
+    for s in states:
+        eid = str(s.get("entity_id") or "")
+        attrs = s.get("attributes") or {}
+        if eid.startswith("calendar.") and int(attrs.get("supported_features") or 0) & _CREATE_EVENT:
+            out.append({"entity_id": eid, "name": str(attrs.get("friendly_name") or eid.split(".", 1)[-1])})
+    _writable_cache = (now, out)
+    return list(out)

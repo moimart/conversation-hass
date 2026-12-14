@@ -122,9 +122,9 @@ async def list_people(request: Request):
 
 
 async def _calendars() -> list[dict]:
-    from .calendar_ha import list_calendars
+    from .calendar_ha import writable_calendars
     try:
-        return await list_calendars()
+        return await writable_calendars()
     except Exception:
         return []
 
@@ -166,7 +166,7 @@ async def edit_person(pid: str, request: Request):
                             calendar=str(b.get("calendar") or "") if "calendar" in b else None)
     except PeopleError as e:
         return _err(400, str(e))
-    if b.get("calendar") and getattr(state, "bucket", None) is not None:
+    if "calendar" in b and getattr(state, "bucket", None) is not None:
         import asyncio
         from .bucket_calendar import sync_all
         asyncio.create_task(sync_all(state, state.bucket))

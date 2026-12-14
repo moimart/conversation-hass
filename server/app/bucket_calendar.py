@@ -3,21 +3,26 @@
 When the local model looks at a picture (bucket_media.look_at) it also says
 whether the picture shows one specific dated event: an appointment card, a
 ticket, an invitation, a booking. If it does, PAL adds that event to a
-calendar on its own:
+calendar on its own. Which one is a setting, "" = automatic (the default):
 
-  * a shared item → the household calendar (settings page, `bucket_calendar`);
-  * a private item → only its owner's own calendar (Household card); a private
-    item whose owner has no calendar is never put in the household one.
+  * a shared item → settings page `bucket_calendar`. Automatic: the local
+    model picks, among the calendars that take new events, the one the event
+    belongs in (a family/household calendar for an appointment, a birthdays
+    calendar for a birthday invitation, …), or none.
+  * a private item → its owner's `calendar` (Household card). Automatic:
+    only a calendar named after that person; nobody else's, never a shared
+    one. No such calendar = not added.
+  * "off" = never; a calendar id = always that one.
 
-No calendar chosen = nothing happens (that's the default). Only future dates
-are added, at most two years ahead. Each picture adds one event at most: the
-outcome is kept on the attachment (`calendar`), and an event already in that
-calendar at the same time with a similar name isn't added again. A failure
-(e.g. a read-only calendar) is kept too, and retried only once the target
-calendar changes.
+Only future dates are added, at most two years ahead. Each picture adds one
+event at most: the outcome is kept on the attachment (`calendar`), and an
+event already in that calendar at the same time with a similar name isn't
+added again. A failure or "no calendar fits" is kept too, and looked at again
+only once that setting changes.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import date, datetime, timedelta
@@ -70,14 +75,77 @@ def when(ev: dict, today: date) -> tuple | None:
     return start, end, False
 
 
-def target_calendar(state, item: dict) -> str:
-    """The calendar this item's dates go to ("" = none)."""
+OFF = "off"
+
+
+def setting_for(state, item: dict) -> str:
+    """The configured choice for this item: "" (automatic), "off" or a calendar id."""
     if item.get("private"):
         ppl = getattr(state, "people", None)
         p = ppl.get(item.get("owner")) if ppl is not None else None
-        return (p or {}).get("calendar", "") or ""
+        return str((p or {}).get("calendar", "") or "")
     cfg = getattr(state, "runtime_config", None)
     return str(cfg.get("bucket_calendar", "") or "") if cfg is not None else ""
+
+
+def own_calendar(person_name: str, calendars: list[dict]) -> str:
+    """The one calendar named after this person ("" when none or several)."""
+    me = _words(person_name)
+    if not me:
+        return ""
+    hits = [c["entity_id"] for c in calendars
+            if me <= _words(c["name"]) | _words(c["entity_id"].split(".", 1)[-1].replace("_", " "))]
+    return hits[0] if len(hits) == 1 else ""
+
+
+CHOOSER_PROMPT = """You file a household's events into their calendars. Given one event
+(found on a picture someone added to the household's shared list), the household's
+members and the calendars that take new events, pick where it belongs. Return ONLY
+{"calendar": "<one of the ids>" or null, "why": "a few words"}.
+
+- A general appointment or plan for the household → the shared family/household calendar.
+- A topical calendar when the event clearly is that topic (a birthday invitation → a
+  birthdays calendar; a school event → that child's school calendar).
+- Someone's personal calendar only when the event clearly is theirs (their name is on it).
+- Never a calendar that's for something else (e.g. waste collection for a dentist visit).
+- null when nothing fits."""
+
+
+async def ask_model(state, messages: list[dict]) -> str:
+    from .bucket_list import model_caller
+    return await model_caller(state)(messages)
+
+
+async def choose_calendar(state, item: dict, ev: dict) -> tuple[str, str]:
+    """(calendar id or "", why) for this item's event."""
+    from . import calendar_ha
+    setting = setting_for(state, item)
+    if setting == OFF:
+        return "", "turned off"
+    if setting:
+        return setting, "chosen in settings"
+    cals = await calendar_ha.writable_calendars()
+    if not cals:
+        return "", "no calendar takes new events"
+    if item.get("private"):
+        ppl = getattr(state, "people", None)
+        name = ppl.name(item.get("owner")) if ppl is not None else ""
+        eid = own_calendar(name, cals)
+        return (eid, f"{name}'s own calendar") if eid else ("", f"no calendar of {name}'s")
+    ppl = getattr(state, "people", None)
+    members = [p["name"] for p in ppl.summary()] if ppl is not None else []
+    from .bucket_list import parse_plan_object
+    raw = await ask_model(state, [
+        {"role": "system", "content": CHOOSER_PROMPT},
+        {"role": "user", "content": json.dumps({
+            "event": ev, "list_item": item.get("title", ""), "household": members,
+            "calendars": [{"id": c["entity_id"], "name": c["name"]} for c in cals]}, ensure_ascii=False)}])
+    d = parse_plan_object(raw) or {}
+    eid = str(d.get("calendar") or "")
+    why = _clip(d.get("why"), 120)
+    if eid not in {c["entity_id"] for c in cals}:
+        return "", why or "no calendar fits"
+    return eid, why
 
 
 def _words(s: str) -> set[str]:
@@ -111,17 +179,24 @@ async def sync_attachment(state, bucket, item_id: str, att_id: str, *, today: da
     ev = clean_event((att.get("seen") or {}).get("event"))
     if ev is None:
         return ""
-    entity = target_calendar(state, item)
+    setting = setting_for(state, item)
     done = att.get("calendar") or {}
-    if not entity or (done and (done.get("status") != "failed" or done.get("entity") == entity)):
+    if done and (done.get("status") in ("added", "exists") or done.get("setting") == setting):
         return ""
     span = when(ev, today or date.today())
     if span is None:
         return ""
     start, end, all_day = span
+    entity, why = await choose_calendar(state, item, ev)
+    if not entity:
+        await bucket.update_attachment(item_id, att_id, quiet=True,
+                                       calendar={"status": "none", "setting": setting, "why": why})
+        log.info(f"[bucket] calendar: none for {ev['title']} ({why})")
+        return "none"
     names = {c["entity_id"]: c["name"] for c in await calendar_ha.list_calendars()}
     record = {"entity": entity, "name": names.get(entity, entity.split(".", 1)[-1]),
-              "title": ev["title"], "start": start.isoformat(), "all_day": all_day}
+              "title": ev["title"], "start": start.isoformat(), "all_day": all_day,
+              "setting": setting, "why": why}
     if await _exists(entity, ev["title"], start, all_day):
         record["status"] = "exists"
     else:

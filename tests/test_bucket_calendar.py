@@ -43,10 +43,20 @@ class FakeHA:
 
         async def cals(**_):
             return [{"entity_id": "calendar.family", "name": "Family"},
-                    {"entity_id": "calendar.papa", "name": "Papa"}]
+                    {"entity_id": "calendar.papa", "name": "Papa"},
+                    {"entity_id": "calendar.moises_martinez", "name": "Moises martinez"},
+                    {"entity_id": "calendar.garbage", "name": "Garbage"}]
+        self.asked = []
+
+        async def ask(state, messages):
+            self.asked.append(json.loads(messages[1]["content"]))
+            return self.answer
+        self.answer = '{"calendar": "calendar.family", "why": "a household appointment"}'
         monkeypatch.setattr(calendar_ha, "create_event", create_event)
         monkeypatch.setattr(calendar_ha, "fetch_calendar_events", fetch)
         monkeypatch.setattr(calendar_ha, "list_calendars", cals)
+        monkeypatch.setattr(calendar_ha, "writable_calendars", cals)
+        monkeypatch.setattr(bc, "ask_model", ask)
         monkeypatch.setattr(bc, "date", SimpleNamespace(today=lambda: TODAY, fromisoformat=date.fromisoformat))
         return self
 
@@ -108,21 +118,78 @@ async def test_a_dated_picture_lands_in_the_household_calendar(setup, tmp_path, 
 async def test_private_items_only_go_to_the_owners_calendar(setup, tmp_path, monkeypatch):
     state, store, papa = setup
     ha = FakeHA().install(monkeypatch)
+    state.people.update(papa, calendar="off")
     item_id, att_id = await _share_picture(store, tmp_path, owner=papa, private=True)
-    assert ha.created == []                         # Papa has no calendar: never the family one
-    state.people.update(papa, calendar="calendar.papa")
+    assert ha.created == []                         # Papa said no: never the family one either
+    state.people.update(papa, calendar="calendar.moises_martinez")
     assert await bc.sync_all(state, store) == 1
-    assert ha.created[0]["entity"] == "calendar.papa"
+    assert ha.created[0]["entity"] == "calendar.moises_martinez"
 
 
 @pytest.mark.asyncio
-async def test_no_calendar_chosen_means_nothing_happens(setup, tmp_path, monkeypatch):
+async def test_off_means_nothing_is_added(setup, tmp_path, monkeypatch):
+    state, store, _ = setup
+    state.runtime_config["bucket_calendar"] = "off"
+    ha = FakeHA().install(monkeypatch)
+    item_id, _ = await _share_picture(store, tmp_path)
+    assert ha.created == [] and ha.asked == []
+    assert store.get(item_id)["attachments"][0]["calendar"]["status"] == "none"
+    assert store.get(item_id)["attachments"][0]["seen"]["event"]["date"] == "2027-04-27"
+    state.runtime_config["bucket_calendar"] = ""            # switched to automatic later → goes in
+    assert await bc.sync_all(state, store) == 1
+
+
+@pytest.mark.asyncio
+async def test_automatic_lets_the_model_pick_among_writable_calendars(setup, tmp_path, monkeypatch):
     state, store, _ = setup
     state.runtime_config["bucket_calendar"] = ""
     ha = FakeHA().install(monkeypatch)
     item_id, _ = await _share_picture(store, tmp_path)
-    assert ha.created == [] and "calendar" not in store.get(item_id)["attachments"][0]
-    assert store.get(item_id)["attachments"][0]["seen"]["event"]["date"] == "2027-04-27"
+    assert ha.created[0]["entity"] == "calendar.family"
+    asked = ha.asked[0]
+    assert asked["event"]["title"].startswith("Zahnarzt") and asked["household"] == ["Papa"]
+    assert {c["id"] for c in asked["calendars"]} >= {"calendar.family", "calendar.garbage"}
+    rec = store.get(item_id)["attachments"][0]["calendar"]
+    assert rec["status"] == "added" and rec["why"] == "a household appointment" and rec["setting"] == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ['{"calendar": null, "why": "nothing fits"}',
+                                    '{"calendar": "calendar.made_up"}', "no idea"])
+async def test_automatic_adds_nothing_when_the_model_finds_no_fit(setup, tmp_path, monkeypatch, answer):
+    state, store, _ = setup
+    state.runtime_config["bucket_calendar"] = ""
+    ha = FakeHA().install(monkeypatch)
+    ha.answer = answer
+    item_id, _ = await _share_picture(store, tmp_path)
+    assert ha.created == [] and store.get(item_id)["attachments"][0]["calendar"]["status"] == "none"
+    await bc.sync_all(state, store)                          # not asked again until the setting changes
+    assert len(ha.asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_automatic_private_items_only_go_to_a_calendar_with_the_owners_name(setup, tmp_path, monkeypatch):
+    state, store, papa = setup
+    ha = FakeHA().install(monkeypatch)
+    item_id, _ = await _share_picture(store, tmp_path, owner=papa, private=True)
+    assert ha.created[0]["entity"] == "calendar.papa" and ha.asked == []   # never the model, never Family
+    mama = state.people.add("Moises")
+    item2, _ = await _share_picture(store, tmp_path, owner=mama, private=True)
+    assert ha.created[1]["entity"] == "calendar.moises_martinez"
+    abuela = state.people.add("Abuela")
+    item3, _ = await _share_picture(store, tmp_path, owner=abuela, private=True)
+    assert len(ha.created) == 2
+    assert store.get(item3)["attachments"][0]["calendar"]["status"] == "none"
+
+
+def test_own_calendar():
+    cals = [{"entity_id": "calendar.family", "name": "Family"},
+            {"entity_id": "calendar.ernesto_s_stundenplan", "name": "Ernesto's stundenplan"},
+            {"entity_id": "calendar.anna_work", "name": "Anna work"},
+            {"entity_id": "calendar.anna", "name": "Anna"}]
+    assert bc.own_calendar("Ernesto", cals) == "calendar.ernesto_s_stundenplan"
+    assert bc.own_calendar("Anna", cals) == ""              # two of hers: don't guess
+    assert bc.own_calendar("Papa", cals) == ""
 
 
 @pytest.mark.asyncio
@@ -143,7 +210,7 @@ async def test_a_failure_is_kept_and_retried_only_on_another_calendar(setup, tmp
     await bc.sync_all(state, store)
     assert len(ha.created) == 1
     ha.error = None
-    state.runtime_config["bucket_calendar"] = "calendar.papa"
+    state.runtime_config["bucket_calendar"] = "calendar.moises_martinez"
     await bc.sync_all(state, store)
     assert len(ha.created) == 2 and store.get(item_id)["attachments"][0]["calendar"]["status"] == "added"
 
@@ -171,6 +238,7 @@ def test_settings_and_people_accept_only_calendars(tmp_path):
     from server.app.people import PeopleError
     assert st.validate("bucket_calendar", "calendar.family") == "calendar.family"
     assert st.validate("bucket_calendar", "") == ""
+    assert st.validate("bucket_calendar", "off") == "off"
     with pytest.raises(st.SettingError):
         st.validate("bucket_calendar", "light.kitchen")
     ppl = People(str(tmp_path / "p.json"))

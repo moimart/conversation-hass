@@ -505,7 +505,8 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
 
   function calendarSelect(cals, v, attr) {
     const known = cals.some(c => c.entity_id === v);
-    const opts = [{ entity_id: '', name: 'None' }].concat(!v || known ? [] : [{ entity_id: v, name: v }], cals);
+    const opts = [{ entity_id: '', name: 'Automatic' }, { entity_id: 'off', name: 'Don\u2019t add' }]
+      .concat(!v || v === 'off' || known ? [] : [{ entity_id: v, name: v }], cals);
     return `<select ${attr}>${opts.map(c =>
       `<option value="${esc(c.entity_id)}" ${c.entity_id === (v || '') ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
   }

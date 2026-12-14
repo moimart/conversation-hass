@@ -207,7 +207,7 @@ def test_each_person_picks_their_own_calendar(env, monkeypatch):
 
     async def cals(**_):
         return [{"entity_id": "calendar.mama", "name": "Mama"}]
-    monkeypatch.setattr(calendar_ha, "list_calendars", cals)
+    monkeypatch.setattr(calendar_ha, "writable_calendars", cals)
     c = env.c
     setup_household(env)
     env.people.assign(FakePairing.public_id("mama_tok"), pid_of(env, "Mama"))
@@ -219,6 +219,8 @@ def test_each_person_picks_their_own_calendar(env, monkeypatch):
     assert c.patch(f"/api/people/{mama}", json={"calendar": "calendar.mama", "admin": True},
                    headers=H("mama_tok")).status_code == 403
     assert c.patch(f"/api/people/{mama}", json={"calendar": "light.x"}, headers=H("mama_tok")).status_code == 400
+    assert c.patch(f"/api/people/{mama}", json={"calendar": "off"}, headers=H("mama_tok")).status_code == 200
+    assert c.patch(f"/api/people/{mama}", json={"calendar": "calendar.mama"}, headers=H("mama_tok")).status_code == 200
     # an admin can set anyone's
     assert c.patch(f"/api/people/{ernesto}", json={"calendar": "calendar.mama"}, headers=H("papa_tok")).status_code == 200
     assert env.people.get(mama)["calendar"] == "calendar.mama" == env.people.get(ernesto)["calendar"]

@@ -513,14 +513,21 @@ pictures seen by an older prompt are looked at again.
 **Dates from pictures → calendar** (`bucket_calendar.py`). The same look also returns
 `event` when a picture clearly shows one dated event (an appointment card, a ticket, an
 invitation, a booking), with a year inferred from today when none is printed. PAL then adds
-it through Home Assistant's `calendar.create_event`. Shared items go to the settings page's
-`bucket_calendar`, and private items only to their owner's `calendar` (Household card; an
-admin or that person sets it). No calendar chosen means nothing is added, which is the
-default. Only dates from today up to two years ahead are added: timed events last an hour
+it through Home Assistant's `calendar.create_event`. Where it goes is a setting, and an
+empty value means automatic (the default). For shared items the setting is the settings
+page's `bucket_calendar`. On automatic, the local model picks among the calendars that take
+new events (`supported_features` has CREATE_EVENT, so subscribed and holiday feeds are left
+out), or picks none. It is given the event, the household's names and the calendar names,
+and its answer must be one of those ids. For private items the setting is the owner's
+`calendar` (Household card; an admin or that person sets it). On automatic, a private item
+only goes to the single writable calendar whose name contains that person's name. That is
+decided in code, never by the model, so a private event can't land in a shared or someone
+else's calendar. `off` means never, and a calendar id means always that one. Only dates from today up to two years ahead are added: timed events last an hour
 unless an end time is printed, and the rest are all-day. The outcome stays on the attachment
 as `calendar` {entity, name, title, start, all_day, status added|exists|failed}. An event the
-calendar already has (same time, similar name) is marked `exists`. A failure, such as a
-read-only calendar, is retried only when the target calendar changes. Choosing a calendar
+calendar already has (same time, similar name) is marked `exists`. A failure, or "none fits"
+(status `none`), records the setting it was decided under and is reconsidered only when
+that setting changes. Choosing a calendar
 runs `sync_all`, so dates already seen go in at once, and the morning tidy-up runs it too.
 The list views show an "In <calendar> · date" badge, and the agent and the organizer see it
 in the attachment line. A merge moves the

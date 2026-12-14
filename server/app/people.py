@@ -158,7 +158,7 @@ class People:
             p["admin"] = bool(admin)
         if calendar is not None:
             calendar = str(calendar).strip()
-            if calendar and not re.match(r"^calendar\.[a-z0-9_]{1,100}$", calendar):
+            if calendar and calendar != "off" and not re.match(r"^calendar\.[a-z0-9_]{1,100}$", calendar):
                 raise PeopleError("That isn't a calendar.")
             p["calendar"] = calendar
         self.save()
