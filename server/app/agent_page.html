@@ -503,6 +503,13 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     }
   }
 
+  function calendarSelect(cals, v, attr) {
+    const known = cals.some(c => c.entity_id === v);
+    const opts = [{ entity_id: '', name: 'None' }].concat(!v || known ? [] : [{ entity_id: v, name: v }], cals);
+    return `<select ${attr}>${opts.map(c =>
+      `<option value="${esc(c.entity_id)}" ${c.entity_id === (v || '') ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+  }
+
   function control(s, v) {
     if (s.kind === 'bool')
       return `<label class="toggle"><input type="checkbox" data-key="${s.key}" ${v ? 'checked' : ''}><span></span></label>`;
@@ -517,6 +524,7 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
       return `<select data-key="${s.key}"><option value="" ${!v ? 'selected' : ''}>Same as the hub</option>${themes.map(t =>
         `<option value="${esc(t.name)}" ${t.name === v ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>`;
     }
+    if (s.kind === 'calendar') return calendarSelect(settings.calendars || [], v, `data-key="${s.key}"`);
     if (s.kind === 'voice') {
       const voices = settings.voices || [];
       const opts = [''].concat(voices.includes(v) || !v ? voices : [v].concat(voices));
@@ -747,11 +755,14 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
         <label style="margin:0;display:flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font-size:13px">
           <input type="checkbox" style="width:auto" data-hh-admin="${esc(p.id)}" ${p.admin ? 'checked' : ''}> admin</label>
         <span class="unit">${p.devices} device${p.devices === 1 ? '' : 's'}</span>
+        ${hh.calendars && hh.calendars.length ? `<span class="unit">calendar</span>${calendarSelect(hh.calendars, p.calendar, `data-hh-cal="${esc(p.id)}"`)}` : ''}
         <button class="icon-btn" data-hh-invite="${esc(p.id)}">Pair a device</button>
         <button class="icon-btn danger" data-hh-remove="${esc(p.id)}">Remove</button>
       </div>` : `
       <div class="hh-person"><div class="srv-main"><div class="srv-name">${esc(p.name)}${p.admin ? '<span class="chip">admin</span>' : ''}</div>
-        <div class="srv-url">${p.devices} device${p.devices === 1 ? '' : 's'}</div></div></div>`).join('')
+        <div class="srv-url">${p.devices} device${p.devices === 1 ? '' : 's'}</div></div>
+        ${p.id === me.person && !me.lend_until && hh.calendars && hh.calendars.length
+          ? `<span class="unit">my calendar</span>${calendarSelect(hh.calendars, p.calendar, `data-hh-cal="${esc(p.id)}"`)}` : ''}</div>`).join('')
       : '<div class="empty">Nobody yet — everything is shared.</div>';
     $('hh-add').classList.toggle('hidden', !hh.can_manage);
     const admins = hh.people.filter(p => p.admin).map(p => p.name);
@@ -844,6 +855,9 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
         toast('Saved');
       } else if (ds.hhName) {
         await api('PATCH', '/api/people/' + encodeURIComponent(ds.hhName), { name: ev.target.value });
+        toast('Saved');
+      } else if (ds.hhCal !== undefined) {
+        await api('PATCH', '/api/people/' + encodeURIComponent(ds.hhCal), { calendar: ev.target.value });
         toast('Saved');
       } else return;
     } catch (e) { toast(e.message, true); }

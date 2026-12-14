@@ -14,7 +14,7 @@ or on the home network). Who may do what:
 Routes (all behind the settings page's own check, routes_agent._authorize):
   GET    /api/people
   POST   /api/people                     {name, admin?}
-  PATCH  /api/people/{pid}               {name?, admin?}
+  PATCH  /api/people/{pid}               {name?, admin?, calendar?}  (calendar: also the person themselves)
   DELETE /api/people/{pid}               {items: "delete" | "household"}
   POST   /api/people/devices/{public_id} {person: pid | null}
   POST   /api/people/invite              {person}  → pairing code (shown on the hub)
@@ -100,6 +100,7 @@ async def list_people(request: Request):
                "paired": bool(pub), "owner": ppl.owner_of(pub) or "", "person": me or "",
                "admin": ppl.is_admin(me), "lend_until": (ppl.data["lends"].get(pub) or {}).get("until") if pub else None},
         "private_local": _private_local(state),
+        "calendars": await _calendars(),
     }
     claims = []
     for cid, c in ppl.claims().items():
@@ -118,6 +119,14 @@ async def list_people(request: Request):
                            "this": d["public_id"] == pub}
                           for d in state.pairing.list_devices()]
     return out
+
+
+async def _calendars() -> list[dict]:
+    from .calendar_ha import list_calendars
+    try:
+        return await list_calendars()
+    except Exception:
+        return []
 
 
 def _private_local(state) -> bool:
@@ -147,14 +156,20 @@ async def edit_person(pid: str, request: Request):
     if isinstance(got, Response):
         return got
     state, _token, _pub, me = got
-    if not _can_manage(state, me):
-        return _err(403, "Only an admin can change people.")
     b = await _body(request)
+    only_calendar = set(b) == {"calendar"}
+    if not _can_manage(state, me) and not (only_calendar and me and me == pid):
+        return _err(403, "Only an admin can change people.")
     try:
         state.people.update(pid, name=b.get("name") if "name" in b else None,
-                            admin=bool(b["admin"]) if "admin" in b else None)
+                            admin=bool(b["admin"]) if "admin" in b else None,
+                            calendar=str(b.get("calendar") or "") if "calendar" in b else None)
     except PeopleError as e:
         return _err(400, str(e))
+    if b.get("calendar") and getattr(state, "bucket", None) is not None:
+        import asyncio
+        from .bucket_calendar import sync_all
+        asyncio.create_task(sync_all(state, state.bucket))
     return {"ok": True}
 
 

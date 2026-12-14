@@ -200,3 +200,25 @@ async def test_removing_someone_hands_over_or_deletes_their_things(env, tmp_path
     # Papa can't remove himself
     assert env.c.request("DELETE", f"/api/people/{pid_of(env, 'Papa')}",
                          headers=H("papa_tok")).status_code == 400
+
+
+def test_each_person_picks_their_own_calendar(env, monkeypatch):
+    from server.app import calendar_ha
+
+    async def cals(**_):
+        return [{"entity_id": "calendar.mama", "name": "Mama"}]
+    monkeypatch.setattr(calendar_ha, "list_calendars", cals)
+    c = env.c
+    setup_household(env)
+    env.people.assign(FakePairing.public_id("mama_tok"), pid_of(env, "Mama"))
+    mama, ernesto = pid_of(env, "Mama"), pid_of(env, "Ernesto")
+    assert c.get("/api/people", headers=H("mama_tok")).json()["calendars"][0]["entity_id"] == "calendar.mama"
+    # Mama sets her own, but nobody else's, and nothing else about herself
+    assert c.patch(f"/api/people/{mama}", json={"calendar": "calendar.mama"}, headers=H("mama_tok")).status_code == 200
+    assert c.patch(f"/api/people/{ernesto}", json={"calendar": "calendar.mama"}, headers=H("mama_tok")).status_code == 403
+    assert c.patch(f"/api/people/{mama}", json={"calendar": "calendar.mama", "admin": True},
+                   headers=H("mama_tok")).status_code == 403
+    assert c.patch(f"/api/people/{mama}", json={"calendar": "light.x"}, headers=H("mama_tok")).status_code == 400
+    # an admin can set anyone's
+    assert c.patch(f"/api/people/{ernesto}", json={"calendar": "calendar.mama"}, headers=H("papa_tok")).status_code == 200
+    assert env.people.get(mama)["calendar"] == "calendar.mama" == env.people.get(ernesto)["calendar"]

@@ -371,3 +371,4 @@ body.bucket-only .bk-panel { position: static; width: min(720px, 100%); min-heig
   border: 0; box-shadow: none; animation: none; }
 body.bucket-only .bk-scroll { overflow: visible; }
 .bk-prio.private { border-color: rgba(var(--accent-rgb), .55); color: var(--text); }
+.bk-prio.calendar { border-color: rgba(var(--accent-rgb), .55); color: var(--text); white-space: nowrap; }

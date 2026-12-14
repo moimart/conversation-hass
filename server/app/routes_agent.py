@@ -288,7 +288,13 @@ async def get_settings(request: Request):
         return state
     if state.runtime_config is None:
         return _err(503, "settings are not available yet")
-    return _settings_payload(state)
+    from .calendar_ha import list_calendars
+    out = _settings_payload(state)
+    try:
+        out["calendars"] = await list_calendars()
+    except Exception:
+        out["calendars"] = []
+    return out
 
 
 @router.put("/api/settings")

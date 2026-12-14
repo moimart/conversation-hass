@@ -139,7 +139,8 @@ class People:
         log.info(f"people: added {name!r}{' (admin)' if admin else ''}")
         return pid
 
-    def update(self, pid: str, *, name: str | None = None, admin: bool | None = None) -> dict:
+    def update(self, pid: str, *, name: str | None = None, admin: bool | None = None,
+               calendar: str | None = None) -> dict:
         p = self.get(pid)
         if p is None:
             raise PeopleError("No such person.")
@@ -155,6 +156,11 @@ class People:
             if not admin and p.get("admin") and self._admin_count() == 1:
                 raise PeopleError("The household needs at least one admin.")
             p["admin"] = bool(admin)
+        if calendar is not None:
+            calendar = str(calendar).strip()
+            if calendar and not re.match(r"^calendar\.[a-z0-9_]{1,100}$", calendar):
+                raise PeopleError("That isn't a calendar.")
+            p["calendar"] = calendar
         self.save()
         return p
 
@@ -321,7 +327,7 @@ class People:
 
     # ---- views -----------------------------------------------------------------------
     def summary(self) -> list[dict]:
-        return [{"id": pid, "name": p["name"], "admin": bool(p.get("admin"))}
+        return [{"id": pid, "name": p["name"], "admin": bool(p.get("admin")), "calendar": p.get("calendar", "")}
                 for pid, p in sorted(self.people.items(), key=lambda kv: kv[1].get("created_at", 0))]
 
 

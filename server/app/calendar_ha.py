@@ -401,3 +401,36 @@ def _format_range_title(view: str, start: "datetime") -> str:
     if view == "week":
         return "Week of " + start.strftime("%d %B %Y")
     return start.strftime("%A %d %B %Y")
+
+
+async def create_event(entity_id: str, summary: str, start, end, *, all_day: bool,
+                       description: str = "", location: str = "") -> str | None:
+    """Add one event to a HA calendar (calendar.create_event). `start`/`end`
+    are dates when `all_day` (end exclusive), else naive local datetimes
+    (HA reads them in its own time zone). Returns None on success, else a
+    short reason (read-only calendar, HA unreachable, …)."""
+    creds = _ha_creds()
+    if not creds:
+        return "Home Assistant isn't connected"
+    url, token = creds
+    data: dict = {"entity_id": entity_id, "summary": summary[:200]}
+    if all_day:
+        data.update(start_date=start.isoformat(), end_date=end.isoformat())
+    else:
+        fmt = "%Y-%m-%d %H:%M:%S"
+        data.update(start_date_time=start.strftime(fmt), end_date_time=end.strftime(fmt))
+    if description:
+        data["description"] = description[:1000]
+    if location:
+        data["location"] = location[:200]
+    try:
+        async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
+            r = await client.post(f"{url}/api/services/calendar/create_event",
+                                  headers={"Authorization": f"Bearer {token}"}, json=data)
+    except Exception as e:
+        log.warning(f"HA create_event on {entity_id} failed: {e}")
+        return "Home Assistant didn't answer"
+    if r.status_code >= 400:
+        log.warning(f"HA create_event on {entity_id}: {r.status_code} {r.text[:200]}")
+        return "that calendar doesn't take new events" if r.status_code in (400, 500) else f"Home Assistant said {r.status_code}"
+    return None

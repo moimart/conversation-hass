@@ -65,6 +65,8 @@ class BucketList:
         self.data = self._load()
         self.listeners: list = []       # async fn(change: dict) — live updates
         self.looker = None              # async fn(jpeg_path) -> text: the local model looking at a photo
+        self.on_seen = None             # async fn(item_id, att_id): a picture was understood (calendar)
+        self.after_looking = None       # async fn(): before the tidy-up, once pictures were looked at
 
     # ---- storage ------------------------------------------------------------------
     def _load(self) -> dict:
@@ -384,6 +386,11 @@ class BucketList:
                     log.info(f"[bucket] looked at {n} picture(s) before organizing")
             except Exception as e:
                 log.warning(f"[bucket] looking at pictures failed: {e}")
+        if self.after_looking is not None:
+            try:
+                await self.after_looking()
+            except Exception as e:
+                log.warning(f"[bucket] before organizing: {e}")
         groups: dict[str, list[dict]] = {"": []}
         for i in self.data["items"]:
             key = i.get("owner", "") if i.get("private") else ""
@@ -458,7 +465,8 @@ Rules:
   or just a link or a picture, title the item from that (a recipe page → "Cook
   <dish>", a place → "Visit <place>", a concert poster → "See <band> live"), and use
   it for the category and the details too. The user's own words always win over
-  what a picture seems to show.
+  what a picture seems to show. A picture whose date is already in a calendar is
+  still a list item: keep it, and say in the details that it's in the calendar.
 - merge_into: when an item is the same wish as another, the id of the item to
   keep; otherwise null. Only merge true duplicates.
 - summary: at most two short, friendly sentences (under 40 words): what stands out, e.g. a good pick for
@@ -590,6 +598,13 @@ def attachment_summary(item: dict) -> list[str]:
                     bits.append(f"{label}: {seen[k]}")
             if seen.get("tags"):
                 bits.append("tags: " + ", ".join(seen["tags"]))
+            cal = a.get("calendar")
+            if cal:
+                from .bucket_calendar import describe
+                bits.append(describe(cal))
+            elif seen.get("event"):
+                ev = seen["event"]
+                bits.append(f"date on it: {ev['title']} {ev['date']} {ev.get('time', '')}".strip())
             bits = [b for b in bits if b]
             out.append(f"{what}: " + "; ".join(bits) if bits else what)
     return out

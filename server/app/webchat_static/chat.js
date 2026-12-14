@@ -439,6 +439,16 @@
     if (compact && links.length > 1) box.appendChild(el('div', 'bk-att-extra', '+' + (links.length - 1) + ' more link' + (links.length > 2 ? 's' : '')));
     return box;
   }
+  function calendarNote(item) {
+      // "In Family · Tue 27 Apr, 09:30" when a picture's date went into a calendar
+      const atts = Array.isArray(item.attachments) ? item.attachments : [];
+      const c = (atts.find((a) => a && a.calendar && (a.calendar.status === "added" || a.calendar.status === "exists")) || {}).calendar;
+      if (!c) return "";
+      const d = new Date(c.start);
+      if (isNaN(d)) return `In ${c.name}`;
+      const day = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+      return `In ${c.name} · ${day}` + (c.all_day ? "" : `, ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`);
+  }
   function bucketRow(item, touched, extra) {
     const row = el('div', 'bk-item' + (item.status === 'done' ? ' done' : '') + (touched ? ' touched' : ''));
     row.dataset.id = item.id;
@@ -455,6 +465,8 @@
     if (pr && item.status !== 'done') line.appendChild(el('span', 'bk-prio ' + pr[1], pr[0]));
     if (item.new && item.status !== 'done') line.appendChild(el('span', 'bk-prio new', 'New'));
     if (item.private) line.appendChild(el('span', 'bk-prio private', 'Only you'));
+    const cal = item.status !== 'done' ? calendarNote(item) : '';
+    if (cal) line.appendChild(el('span', 'bk-prio calendar', cal));
     body.appendChild(line);
     if (item.details) body.appendChild(el('div', 'bk-details', item.details));
     const atts = Array.isArray(item.attachments) ? item.attachments.filter((a) => a && a.kind) : [];

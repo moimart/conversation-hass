@@ -487,6 +487,17 @@ export function mountBucket(root) {
         bodyEl.appendChild(el);
     }
 
+    function calendarNote(item) {
+        // "In Family · Tue 27 Apr, 09:30" when a picture's date went into a calendar
+        const atts = Array.isArray(item.attachments) ? item.attachments : [];
+        const c = (atts.find((a) => a && a.calendar && (a.calendar.status === "added" || a.calendar.status === "exists")) || {}).calendar;
+        if (!c) return "";
+        const d = new Date(c.start);
+        if (isNaN(d)) return `In ${c.name}`;
+        const day = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+        return `In ${c.name} · ${day}` + (c.all_day ? "" : `, ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`);
+    }
+
     function dayLabel(iso) {
         if (!iso) return "";
         return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -573,6 +584,8 @@ export function mountBucket(root) {
         if (item.status === "open" && item.priority === 3) meta.push(["bucket-badge someday", "Someday"]);
         if (item.status === "open" && item.new) meta.push(["bucket-badge new", "New"]);
         if (item.private) meta.push(["bucket-badge private", "Only you"]);
+        const cal = item.status === "open" ? calendarNote(item) : "";
+        if (cal) meta.push(["bucket-badge calendar", cal]);
         if (item.merged && item.merged.length && item.status === "open") {
             meta.push(["bucket-when", `Added ${item.merged.length + 1}×`]);
         }

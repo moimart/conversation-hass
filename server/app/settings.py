@@ -7,7 +7,7 @@ env var on first boot), validated here and applied live — no restart:
   phone      phone_greeting, phone_barge_in, phone_idle_s, phone_voice
   kiosk      kiosk_snapshot_s, sendspin_pause_during_tts, sendspin_player_entity
   webchat    webchat_enabled, webchat_theme
-  bucket     bucket_organize_enabled, bucket_organize_time
+  bucket     bucket_organize_enabled, bucket_organize_time, bucket_calendar
   people     people_private_local (only an admin may change it)
 
 Plus the persona (PAL's system prompt): an edited copy is kept in
@@ -32,6 +32,7 @@ REPLY_HINTS = {
 }
 PERSONA_MAX = 20000
 _ENTITY_RE = re.compile(r"^media_player\.[a-z0-9_]{1,80}$")
+_CALENDAR_RE = re.compile(r"^calendar\.[a-z0-9_]{1,100}$")
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,10 @@ SETTINGS: tuple[Setting, ...] = (
             "merges duplicates and picks out what stands out. Your own words are always kept."),
     Setting("bucket_organize_time", "bucket", "text", "Tidy-up time",
             "When the morning tidy-up runs, as HH:MM (24 hours), e.g. 07:00.", max_len=5),
+    Setting("bucket_calendar", "bucket", "calendar", "Put dates from pictures in a calendar",
+            "When a picture added to the bucket list shows a date (an appointment card, a ticket, "
+            "an invitation), PAL adds it to this calendar by itself. Private items only go to their "
+            "owner's own calendar, chosen in Household.", max_len=120),
     Setting("people_private_local", "people", "bool", "Keep personal things away from cloud AI",
             "When PAL answers with a cloud model, or a Claude connection asks, it sees only what "
             "the household shares, never anyone's private notes, list items or conversations."),
@@ -140,6 +145,8 @@ def validate(key: str, value: Any, voices: list[str] | None = None,
             raise SettingError(f"{s.label}: a time like 07:00")
         h, m = v.split(":")
         v = f"{int(h):02d}:{m}"
+    if s.kind == "calendar" and v and not _CALENDAR_RE.match(v):
+        raise SettingError(f"{s.label}: not a calendar")
     if s.kind == "entity" and v and not _ENTITY_RE.match(v):
         raise SettingError(f"{s.label}: expected media_player.<name>")
     return v
@@ -202,6 +209,10 @@ async def update(state, changes: dict) -> dict:
     for k, v in clean.items():
         apply_local(state, k, v)
     log.info(f"[settings] changed: {', '.join(sorted(clean))}")
+    if clean.get("bucket_calendar") and getattr(state, "bucket", None) is not None:
+        import asyncio
+        from .bucket_calendar import sync_all
+        asyncio.create_task(sync_all(state, state.bucket))     # dates already seen go in now
     if "kiosk_snapshot_s" in clean:
         await _push_to_rpi(state, kiosk_message(state.runtime_config))
     return values(state.runtime_config)

@@ -507,7 +507,23 @@ bucket-list-style `wish`. A wordless item takes the `wish` as its placeholder ti
 organizer and the agent get `seen` in the attachment line instead of a bare "photo", so
 pictures drive the title, category and details, while the user's own words still win.
 Pictures with no `seen` yet (the model was down, or older items) are looked at before each
-tidy-up. An unusable answer is retried up to three times. A merge moves the
+tidy-up. An unusable answer is retried up to three times. `seen.v` is the prompt version:
+pictures seen by an older prompt are looked at again.
+
+**Dates from pictures → calendar** (`bucket_calendar.py`). The same look also returns
+`event` when a picture clearly shows one dated event (an appointment card, a ticket, an
+invitation, a booking), with a year inferred from today when none is printed. PAL then adds
+it through Home Assistant's `calendar.create_event`. Shared items go to the settings page's
+`bucket_calendar`, and private items only to their owner's `calendar` (Household card; an
+admin or that person sets it). No calendar chosen means nothing is added, which is the
+default. Only dates from today up to two years ahead are added: timed events last an hour
+unless an end time is printed, and the rest are all-day. The outcome stays on the attachment
+as `calendar` {entity, name, title, start, all_day, status added|exists|failed}. An event the
+calendar already has (same time, similar name) is marked `exists`. A failure, such as a
+read-only calendar, is retried only when the target calendar changes. Choosing a calendar
+runs `sync_all`, so dates already seen go in at once, and the morning tidy-up runs it too.
+The list views show an "In <calendar> · date" badge, and the agent and the organizer see it
+in the attachment line. A merge moves the
 duplicate's attachments onto the kept item. Android's share target is a native
 `ShareActivity` that reads the token and the home/gateway choice from the widget's
 encrypted store, so sharing never boots the WebView. The iPhone's is a share extension

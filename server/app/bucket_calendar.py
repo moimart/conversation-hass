@@ -1,0 +1,165 @@
+"""Dates found in bucket-list pictures go into a Home Assistant calendar.
+
+When the local model looks at a picture (bucket_media.look_at) it also says
+whether the picture shows one specific dated event: an appointment card, a
+ticket, an invitation, a booking. If it does, PAL adds that event to a
+calendar on its own:
+
+  * a shared item → the household calendar (settings page, `bucket_calendar`);
+  * a private item → only its owner's own calendar (Household card); a private
+    item whose owner has no calendar is never put in the household one.
+
+No calendar chosen = nothing happens (that's the default). Only future dates
+are added, at most two years ahead. Each picture adds one event at most: the
+outcome is kept on the attachment (`calendar`), and an event already in that
+calendar at the same time with a similar name isn't added again. A failure
+(e.g. a read-only calendar) is kept too, and retried only once the target
+calendar changes.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import date, datetime, timedelta
+
+log = logging.getLogger("hal.bucket")
+
+MAX_AHEAD_DAYS = 2 * 366
+DEFAULT_MINUTES = 60
+_TIME = re.compile(r"^([01]?\d|2[0-3])[:.h]([0-5]\d)$")
+
+
+def _clip(v, n: int) -> str:
+    return " ".join(str(v or "").split())[:n]
+
+
+def clean_event(raw) -> dict | None:
+    """The model's `event` → {title, date, time, end_time, location}, or None."""
+    if not isinstance(raw, dict):
+        return None
+    title = _clip(raw.get("title"), 120)
+    d = _clip(raw.get("date"), 10)
+    try:
+        date.fromisoformat(d)
+    except ValueError:
+        return None
+    if not title:
+        return None
+    t = _clip(raw.get("time"), 5)
+    e = _clip(raw.get("end_time"), 5)
+    return {"title": title, "date": d, "time": t if _TIME.match(t) else "",
+            "end_time": e if _TIME.match(e) and _TIME.match(t) else "",
+            "location": _clip(raw.get("location"), 200)}
+
+
+def when(ev: dict, today: date) -> tuple | None:
+    """(start, end, all_day) for an event, or None when it's past or too far out."""
+    d = date.fromisoformat(ev["date"])
+    if d < today or d > today + timedelta(days=MAX_AHEAD_DAYS):
+        return None
+    if not ev.get("time"):
+        return d, d + timedelta(days=1), True
+    h, m = (int(x) for x in _TIME.match(ev["time"]).groups())
+    start = datetime(d.year, d.month, d.day, h, m)
+    end = start + timedelta(minutes=DEFAULT_MINUTES)
+    if ev.get("end_time"):
+        eh, em = (int(x) for x in _TIME.match(ev["end_time"]).groups())
+        e = start.replace(hour=eh, minute=em)
+        if e > start:
+            end = e
+    return start, end, False
+
+
+def target_calendar(state, item: dict) -> str:
+    """The calendar this item's dates go to ("" = none)."""
+    if item.get("private"):
+        ppl = getattr(state, "people", None)
+        p = ppl.get(item.get("owner")) if ppl is not None else None
+        return (p or {}).get("calendar", "") or ""
+    cfg = getattr(state, "runtime_config", None)
+    return str(cfg.get("bucket_calendar", "") or "") if cfg is not None else ""
+
+
+def _words(s: str) -> set[str]:
+    return {w for w in re.findall(r"\w+", (s or "").casefold()) if len(w) > 2}
+
+
+def _same(a: str, b: str) -> bool:
+    wa, wb = _words(a), _words(b)
+    return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= 0.5
+
+
+async def _exists(entity: str, title: str, start, all_day: bool) -> bool:
+    from .calendar_ha import fetch_calendar_events
+    if all_day:
+        lo = datetime(start.year, start.month, start.day)
+        hi = lo + timedelta(days=1)
+    else:
+        lo, hi = start - timedelta(hours=2), start + timedelta(hours=2)
+    events = await fetch_calendar_events([entity], lo.astimezone(), hi.astimezone())
+    return any(_same(e.get("summary", ""), title) for e in events)
+
+
+async def sync_attachment(state, bucket, item_id: str, att_id: str, *, today: date | None = None) -> str:
+    """Put this picture's event in the right calendar if it isn't there yet.
+    Returns what happened ("added", "exists", "failed", or "" = nothing to do)."""
+    from . import calendar_ha
+    item = bucket.get(item_id)
+    att = next((a for a in (item or {}).get("attachments", []) if a["id"] == att_id), None)
+    if item is None or att is None or item.get("status") != "open":
+        return ""
+    ev = clean_event((att.get("seen") or {}).get("event"))
+    if ev is None:
+        return ""
+    entity = target_calendar(state, item)
+    done = att.get("calendar") or {}
+    if not entity or (done and (done.get("status") != "failed" or done.get("entity") == entity)):
+        return ""
+    span = when(ev, today or date.today())
+    if span is None:
+        return ""
+    start, end, all_day = span
+    names = {c["entity_id"]: c["name"] for c in await calendar_ha.list_calendars()}
+    record = {"entity": entity, "name": names.get(entity, entity.split(".", 1)[-1]),
+              "title": ev["title"], "start": start.isoformat(), "all_day": all_day}
+    if await _exists(entity, ev["title"], start, all_day):
+        record["status"] = "exists"
+    else:
+        desc = f"From the bucket list: {item.get('title', '')}".strip()
+        err = await calendar_ha.create_event(entity, ev["title"], start, end, all_day=all_day,
+                                             description=desc, location=ev["location"])
+        record["status"] = "failed" if err else "added"
+        if err:
+            record["error"] = err
+    log.info(f"[bucket] calendar {record['status']}: {ev['title']} on {ev['date']} → {entity}")
+    await bucket.update_attachment(item_id, att_id, calendar=record)
+    return record["status"]
+
+
+async def sync_all(state, bucket) -> int:
+    """Every open picture with a date (e.g. after a calendar was chosen)."""
+    n = 0
+    for item in bucket.items(status="open"):
+        for a in item.get("attachments", []):
+            if (a.get("seen") or {}).get("event"):
+                try:
+                    if await sync_attachment(state, bucket, item["id"], a["id"]) == "added":
+                        n += 1
+                except Exception as e:
+                    log.warning(f"[bucket] calendar sync failed: {e}")
+    return n
+
+
+def describe(record: dict) -> str:
+    """'in Papa's calendar: Mon 27 Apr 09:30' for the agent and the organizer."""
+    try:
+        s = datetime.fromisoformat(record["start"])
+        at = s.strftime("%a %d %b %Y") + ("" if record.get("all_day") else s.strftime(" %H:%M"))
+    except (KeyError, ValueError):
+        at = ""
+    name = record.get("name") or record.get("entity", "")
+    if record.get("status") in ("added", "exists"):
+        return f"in the calendar {name}: {record.get('title', '')} {at}".strip()
+    if record.get("status") == "failed":
+        return f"couldn't add to the calendar {name} ({record.get('error', '')})"
+    return ""

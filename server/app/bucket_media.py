@@ -202,16 +202,27 @@ async def attach_existing(bucket, item_id: str, path: str, kind: str) -> dict | 
 
 # ---- what's in the picture (local model) ---------------------------------------------------
 
-LOOK_PROMPT = """Someone added this picture to their bucket list: things they want to do,
-see, learn or try one day. Say what it shows so the list can be organized. Return ONLY
-a JSON object:
+SEEN_VERSION = 2        # bump when the prompt learns something new: older pictures are looked at again
 
-{"description": "one plain sentence: what the picture shows",
+LOOK_PROMPT = """Someone added this picture to their bucket list: things they want to do,
+see, learn or try one day, and sometimes things they must not forget. Say what it shows
+so the list can be organized. Today is {today}. Return ONLY a JSON object:
+
+{{"description": "one plain sentence: what the picture shows",
  "place": "the named place or landmark, only if you clearly recognize it, else \"\"",
  "activity": "what someone would want to do here, a few words (e.g. hike, see the northern lights, cook this dish), else \"\"",
  "tags": ["2 to 6 short lowercase keywords"],
  "text": "readable text that matters (a sign, a menu, a title, a poster), else \"\"",
- "wish": "a short bucket-list title in the imperative, e.g. \"Visit Lofoten\", \"Cook ramen\", \"See Radiohead live\""}
+ "wish": "a short bucket-list title in the imperative, e.g. \"Visit Lofoten\", \"Cook ramen\", \"See Radiohead live\"",
+ "event": null}}
+
+event: ONLY when the picture clearly shows one specific dated event for this person (an
+appointment card, a ticket, an invitation, a booking confirmation, a concert or event
+poster with a date), give
+{{"title": "short calendar title, e.g. \"Dentist (Dr. Pakzad)\"", "date": "YYYY-MM-DD",
+  "time": "HH:MM or \"\"", "end_time": "HH:MM or \"\"", "location": "address or venue, or \"\""}}.
+When the year isn't printed, use the next such date from today. Write the title in the
+language printed on the picture. Otherwise event is null: no guessing dates.
 
 Never guess a name you aren't sure of: describe it instead ("a fjord village", not a town
 name). The wish must follow from what is clearly visible."""
@@ -231,7 +242,12 @@ def parse_seen(raw: str) -> dict | None:
             "activity": _clip(d.get("activity"), 80), "text": _clip(d.get("text"), 200),
             "wish": _clip(d.get("wish"), 80),
             "tags": [t for t in (_clip(x, 30).lower() for x in (d.get("tags") or [])[:6]
-                                 if isinstance(x, str)) if t]}
+                                 if isinstance(x, str)) if t],
+            "v": SEEN_VERSION}
+    from .bucket_calendar import clean_event
+    ev = clean_event(d.get("event"))
+    if ev:
+        seen["event"] = ev
     return seen if seen["description"] else None
 
 
@@ -243,8 +259,10 @@ def vision_caller(state):
         vllm = getattr(conv, "vllm", None) if conv is not None else None
         if vllm is None:
             raise RuntimeError("the local model isn't available")
+        from datetime import datetime
+        today = datetime.now().strftime("%A %d %B %Y (%Y-%m-%d)")
         messages = [{"role": "user", "content": [
-            {"type": "text", "text": LOOK_PROMPT},
+            {"type": "text", "text": LOOK_PROMPT.format(today=today)},
             {"type": "image_url", "image_url": {"url": data_url(path)}}]}]
         resp, _usage = await vllm.chat(messages, None, max_tokens=500, temperature=0.2)
         return (resp.get("message", {}) or {}).get("content") or ""
@@ -258,8 +276,9 @@ def _picture(bucket, att: dict) -> str | None:
 
 
 def needs_look(att: dict) -> bool:
+    old = "seen" in att and int((att.get("seen") or {}).get("v") or 1) < SEEN_VERSION
     return (att.get("kind") in ("image", "video") and att.get("status") == "ready"
-            and "seen" not in att and int(att.get("look_tries") or 0) < LOOK_TRIES)
+            and ("seen" not in att or old) and int(att.get("look_tries") or 0) < LOOK_TRIES)
 
 
 async def look_at(bucket, item_id: str, att_id: str) -> bool:
@@ -294,7 +313,13 @@ async def look_at(bucket, item_id: str, att_id: str) -> bool:
                                            quiet=True)
             return False
         await bucket.update_attachment(item_id, att_id, seen=seen)
-        return True
+    hook = getattr(bucket, "on_seen", None)
+    if hook is not None:
+        try:
+            await hook(item_id, att_id)
+        except Exception as e:
+            log.warning(f"[bucket] after looking at {att_id}: {e}")
+    return True
 
 
 def schedule_look(bucket, item_id: str, att_id: str) -> None:

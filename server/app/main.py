@@ -662,6 +662,15 @@ async def lifespan(app: FastAPI):
     state.bucket.listeners.append(_bucket_changed)
     from .bucket_media import vision_caller as _bucket_vision
     state.bucket.looker = _bucket_vision(state)
+    from . import bucket_calendar as _bucket_cal
+
+    async def _bucket_seen(item_id: str, att_id: str) -> None:
+        await _bucket_cal.sync_attachment(state, state.bucket, item_id, att_id)
+
+    async def _bucket_cal_all() -> None:
+        await _bucket_cal.sync_all(state, state.bucket)
+    state.bucket.on_seen = _bucket_seen
+    state.bucket.after_looking = _bucket_cal_all
     state.bucket_task = asyncio.create_task(_bucket.run_daily(state, state.bucket, _bucket.model_caller(state)))
 
     # Persistent conversation log (postgres). connect() is backgrounded with
