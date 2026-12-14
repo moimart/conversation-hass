@@ -18,7 +18,7 @@ import {
   NOTE_MAX_SECONDS, isRecordingNote, noteElapsedSeconds, startNoteRecording, stopNoteAndUpload,
 } from "./voice-note";
 import { mountMirror, hasFrontCamera } from "./mirror";
-import { hasHomeAssistant, openHomeAssistant } from "./apps";
+import { hasHomeAssistant, markDevice, openHomeAssistant } from "./apps";
 import {
   PalLink, isBleLinkSupported, gatewayHostFor, requestRoundPairingMode, bleStatusText,
   type BleLinkStatus,
@@ -181,6 +181,7 @@ export function mountOverlay(cfg: HalConfig): void {
   haBtn.addEventListener("click", () => { void haptic(); void openHomeAssistant(); });
   root.appendChild(haBtn);
   void hasHomeAssistant().then((ok) => { haBtn.hidden = !ok; });
+  void markDevice();
 
   async function submit() {
     const text = input.value;

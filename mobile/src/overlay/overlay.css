@@ -137,6 +137,24 @@ body.intercom-in-call .hal-gear { display: none; }
     align-items: center;
     justify-content: center;
 }
+/* iPhone Duo (apps.ts markDevice): its status bar owns the top corners, so the
+   buttons stand in a column on the right edge, centred, instead of a row in the
+   top-right corner. Gear on top, then log, notes, bucket list, mirror, HA. */
+body.device-duo .hal-gear {
+    top: calc(50% + (var(--duo-i, 0) - 3) * 46px);
+    right: calc(env(safe-area-inset-right, 0px) + 6px);
+    background: rgba(0, 0, 0, 0.28);
+}
+body.device-duo .hal-log { --duo-i: 1; }
+body.device-duo .hal-notes { --duo-i: 2; }
+body.device-duo .hal-bucket { --duo-i: 3; }
+body.device-duo .hal-mirror { --duo-i: 4; }
+body.device-duo .hal-ha { --duo-i: 5; }
+/* keep the column usable while a list panel is open */
+body.device-duo.show-conversation-log .clog-overlay,
+body.device-duo.show-notes .notes-overlay,
+body.device-duo.show-bucket .bucket-overlay { right: calc(env(safe-area-inset-right, 0px) + 54px) !important; }
+
 body.show-mirror .hal-input-bar { display: none; }   /* mirror owns the screen */
 .mirror-video {
     width: 100%;

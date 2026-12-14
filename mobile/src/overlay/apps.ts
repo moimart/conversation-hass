@@ -11,6 +11,7 @@ import { registerPlugin, Capacitor } from "@capacitor/core";
 interface PalAppsPlugin {
   isInstalled(opts: { packageName: string }): Promise<{ installed: boolean }>;
   openApp(opts: { packageName: string }): Promise<void>;
+  deviceModel(): Promise<{ model: string }>;
 }
 const PalApps = registerPlugin<PalAppsPlugin>("PalApps");
 
@@ -47,4 +48,18 @@ export async function openHomeAssistant(): Promise<void> {
   const pkg = cachedHaPackage;
   if (!pkg) return;
   try { await PalApps.openApp({ packageName: pkg }); } catch { /* ignore */ }
+}
+
+// The iPhone Duo (a foldable) keeps its status bar in the top corners, so the
+// top-right button row collides with it there: on the Duo the buttons stand in
+// a column on the right edge instead (overlay.css, body.device-duo).
+const DUO_MODELS = ["iPhone19,4"];
+
+/** Tag <body> with device-duo on an iPhone Duo. Never throws. */
+export async function markDevice(): Promise<void> {
+  if (Capacitor.getPlatform() !== "ios") return;
+  try {
+    const { model } = await PalApps.deviceModel();
+    if (DUO_MODELS.includes(model)) document.body.classList.add("device-duo");
+  } catch { /* older build without deviceModel */ }
 }
