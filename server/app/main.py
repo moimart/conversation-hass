@@ -118,6 +118,7 @@ class AppState:
     current_orb: str = "default"
     webchat: object | None = None       # webchat.WebChat
     bucket: object | None = None        # bucket_list.BucketList
+    phonebook: object | None = None     # phonebook.Phonebook (house phone extensions)
     people: object | None = None        # people.People (who is who, whose devices)
     voices: object | None = None        # voice_id.Voices (who speaks to the hub)
     bucket_gate: object | None = None   # bucket_list.OrganizeGate ("organize now")
@@ -653,6 +654,8 @@ async def lifespan(app: FastAPI):
 
     from . import bucket_list as _bucket
     state.bucket = _bucket.BucketList()
+    from .phonebook import Phonebook as _Phonebook
+    state.phonebook = _Phonebook()
     state.bucket_gate = _bucket.OrganizeGate()
 
     async def _bucket_changed(change: dict) -> None:
@@ -814,6 +817,11 @@ async def lifespan(app: FastAPI):
     if state.bucket is not None:
         state.conversation.prompt_extras.append(
             lambda: state.bucket.prompt_line(person=_people.viewer()))
+    if state.phonebook is not None:
+        state.conversation.prompt_extras.append(
+            lambda: state.phonebook.prompt_line(
+                None if state.webchat_sink is not None
+                else getattr(state.conversation, "_turn_origin", None)))
     # Live device directory for the call-intent hint (the LLM maps the spoken
     # name against the REAL paired devices each turn).
     from .intercom import directory as _intercom_directory

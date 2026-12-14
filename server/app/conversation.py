@@ -291,6 +291,36 @@ _INTENT_HINTS: list = [
 ]
 
 
+_FORWARD_RE = re.compile(
+    r"\b(?:put|patch|transfer|connect|forward|send|pass)\s+(?:me|us|this(?:\s+call)?|the\s+call|it)\s+"
+    r"(?:through\s+|over\s+|on\s+)?(?:to|with)\s+(?P<target>.+?)\s*[.!?]*$"
+    r"|^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:call|ring|dial)\s+(?P<target2>.+?)"
+    r"(?:\s+for\s+me)?\s*[.!?]*$", re.I)
+
+
+def _phone_call_hint(intent: "IntentHint | None", text: str, origin: str | None) -> "IntentHint | None":
+    """On a phone call to PAL, "put me through to the kitchen" / "call the office"
+    means forward this call (forward_call), never an intercom call."""
+    from .phone import is_phone_origin
+    if not is_phone_origin(origin):
+        return intent
+    m = _FORWARD_RE.search(text or "")
+    target = ((m.group("target") or m.group("target2") or "") if m else "").strip()
+    target = re.sub(r"(?:\s+(?:please|now|for me|later|again|soon|today|tonight))+$", "",
+                    target, flags=re.I).strip()
+    if target and target.lower() not in _CALL_STOPWORDS and not re.match(
+            r"(?:me|you|us|it|him|her|them)\b", target, re.I):
+        return IntentHint(
+            tool="forward_call",
+            sentence=(f"This is a phone call: the caller wants to be put through to "
+                      f"'{target}'. Call the `forward_call` tool NOW with to='{target}' and "
+                      f"reply only with its one-line answer."),
+            guard_args={"to": target})
+    if intent is not None and intent.tool in ("intercom_call", "intercom_hangup"):
+        return None
+    return intent
+
+
 def _match_intent_hint(text: str) -> IntentHint | None:
     """The IntentHint for a recognised tool-shaped command, or None to run
     the turn unaided."""
@@ -774,6 +804,8 @@ class ConversationManager:
             # Demo mode is a pure LLM chat: no intent hints, so the post-turn
             # guard (which calls tools DIRECTLY, bypassing the LLM) never fires.
             intent = None if demo_mode() else _match_intent_hint(full_text)
+            if not demo_mode():
+                intent = _phone_call_hint(intent, full_text, self._turn_origin)
             intent = _augment_call_hint_with_directory(intent, self.intercom_directory)
             t_intent = time.monotonic()
             if intent is not None:

@@ -8,7 +8,10 @@ import hmac
 import logging
 import os
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from urllib.parse import parse_qs
+
+from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import PlainTextResponse
 
 log = logging.getLogger("hal.phone")
 router = APIRouter()
@@ -35,7 +38,8 @@ def phone_allowed(headers, query) -> bool:
 @router.websocket("/ws/phone")
 async def ws_phone(websocket: WebSocket):
     from .main import _get_state
-    from .phone import PhoneCall, phone_settings, phone_voice, run_private_turn, silero_prob
+    from .phone import (PhoneCall, phone_settings, phone_voice, register_call,
+                        run_private_turn, silero_prob, unregister_call)
     state = _get_state(websocket.app)
     if not phone_allowed(websocket.headers, websocket.query_params):
         await websocket.close(code=1008)
@@ -44,6 +48,8 @@ async def ws_phone(websocket: WebSocket):
     await websocket.accept(subprotocol="media" if "media" in offered else None)
 
     caller = websocket.query_params.get("caller") or ""
+    call_id = websocket.query_params.get("call") or ""
+    missed = websocket.query_params.get("missed") or ""
     pipeline = getattr(state, "pipeline", None)
     transcriber = getattr(pipeline, "transcriber", None)
     tts = getattr(state, "tts_engine", None)
@@ -101,16 +107,44 @@ async def ws_phone(websocket: WebSocket):
         await websocket.close(code=1011)
         return
 
+    settings = phone_settings(getattr(state, "runtime_config", None))
+    if missed:
+        # Back from a forward nobody answered (the dialplan dials PAL again).
+        settings["greeting"] = missed_greeting(state, missed)
     call = PhoneCall(send_text=send_text, send_bytes=send_bytes, receive=receive,
                      transcribe=transcribe, run_turn=run_turn, synthesize=synthesize,
-                     speech_prob=prob, caller=caller,
-                     **phone_settings(getattr(state, "runtime_config", None)))
+                     speech_prob=prob, caller=caller, call_id=call_id, **settings)
+    register_call(call)
     try:
         await call.run()
     except Exception:
         log.error("[phone] call failed", exc_info=True)
     finally:
+        unregister_call(call)
         try:
             await websocket.close()
         except Exception:
             pass
+
+
+def missed_greeting(state, number: str) -> str:
+    book = getattr(state, "phonebook", None)
+    name = book.name_for(number) if book is not None else ""
+    where = name or f"extension {''.join(c for c in number if c.isdigit())[:6]}"
+    return f"Nobody answered at {where}. Anything else?"
+
+
+@router.post("/api/phone/forward")
+async def phone_forward(request: Request):
+    """Asked by the dialplan after PAL's leg of a call ends: the extension to
+    put the caller through to, or an empty body (hang up). Body is form data
+    (Asterisk CURL() POST): call=<the call id PAL got>&key=<PAL_PHONE_KEY>."""
+    from .phone import take_forward
+    raw = (await request.body())[:2048].decode("utf-8", "replace")
+    form = {k: v[0] for k, v in parse_qs(raw).items() if v}
+    if not phone_allowed(request.headers, form):
+        return PlainTextResponse("", status_code=403)
+    number = take_forward(form.get("call", ""))
+    if number:
+        log.info(f"[phone] dialplan: forward call {form.get('call', '')[:24]} to {number}")
+    return PlainTextResponse(number)

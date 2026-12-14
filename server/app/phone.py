@@ -204,6 +204,7 @@ class PhoneCall:
                  synthesize: Callable[[str, str], Awaitable[bytes | None]],
                  speech_prob: Callable[[bytes], float],
                  caller: str | None = None,
+                 call_id: str = "",
                  greeting: str = "How can I help you?",
                  barge_in: bool = True, idle_timeout_s: float = 120.0,
                  max_call_s: float = 1800.0):
@@ -215,6 +216,8 @@ class PhoneCall:
         self._synthesize = synthesize
         self.endpointer = Endpointer(speech_prob)
         self.origin = phone_origin(caller)
+        self.call_id = re.sub(r"[^0-9A-Za-z._-]", "", call_id or "")[:64]
+        self.forward_to = ""         # set by forward_call: hang up, the PBX rings it
         self.greeting = greeting
         self.barge_in = barge_in
         self.idle_timeout_s = idle_timeout_s
@@ -320,6 +323,9 @@ class PhoneCall:
         if pcm:
             await self.stop_playback()
             self._start_play(pcm)
+        if self.forward_to:
+            log.info(f"[phone] {self.origin}: putting the call through to {self.forward_to}")
+            self._hangup_after_play = True
         self._last_activity = time.monotonic()
 
     def _on_utterance(self, pcm: bytes) -> None:
@@ -426,6 +432,45 @@ class PhoneCall:
             log.info(f"[phone] {self.origin}: call ended after {self.turns} turn(s) "
                      f"({self.rx_bytes / (RATE * BYTES_PER_SAMPLE):.1f}s of caller audio, "
                      f"peak speech {self.endpointer.peak:.2f})")
+
+
+# ---- forwarding ----------------------------------------------------------------
+# The call to PAL is one leg of a Dial() in the PBX's dialplan. To put a caller
+# through, PAL remembers the target for that call and hangs up its leg; the
+# dialplan then asks POST /api/phone/forward {call} and dials what it returns
+# (see README "House phones"). Memory only: a forward is good for a minute.
+
+FORWARD_TTL_S = 60.0
+_active: dict[str, "PhoneCall"] = {}
+_forwards: dict[str, tuple[str, float]] = {}
+
+
+def register_call(call: "PhoneCall") -> None:
+    _active[call.origin] = call
+
+
+def unregister_call(call: "PhoneCall") -> None:
+    if _active.get(call.origin) is call:
+        del _active[call.origin]
+
+
+def active_call(origin: str | None) -> "PhoneCall | None":
+    call = _active.get(origin or "")
+    return call if call is not None and not call.closed else None
+
+
+def request_forward(call: "PhoneCall", number: str) -> None:
+    now = time.monotonic()
+    for cid in [c for c, (_, exp) in _forwards.items() if exp < now]:
+        del _forwards[cid]
+    call.forward_to = number
+    _forwards[call.call_id] = (number, now + FORWARD_TTL_S)
+
+
+def take_forward(call_id: str) -> str:
+    """The number to dial for this call, once ("" = nothing: hang up)."""
+    number, exp = _forwards.pop(call_id or "", ("", 0.0))
+    return number if exp >= time.monotonic() else ""
 
 
 # ---- PAL glue ------------------------------------------------------------------
