@@ -247,3 +247,24 @@ def test_settings_and_people_accept_only_calendars(tmp_path):
         ppl.update(pid, calendar="switch.x")
     assert ppl.update(pid, calendar="calendar.mama")["calendar"] == "calendar.mama"
     assert ppl.summary()[0]["calendar"] == "calendar.mama"
+
+
+@pytest.mark.asyncio
+async def test_a_house_without_calendars_catches_up_when_it_gets_one(setup, tmp_path, monkeypatch):
+    state, store, _ = setup
+    state.runtime_config["bucket_calendar"] = ""
+    ha = FakeHA().install(monkeypatch)
+    house = []
+
+    async def cals(**_):
+        return list(house)
+    monkeypatch.setattr(calendar_ha, "writable_calendars", cals)
+    item_id, _ = await _share_picture(store, tmp_path)
+    rec = store.get(item_id)["attachments"][0]["calendar"]
+    assert rec["status"] == "none" and "no calendar" in rec["why"] and ha.created == [] and ha.asked == []
+    assert store.get(item_id)["attachments"][0]["seen"]["description"]       # the rest still works
+    await bc.sync_all(state, store)
+    assert ha.created == []
+    house.append({"entity_id": "calendar.family", "name": "Family"})          # first calendar added
+    assert await bc.sync_all(state, store) == 1
+    assert ha.created[0]["entity"] == "calendar.family"

@@ -527,7 +527,9 @@ unless an end time is printed, and the rest are all-day. The outcome stays on th
 as `calendar` {entity, name, title, start, all_day, status added|exists|failed}. An event the
 calendar already has (same time, similar name) is marked `exists`. A failure, or "none fits"
 (status `none`), records the setting it was decided under and is reconsidered only when
-that setting changes. Choosing a calendar
+that setting changes. On automatic it is also reconsidered once the house's writable
+calendars change, so a house with no calendar (or with Home Assistant unreachable at the
+time) catches up when one appears. Choosing a calendar
 runs `sync_all`, so dates already seen go in at once, and the morning tidy-up runs it too.
 The list views show an "In <calendar> · date" badge, and the agent and the organizer see it
 in the attachment line. A merge moves the

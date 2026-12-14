@@ -18,7 +18,9 @@ Only future dates are added, at most two years ahead. Each picture adds one
 event at most: the outcome is kept on the attachment (`calendar`), and an
 event already in that calendar at the same time with a similar name isn't
 added again. A failure or "no calendar fits" is kept too, and looked at again
-only once that setting changes.
+once that setting changes, or (automatic) once the house's calendars change:
+a house with no calendar at all just records that, and its pictures' dates go
+in when it adds its first one.
 """
 from __future__ import annotations
 
@@ -168,6 +170,11 @@ async def _exists(entity: str, title: str, start, all_day: bool) -> bool:
     return any(_same(e.get("summary", ""), title) for e in events)
 
 
+async def _calendar_ids() -> list[str]:
+    from . import calendar_ha
+    return sorted(c["entity_id"] for c in await calendar_ha.writable_calendars())
+
+
 async def sync_attachment(state, bucket, item_id: str, att_id: str, *, today: date | None = None) -> str:
     """Put this picture's event in the right calendar if it isn't there yet.
     Returns what happened ("added", "exists", "failed", or "" = nothing to do)."""
@@ -181,8 +188,14 @@ async def sync_attachment(state, bucket, item_id: str, att_id: str, *, today: da
         return ""
     setting = setting_for(state, item)
     done = att.get("calendar") or {}
-    if done and (done.get("status") in ("added", "exists") or done.get("setting") == setting):
+    if done.get("status") in ("added", "exists"):
         return ""
+    if done and done.get("setting") == setting:
+        # Same setting as last time: only "automatic, nothing fit" is worth another look,
+        # and only once the house's calendars changed (e.g. its first calendar was added).
+        if not (setting == "" and done.get("status") == "none"
+                and done.get("calendars") != await _calendar_ids()):
+            return ""
     span = when(ev, today or date.today())
     if span is None:
         return ""
@@ -190,7 +203,8 @@ async def sync_attachment(state, bucket, item_id: str, att_id: str, *, today: da
     entity, why = await choose_calendar(state, item, ev)
     if not entity:
         await bucket.update_attachment(item_id, att_id, quiet=True,
-                                       calendar={"status": "none", "setting": setting, "why": why})
+                                       calendar={"status": "none", "setting": setting, "why": why,
+                                                 "calendars": await _calendar_ids()})
         log.info(f"[bucket] calendar: none for {ev['title']} ({why})")
         return "none"
     names = {c["entity_id"]: c["name"] for c in await calendar_ha.list_calendars()}
