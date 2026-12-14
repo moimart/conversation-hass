@@ -579,6 +579,16 @@ Management (`routes_people.py`, settings page *Household*): admins, or anyone wh
 `/api/pair/redeem`. Voice lessons run at the hub (`/api/people/voice/learn`): for a minute,
 human utterances there feed the speaker's profile and are not requests.
 
+
+**A phone paired again keeps its person.** Pairing again happens when the app loses its
+key, for example after a reinstall or a move to another signing team. When a new pairing
+registers a push token that an older pairing held (`PairingManager.same_install`, in
+`/api/pair/push-register`), `People.carry_over` gives the new pairing the old one's person
+and returns the old pairing to the household. Nothing moves if the new pairing already has
+an owner. A token that can't be read (like a new Apple team's) won't match, so the Household
+list also shows each device's last use. `last_seen` is updated by `is_valid_token` and
+written at most every 6 hours, and a device unused for 30 days or more is flagged as stale.
+
 ## Voice timers
 
 `server/app/timers.py` (`TimerManager` on `state.timer_manager`) runs

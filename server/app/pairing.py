@@ -248,8 +248,26 @@ class PairingManager:
                  f"(parent {parent_token[:6]}…)")
         return token
 
+    SEEN_SAVE_S = 6 * 3600       # "last used" is written at most this often per device
+
     def is_valid_token(self, token: str | None) -> bool:
-        return bool(token) and token in self._tokens
+        entry = self._tokens.get(token) if token else None
+        if entry is None:
+            return False
+        now = time.time()
+        if now - float(entry.get("last_seen") or 0) > self.SEEN_SAVE_S:
+            entry["last_seen"] = now          # shows stale pairings in the Household list
+            try:
+                self._save()
+            except Exception:
+                pass
+        return True
+
+    def same_install(self, token: str, push_token: str) -> list[str]:
+        """Public ids of OTHER pairings holding this push token: the same app
+        install paired again (its old token was lost, e.g. a reinstall)."""
+        return [self.public_id(t) for t, e in self._tokens.items()
+                if t != token and push_token and e.get("push_token") == push_token]
 
     def token_scope(self, token: str | None) -> str | None:
         """The scope of a valid token ("full" for pre-scope entries), or None
@@ -395,6 +413,7 @@ class PairingManager:
                 "has_push": bool(entry.get("push_token")),
                 "scope": entry.get("scope", "full"),
                 "public_id": self.public_id(token),
+                "last_seen": entry.get("last_seen"),
             })
         return sorted(out, key=lambda d: d.get("created_at") or 0)
 
@@ -674,5 +693,10 @@ async def pair_push_register(request: Request, req: PushRegisterRequest):
     # token here on first pair. Accept the call so the app is happy, but drop it.
     if demo_mode():
         return {"status": "ok", "service": service, "stored": False}
+    earlier = state.pairing.same_install(token, push_token)
     state.pairing.set_push_token(token, service, push_token)
+    ppl = getattr(state, "people", None)
+    if earlier and ppl is not None:
+        # The same app install paired again: it stays whose it was.
+        ppl.carry_over(earlier, state.pairing.public_id(token))
     return {"status": "ok", "service": service}

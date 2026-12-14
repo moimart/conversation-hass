@@ -567,3 +567,56 @@ def test_demo_mode_env(pmod, monkeypatch):
     assert pmod.demo_mode() is True
     monkeypatch.setenv("HAL_DEMO_MODE", "off")
     assert pmod.demo_mode() is False
+
+
+@pytest.mark.asyncio
+async def test_a_re_paired_install_stays_whose_it_was(pmod, fake_main, tmp_path):
+    """The same app install pairs again (its token was lost): it registers the
+    same push token, and takes over the old pairing's person."""
+    from server.app.people import People
+    pairing = fake_main.state.pairing
+    ppl = fake_main.state.people = People(str(tmp_path / "people.json"))
+    papa = ppl.add("Papa", admin=True)
+    old = pairing.redeem(pairing.create_code()[0], "iPhone")
+    ppl.assign(pairing.public_id(old), papa)
+
+    async def register(tok, push):
+        return await pmod.pair_push_register(
+            SimpleNamespace(app=SimpleNamespace(), headers={"authorization": f"Bearer {tok}"}),
+            pmod.PushRegisterRequest(platform="ios", push_token=push))
+    await register(old, "apns-1")
+    new = pairing.redeem(pairing.create_code()[0], "iPhone")
+    assert ppl.owner_of(pairing.public_id(new)) is None
+    await register(new, "apns-1")
+    assert ppl.owner_of(pairing.public_id(new)) == papa
+    assert ppl.owner_of(pairing.public_id(old)) is None          # the stale pairing is the household's
+    # a different install (another push token) inherits nothing
+    other = pairing.redeem(pairing.create_code()[0], "iPad")
+    await register(other, "apns-2")
+    assert ppl.owner_of(pairing.public_id(other)) is None
+
+
+def test_carry_over_never_overrides_an_assignment(tmp_path):
+    from server.app.people import People
+    ppl = People(str(tmp_path / "people.json"))
+    papa, mama = ppl.add("Papa", admin=True), ppl.add("Mama")
+    ppl.assign("a" * 16, papa)
+    ppl.assign("b" * 16, mama)
+    assert ppl.carry_over(["a" * 16], "b" * 16) is None
+    assert ppl.owner_of("b" * 16) == mama and ppl.owner_of("a" * 16) == papa
+    assert ppl.carry_over(["c" * 16], "d" * 16) is None
+
+
+def test_last_used_is_recorded_but_not_written_on_every_request(pmod, monkeypatch):
+    mgr = pmod.PairingManager()
+    tok = mgr.redeem(mgr.create_code()[0], "Duo")
+    saves = []
+    monkeypatch.setattr(mgr, "_save", lambda: saves.append(1))
+    now = [1_900_000_000.0]
+    monkeypatch.setattr(pmod.time, "time", lambda: now[0])
+    assert mgr.is_valid_token(tok) and mgr.is_valid_token(tok)
+    assert len(saves) == 1 and mgr.list_devices()[0]["last_seen"] == now[0]
+    now[0] += mgr.SEEN_SAVE_S + 1
+    assert mgr.is_valid_token(tok)
+    assert len(saves) == 2
+    assert not mgr.is_valid_token("nope") and not mgr.is_valid_token(None)

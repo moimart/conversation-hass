@@ -220,6 +220,24 @@ class People:
         self.data["claims"] = {c: v for c, v in self.data["claims"].items() if v.get("device") != public_id}
         self.save()
 
+    def carry_over(self, old_public_ids, new_public_id: str) -> str | None:
+        """A device paired again (same app install, new token): the new pairing
+        takes the old one's person, and the old pairing goes back to the
+        household. Nothing changes when the new one already belongs to someone.
+        Returns the person moved over, if any."""
+        if self.data["devices"].get(new_public_id):
+            return None
+        pid = next((self.data["devices"][o] for o in old_public_ids if self.data["devices"].get(o)), None)
+        if pid is None or pid not in self.people:
+            return None
+        for o in old_public_ids:
+            self.data["devices"].pop(o, None)
+            self.data["lends"].pop(o, None)
+        self.data["devices"][new_public_id] = pid
+        self.save()
+        log.info(f"people: a re-paired device stays {self.name(pid)!r}'s")
+        return pid
+
     def forget_devices(self, live_public_ids) -> None:
         """Drop assignments of devices that are no longer paired."""
         live = set(live_public_ids)
