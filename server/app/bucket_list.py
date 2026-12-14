@@ -64,6 +64,7 @@ class BucketList:
         self._lock = asyncio.Lock()
         self.data = self._load()
         self.listeners: list = []       # async fn(change: dict) — live updates
+        self.looker = None              # async fn(jpeg_path) -> text: the local model looking at a photo
 
     # ---- storage ------------------------------------------------------------------
     def _load(self) -> dict:
@@ -308,18 +309,22 @@ class BucketList:
         await self._changed({"op": "attach", "id": item_id})
         return out
 
-    async def update_attachment(self, item_id: str, att_id: str, **fields) -> dict | None:
+    async def update_attachment(self, item_id: str, att_id: str, quiet: bool = False,
+                                **fields) -> dict | None:
+        """`quiet` = bookkeeping only (no retitle, no live update)."""
         async with self._lock:
             item = self.get(item_id)
             att = next((a for a in (item or {}).get("attachments", []) if a["id"] == att_id), None)
             if att is None:
                 return None
             att.update(fields)
-            self._retitle(item)
-            item["updated_at"] = _now()
+            if not quiet:
+                self._retitle(item)
+                item["updated_at"] = _now()
             self._save()
             out = dict(att)
-        await self._changed({"op": "attach", "id": item_id})
+        if not quiet:
+            await self._changed({"op": "attach", "id": item_id})
         return out
 
     async def remove_attachment(self, item_id: str, att_id: str) -> bool:
@@ -347,10 +352,13 @@ class BucketList:
         link = next((a for a in atts if a["kind"] == "link" and a.get("title")), None)
         any_link = next((a for a in atts if a["kind"] == "link"), None)
         media = [a for a in atts if a["kind"] in ("image", "video")]
+        wish = next(((a.get("seen") or {}).get("wish") for a in media if (a.get("seen") or {}).get("wish")), "")
         if link:
             item["title"] = _clean(link["title"], MAX_TEXT)
         elif any_link:
             item["title"] = title_from_url(any_link.get("url", ""), any_link.get("site", ""))
+        elif wish:
+            item["title"] = _clean(wish, MAX_TEXT)
         elif media:
             photos = sum(1 for a in media if a["kind"] == "image")
             videos = len(media) - photos
@@ -366,7 +374,16 @@ class BucketList:
         `llm(messages) -> str` (the model's reply text). Returns a short report.
 
         Shared items and each person's private items are organized separately
-        (merges never cross them, and each gets its own morning note)."""
+        (merges never cross them, and each gets its own morning note).
+        Pictures the local model hasn't looked at yet are looked at first."""
+        if self.looker is not None:
+            from .bucket_media import look_missing
+            try:
+                n = await look_missing(self)
+                if n:
+                    log.info(f"[bucket] looked at {n} picture(s) before organizing")
+            except Exception as e:
+                log.warning(f"[bucket] looking at pictures failed: {e}")
         groups: dict[str, list[dict]] = {"": []}
         for i in self.data["items"]:
             key = i.get("owner", "") if i.get("private") else ""
@@ -436,9 +453,12 @@ Rules:
 - priority: 1 = soon / time-sensitive / easy win, 2 = normal, 3 = someday.
 - order: position inside its category (1 = first).
 - attachments: links (with their page title/description), photos and videos the
-  user shared. When the text is empty or just a link, title the item from the link
-  (e.g. a recipe page → "Cook <dish>", a place → "Visit <place>"). An item with only
-  photos/videos and no words keeps its title unless the user's words say more.
+  user shared. A photo or video comes with what was seen in it (what it shows, the
+  place if recognized, the activity, keywords, readable text). When the text is empty
+  or just a link or a picture, title the item from that (a recipe page → "Cook
+  <dish>", a place → "Visit <place>", a concert poster → "See <band> live"), and use
+  it for the category and the details too. The user's own words always win over
+  what a picture seems to show.
 - merge_into: when an item is the same wish as another, the id of the item to
   keep; otherwise null. Only merge true duplicates.
 - summary: at most two short, friendly sentences (under 40 words): what stands out, e.g. a good pick for
@@ -446,19 +466,23 @@ Rules:
 """
 
 
-def parse_plan(raw: str) -> dict | None:
-    """The JSON object in the model's reply (tolerates code fences / prose)."""
+def parse_plan_object(raw: str):
+    """The JSON object in a model's reply (tolerates code fences / prose), or None."""
     if not raw:
         return None
-    s = raw.strip()
-    s = re.sub(r"^```(?:json)?|```$", "", s, flags=re.M).strip()
+    s = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
     start, end = s.find("{"), s.rfind("}")
     if start < 0 or end <= start:
         return None
     try:
-        plan = json.loads(s[start:end + 1])
+        return json.loads(s[start:end + 1])
     except json.JSONDecodeError:
         return None
+
+
+def parse_plan(raw: str) -> dict | None:
+    """The organizer's plan in the model's reply, or None."""
+    plan = parse_plan_object(raw)
     if not isinstance(plan, dict) or not isinstance(plan.get("items"), list):
         return None
     return plan
@@ -556,11 +580,18 @@ def attachment_summary(item: dict) -> list[str]:
         if a["kind"] == "link":
             bits = [a.get("title") or "", a.get("site") or "", a.get("description") or ""]
             out.append("link: " + " — ".join(b for b in bits if b) + f" <{a.get('url', '')}>")
-        elif a["kind"] == "image":
-            out.append("photo")
-        elif a["kind"] == "video":
+        elif a["kind"] in ("image", "video"):
             d = int(a.get("duration") or 0)
-            out.append(f"video {d // 60}:{d % 60:02d}" if d else "video")
+            what = "photo" if a["kind"] == "image" else (f"video {d // 60}:{d % 60:02d}" if d else "video")
+            seen = a.get("seen") or {}
+            bits = [seen.get("description", "")]
+            for k, label in (("place", "place"), ("activity", "activity"), ("text", "text")):
+                if seen.get(k):
+                    bits.append(f"{label}: {seen[k]}")
+            if seen.get("tags"):
+                bits.append("tags: " + ", ".join(seen["tags"]))
+            bits = [b for b in bits if b]
+            out.append(f"{what}: " + "; ".join(bits) if bits else what)
     return out
 
 

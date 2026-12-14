@@ -660,6 +660,8 @@ async def lifespan(app: FastAPI):
         await broadcast_force_action(state, msg)
         await _push_to_rpi(state, msg)
     state.bucket.listeners.append(_bucket_changed)
+    from .bucket_media import vision_caller as _bucket_vision
+    state.bucket.looker = _bucket_vision(state)
     state.bucket_task = asyncio.create_task(_bucket.run_daily(state, state.bucket, _bucket.model_caller(state)))
 
     # Persistent conversation log (postgres). connect() is backgrounded with

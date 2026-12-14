@@ -499,7 +499,15 @@ image 8 MB), and the preview image is re-encoded and stored locally. Photos go t
 web chat's image sandbox (PIL in an isolated subprocess). Videos are moved aside as `.in`
 files (never served) and transcoded one at a time with the web chat's ffmpeg settings. An
 item with no words gets a placeholder title from its first link or its media; the
-organizer sees link titles and descriptions and names the item properly. A merge moves the
+organizer sees link titles and descriptions and names the item properly. Each stored photo
+(and each video's poster frame) is shown to the same local model in the background, one
+at a time, at 1024 px. Its JSON answer goes on the attachment as `seen`: a description,
+a place only when clearly recognized, an activity, keywords, readable text and a
+bucket-list-style `wish`. A wordless item takes the `wish` as its placeholder title. The
+organizer and the agent get `seen` in the attachment line instead of a bare "photo", so
+pictures drive the title, category and details, while the user's own words still win.
+Pictures with no `seen` yet (the model was down, or older items) are looked at before each
+tidy-up. An unusable answer is retried up to three times. A merge moves the
 duplicate's attachments onto the kept item. Android's share target is a native
 `ShareActivity` that reads the token and the home/gateway choice from the widget's
 encrypted store, so sharing never boots the WebView. The iPhone's is a share extension

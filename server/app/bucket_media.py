@@ -6,6 +6,13 @@
 - A photo is re-encoded right away (JPEG ≤1600 px + a 480 px thumb).
 - A video is attached at once as "processing" and transcoded in the background
   (H.264 ≤720 px, ≤3 min, plus a poster thumb), one at a time.
+- Once a photo is stored (or a video has its poster frame), PAL's local
+  model looks at it in the background and the attachment gets `seen`:
+  {description, place, activity, tags, text, wish}. The morning tidy-up and
+  the agent read that instead of just "photo", so a picture-only item gets a
+  real title, category and details. Nothing leaves the house: it's the same
+  local model as the tidy-up. Pictures it never got to (model down, older
+  items) are looked at before the next tidy-up.
 Files live in runtime/bucket_media/ under random 24-hex names.
 """
 from __future__ import annotations
@@ -23,6 +30,8 @@ log = logging.getLogger("hal.bucket")
 MAX_UPLOAD = 300 * 1024 * 1024
 VIDEO_MAX_S = 180
 _video_slot = asyncio.Semaphore(1)
+_look_slot = asyncio.Semaphore(1)
+LOOK_TRIES = 3          # a picture the model keeps failing on is left alone
 _tasks: set[asyncio.Task] = set()
 
 
@@ -131,6 +140,8 @@ async def attach_file(bucket, item_id: str, raw_path: str, mime: str) -> dict | 
             if att is None:
                 for p in (fpath, tpath):
                     os.remove(p)
+            else:
+                schedule_look(bucket, item_id, att["id"])
             return att
         if mime.startswith("video/"):
             name = _name()
@@ -167,6 +178,8 @@ async def _finish_video(bucket, item_id: str, att_id: str, src: str, name: str) 
                 for p in (fpath, tpath):
                     if os.path.exists(p):
                         os.remove(p)
+            else:
+                schedule_look(bucket, item_id, att_id)
         else:
             await bucket.update_attachment(item_id, att_id, status="failed")
     except Exception as e:
@@ -185,3 +198,116 @@ async def attach_existing(bucket, item_id: str, path: str, kind: str) -> dict | 
     os.close(fd)
     shutil.copyfile(path, tmp)
     return await attach_file(bucket, item_id, tmp, "image/jpeg" if kind == "image" else "video/mp4")
+
+
+# ---- what's in the picture (local model) ---------------------------------------------------
+
+LOOK_PROMPT = """Someone added this picture to their bucket list: things they want to do,
+see, learn or try one day. Say what it shows so the list can be organized. Return ONLY
+a JSON object:
+
+{"description": "one plain sentence: what the picture shows",
+ "place": "the named place or landmark, only if you clearly recognize it, else \"\"",
+ "activity": "what someone would want to do here, a few words (e.g. hike, see the northern lights, cook this dish), else \"\"",
+ "tags": ["2 to 6 short lowercase keywords"],
+ "text": "readable text that matters (a sign, a menu, a title, a poster), else \"\"",
+ "wish": "a short bucket-list title in the imperative, e.g. \"Visit Lofoten\", \"Cook ramen\", \"See Radiohead live\""}
+
+Never guess a name you aren't sure of: describe it instead ("a fjord village", not a town
+name). The wish must follow from what is clearly visible."""
+
+
+def _clip(v, n: int) -> str:
+    return " ".join(str(v or "").split())[:n]
+
+
+def parse_seen(raw: str) -> dict | None:
+    """The model's answer → a clean `seen` dict, or None when it isn't usable."""
+    from .bucket_list import parse_plan_object
+    d = parse_plan_object(raw)
+    if not isinstance(d, dict):
+        return None
+    seen = {"description": _clip(d.get("description"), 300), "place": _clip(d.get("place"), 80),
+            "activity": _clip(d.get("activity"), 80), "text": _clip(d.get("text"), 200),
+            "wish": _clip(d.get("wish"), 80),
+            "tags": [t for t in (_clip(x, 30).lower() for x in (d.get("tags") or [])[:6]
+                                 if isinstance(x, str)) if t]}
+    return seen if seen["description"] else None
+
+
+def vision_caller(state):
+    """look(jpeg_path) -> the model's reply text, on PAL's local model."""
+    async def look(path: str) -> str:
+        from .webchat import data_url
+        conv = getattr(state, "conversation", None)
+        vllm = getattr(conv, "vllm", None) if conv is not None else None
+        if vllm is None:
+            raise RuntimeError("the local model isn't available")
+        messages = [{"role": "user", "content": [
+            {"type": "text", "text": LOOK_PROMPT},
+            {"type": "image_url", "image_url": {"url": data_url(path)}}]}]
+        resp, _usage = await vllm.chat(messages, None, max_tokens=500, temperature=0.2)
+        return (resp.get("message", {}) or {}).get("content") or ""
+    return look
+
+
+def _picture(bucket, att: dict) -> str | None:
+    """The file to show the model: the photo itself, or a video's poster frame."""
+    name = att.get("file") if att.get("kind") == "image" else att.get("thumb")
+    return bucket.media_path(name or "")
+
+
+def needs_look(att: dict) -> bool:
+    return (att.get("kind") in ("image", "video") and att.get("status") == "ready"
+            and "seen" not in att and int(att.get("look_tries") or 0) < LOOK_TRIES)
+
+
+async def look_at(bucket, item_id: str, att_id: str) -> bool:
+    """Have the local model look at one attachment; True when it got a `seen`."""
+    from .webchat import make_image
+    looker = getattr(bucket, "looker", None)
+    if looker is None:
+        return False
+    async with _look_slot:
+        item = bucket.get(item_id)
+        att = next((a for a in (item or {}).get("attachments", []) if a["id"] == att_id), None)
+        if att is None or not needs_look(att):
+            return False
+        src = _picture(bucket, att)
+        if not src:
+            return False
+        fd, small = tempfile.mkstemp(dir=bucket.media_dir, suffix=".jpg")
+        os.close(fd)
+        try:
+            if not await make_image(src, small, edge=1024):
+                return False
+            raw = await looker(small)
+            seen = parse_seen(raw)
+        except Exception as e:
+            log.info(f"[bucket] couldn't look at {att_id}: {e}")
+            seen = None
+        finally:
+            if os.path.exists(small):
+                os.remove(small)
+        if seen is None:
+            await bucket.update_attachment(item_id, att_id, look_tries=int(att.get("look_tries") or 0) + 1,
+                                           quiet=True)
+            return False
+        await bucket.update_attachment(item_id, att_id, seen=seen)
+        return True
+
+
+def schedule_look(bucket, item_id: str, att_id: str) -> None:
+    if getattr(bucket, "looker", None) is not None:
+        _spawn(look_at(bucket, item_id, att_id))
+
+
+async def look_missing(bucket, limit: int = 30) -> int:
+    """Look at pictures that never got a `seen` (before the tidy-up)."""
+    todo = [(i["id"], a["id"]) for i in bucket.items() if i["status"] == "open"
+            for a in i.get("attachments", []) if needs_look(a)][:limit]
+    n = 0
+    for item_id, att_id in todo:
+        if await look_at(bucket, item_id, att_id):
+            n += 1
+    return n

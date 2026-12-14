@@ -308,3 +308,101 @@ def test_titles_for_wordless_shares():
             "attachments": [{"kind": "image"}, {"kind": "video"}, {"kind": "image"}]}
     bl.BucketList._retitle(item)
     assert item["title"] == "Photos and video shared by Fold"
+
+
+# ---- the local model looks at pictures --------------------------------------------------------
+
+_SEEN = json.dumps({"description": "Green northern lights over a snowy fjord at night.",
+                    "place": "", "activity": "see the northern lights", "tags": ["Aurora", "norway", "winter"],
+                    "text": "", "wish": "See the northern lights"})
+
+
+@pytest.mark.asyncio
+async def test_a_photo_is_looked_at_and_names_a_wordless_item(store, tmp_path):
+    shown = []
+
+    async def looker(path):
+        from PIL import Image
+        with Image.open(path) as im:
+            shown.append(max(im.size))
+        return "```json\n" + _SEEN + "\n```"
+    store.looker = looker
+    item = await store.add("", added_by="Pixel", shared=True)
+    raw = tmp_path / "up.in"
+    raw.write_bytes(_png(3000, 2000))
+    await bm.attach_file(store, item["id"], str(raw), "image/png")
+    await _drain()
+    got = store.get(item["id"])
+    seen = got["attachments"][0]["seen"]
+    assert shown == [1024]                       # a smaller copy, not the 1600 px original
+    assert seen["tags"] == ["aurora", "norway", "winter"]
+    assert got["title"] == "See the northern lights"
+    line = bl.attachment_summary(got)[0]
+    assert line.startswith("photo: Green northern lights") and "activity: see the northern lights" in line
+    assert not [n for n in os.listdir(store.media_dir) if n.startswith("tmp")]
+
+
+@pytest.mark.asyncio
+async def test_words_win_over_the_picture(store, tmp_path):
+    async def looker(path):
+        return _SEEN
+    store.looker = looker
+    item = await store.add("Trip to Tromsø with the kids", shared=True)
+    raw = tmp_path / "up.in"
+    raw.write_bytes(_png())
+    await bm.attach_file(store, item["id"], str(raw), "image/png")
+    await _drain()
+    got = store.get(item["id"])
+    assert got["title"] == "Trip to Tromsø with the kids" and got["attachments"][0]["seen"]
+
+
+@pytest.mark.asyncio
+async def test_unusable_answers_are_retried_a_few_times_then_left(store, tmp_path):
+    calls = []
+
+    async def looker(path):
+        calls.append(path)
+        return "I can't tell."
+    store.looker = looker
+    item = await store.add("", shared=True)
+    raw = tmp_path / "up.in"
+    raw.write_bytes(_png())
+    att = await bm.attach_file(store, item["id"], str(raw), "image/png")
+    await _drain()
+    assert len(calls) == 1 and "seen" not in store.get(item["id"])["attachments"][0]
+    for _ in range(5):
+        await bm.look_missing(store)
+    assert len(calls) == bm.LOOK_TRIES
+    assert store.get(item["id"])["attachments"][0]["look_tries"] == bm.LOOK_TRIES
+
+
+@pytest.mark.asyncio
+async def test_the_tidy_up_looks_at_pictures_first_and_sees_them(store, tmp_path):
+    item = await store.add("", added_by="Pixel", shared=True)
+    raw = tmp_path / "up.in"
+    raw.write_bytes(_png())
+    await bm.attach_file(store, item["id"], str(raw), "image/png")   # no looker yet: model was down
+
+    async def looker(path):
+        return _SEEN
+    store.looker = looker
+    asked = []
+
+    async def llm(messages):
+        asked.append(json.loads(messages[1]["content"]))
+        return json.dumps({"categories": ["Travel"], "items": [
+            {"id": item["id"], "title": "See the aurora in Norway", "category": "Travel",
+             "details": "Best from late September to March.", "priority": 2, "order": 1}],
+            "summary": "One for this winter."})
+    await store.organize(llm)
+    sent = asked[0]["items"][0]["attachments"][0]
+    assert "northern lights" in sent and "tags: aurora, norway, winter" in sent
+    got = store.get(item["id"])
+    assert got["title"] == "See the aurora in Norway" and got["category"] == "Travel"
+
+
+def test_parse_seen():
+    assert bm.parse_seen("nope") is None
+    assert bm.parse_seen('{"description": ""}') is None
+    s = bm.parse_seen('{"description": "A bowl of ramen.", "tags": ["Food", 3, ""], "wish": "Cook ramen"}')
+    assert s["tags"] == ["food"] and s["wish"] == "Cook ramen" and s["place"] == ""
