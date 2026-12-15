@@ -204,6 +204,9 @@ A shared list of the things the household wants to do, see, learn or try one day
   bucket list*, and it uploads without opening the app. Links get their page title,
   description and preview picture. An item shared with no words is named after its link,
   or "Photo shared by …" until the morning tidy-up or you rename it.
+- **From voice notes**: when a voice note mentions something you'd like to do one day ("…and some
+  day I want to see the northern lights"), PAL also puts it on the list. Errands and reminders
+  stay notes; a private note adds private items. Settings page → *Add wishes from voice notes*.
 - **In the apps**: the bucket list button next to the notes button opens the list. Add items,
   tap the circle to tick one off, rename or delete from the ⋯ menu, or tidy it up right away.
   The hub shows the same view (read-only) when you ask for it.

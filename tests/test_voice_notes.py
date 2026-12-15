@@ -617,3 +617,13 @@ async def test_only_a_persons_device_can_change_who_sees_a_note(notes_state, tmp
     assert out == {"id": 3, "private": True}
     notes_state.conversation_log.set_note_private.assert_awaited_once_with(3, papa, True)
     assert _status(await routes_notes.patch_note(3, req("full_tok", {"private": "yes"}))) == 400
+
+
+@pytest.mark.asyncio
+async def test_note_is_checked_for_bucket_list_wishes(notes_state, monkeypatch):
+    from server.app import note_bucket
+    seen = []
+    monkeypatch.setattr(note_bucket, "schedule", lambda st, note: seen.append(note))
+    body = np.full(16000, 0.1, dtype=np.float32).tobytes()
+    assert _status(await routes_notes.post_satellite_note(_req(body=body))) == 200
+    assert seen and seen[0]["id"] == 11 and seen[0]["text"] == "remember the milk"

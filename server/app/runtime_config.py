@@ -84,6 +84,7 @@ DEFAULT_KEYS: dict[str, tuple[str, Any]] = {
     "bucket_organize_enabled":   ("PAL_BUCKET_ORGANIZE", True),
     "bucket_organize_time":      ("PAL_BUCKET_ORGANIZE_TIME", "07:00"),
     "bucket_calendar":           ("PAL_BUCKET_CALENDAR", ""),
+    "notes_to_bucket":           ("PAL_NOTES_TO_BUCKET", True),
     "people_private_local":      ("PAL_PEOPLE_PRIVATE_LOCAL", True),
 }
 

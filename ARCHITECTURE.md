@@ -511,6 +511,12 @@ Pictures with no `seen` yet (the model was down, or older items) are looked at b
 tidy-up. An unusable answer is retried up to three times. `seen.v` is the prompt version:
 pictures seen by an older prompt are looked at again.
 
+**Wishes from voice notes** (`note_bucket.py`). After `/api/satellite/note` stores a note, a
+background task asks the local model (`model_caller`) for the wishes in it, given the open
+titles its audience already sees, and adds each with the note's owner/privacy (`added_by` = the
+device). Errands and reminders are not wishes. It never delays or fails the note; settings
+page `notes_to_bucket` (default on) switches it.
+
 **Dates from pictures → calendar** (`bucket_calendar.py`). The same look also returns
 `event` when a picture clearly shows one dated event (an appointment card, a ticket, an
 invitation, a booking), with a year inferred from today when none is printed. PAL then adds

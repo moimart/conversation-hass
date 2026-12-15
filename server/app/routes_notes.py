@@ -240,6 +240,10 @@ async def post_satellite_note(request: Request):
                                 owner=owner, private=bool(owner)) if store else None
     log.info(f"[notes] {duration_s:.1f}s note from {origin or '?'}: "
              f"{len(text)} chars, stored={note is not None}")
+    # Does the note hold a wish for the bucket list? (background, local model)
+    from . import note_bucket
+    note_bucket.schedule(state, note or {"id": None, "text": text, "origin": origin,
+                                         "owner": owner, "private": bool(owner)})
     if note is None:
         # Never lose a transcription: hand the text back even when it
         # couldn't be persisted.

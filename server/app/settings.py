@@ -7,7 +7,7 @@ env var on first boot), validated here and applied live — no restart:
   phone      phone_greeting, phone_barge_in, phone_idle_s, phone_voice
   kiosk      kiosk_snapshot_s, sendspin_pause_during_tts, sendspin_player_entity
   webchat    webchat_enabled, webchat_theme
-  bucket     bucket_organize_enabled, bucket_organize_time, bucket_calendar
+  bucket     bucket_organize_enabled, bucket_organize_time, bucket_calendar, notes_to_bucket
   people     people_private_local (only an admin may change it)
 
 Plus the persona (PAL's system prompt): an edited copy is kept in
@@ -92,6 +92,10 @@ SETTINGS: tuple[Setting, ...] = (
             "an invitation), PAL puts it in a calendar by itself. Automatic picks the calendar the "
             "event belongs in. Private items only go to their owner's own calendar (Household).",
             max_len=120),
+    Setting("notes_to_bucket", "bucket", "bool", "Add wishes from voice notes",
+            "When a voice note mentions something you'd like to do one day (a trip, a skill, "
+            "an experience), PAL also puts it on the bucket list. Errands and reminders stay "
+            "notes. A private note adds private items."),
     Setting("people_private_local", "people", "bool", "Keep personal things away from cloud AI",
             "When PAL answers with a cloud model, or a Claude connection asks, it sees only what "
             "the household shares, never anyone's private notes, list items or conversations."),
