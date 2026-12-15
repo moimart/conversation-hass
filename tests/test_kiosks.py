@@ -364,3 +364,21 @@ def test_pi_sends_its_kiosk_id(monkeypatch):
     monkeypatch.setenv("KIOSK_NAME", "Guest room")
     assert ns["kiosk_query"](48000) == "?kiosk=bedroom&name=Guest+room&rate=48000"
     assert ns["kiosk_query"]() == "?kiosk=bedroom&name=Guest+room"
+
+
+def test_pi_builds_its_url_from_a_real_attribute():
+    """Regression: the ws URL used self.sample_rate, which AudioManager doesn't
+    have — the hub's audio service crashed at start."""
+    import ast
+    import pathlib
+    path = pathlib.Path(__file__).resolve().parents[1] / "rpi" / "audio_streamer" / "main.py"
+    tree = ast.parse(path.read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AudioManager")
+    init = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__")
+    assigned = {t.attr for n in ast.walk(init) if isinstance(n, (ast.Assign, ast.AnnAssign))
+                for t in (n.targets if isinstance(n, ast.Assign) else [n.target])
+                if isinstance(t, ast.Attribute)}
+    used = {n.args[0].attr for n in ast.walk(cls) if isinstance(n, ast.Call)
+            and getattr(n.func, "id", "") == "kiosk_query" and n.args
+            and isinstance(n.args[0], ast.Attribute)}
+    assert used and used <= assigned

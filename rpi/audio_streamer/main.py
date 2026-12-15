@@ -694,7 +694,7 @@ class AudioManager:
         loop = asyncio.get_event_loop()
         stream = await loop.run_in_executor(None, self.open_input_stream)
 
-        uri = f"ws://{self.ai_server_host}:8765/ws/audio{kiosk_query(self.sample_rate)}"
+        uri = f"ws://{self.ai_server_host}:8765/ws/audio{kiosk_query(self.device_rate)}"
 
         # How long to let a single WS connection live before forcing a fresh
         # reconnect. Defensive against a class of bugs where the websockets
