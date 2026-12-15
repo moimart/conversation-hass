@@ -8,6 +8,44 @@ from .phonebook import PhonebookError, check_number, clean_number
 log = logging.getLogger("hal.phonebook")
 
 
+def put_through(state, o: str, target: str) -> str:
+    """Forward the live phone call from origin `o` to `target` (a phonebook
+    name or an extension). Returns the line to say; the forward is armed only
+    when it starts with "Putting you through"."""
+    from .phone import PHONE_PREFIX, active_call, request_forward
+    call = active_call(o)
+    if call is None:
+        return "The call has already ended."
+    if not call.call_id:
+        return ("The phone system doesn't support putting calls through yet "
+                "(its dialplan must pass the call id).")
+    target = (target or "").strip()
+    if not target:
+        return "Who should I put you through to?"
+    b = getattr(state, "phonebook", None)
+    name = ""
+    entries = b.find(target) if b is not None else []
+    if len(entries) == 1:
+        name, number = entries[0]["name"], entries[0]["number"]
+    elif len(entries) > 1:
+        return ("More than one phone matches: "
+                + ", ".join(e["name"] for e in entries) + ". Ask which one.")
+    else:
+        try:
+            number = check_number(target)
+        except PhonebookError:
+            if clean_number(target).lstrip("+").isdigit():
+                return ("Only the house's own phones for now: calls outside the "
+                        "house aren't set up yet.")
+            return (f"I don't know the '{target}' phone yet. Ask for its extension, "
+                    "save it with phonebook_save, then put the call through.")
+    if number == o[len(PHONE_PREFIX):]:
+        return "That's the phone you're calling from."
+    request_forward(call, number)
+    log.info(f"[phonebook] {o} → forward to {number} ({name or 'by number'})")
+    return f"Putting you through to {name or 'extension ' + number}."
+
+
 def register(tools, state) -> None:
     def book():
         return getattr(state, "phonebook", None)
@@ -102,42 +140,12 @@ def register(tools, state) -> None:
         return f"Removed {e['name']} ({e['number']}) from the phonebook."
 
     async def forward(args: dict) -> str:
-        from .phone import PHONE_PREFIX, active_call, is_phone_origin, request_forward
+        from .phone import is_phone_origin
         o = origin()
         if getattr(state, "webchat_sink", None) is not None or not is_phone_origin(o):
             return ("Putting a call through only works during a phone call to PAL. "
                     "From here, use an intercom call instead.")
-        call = active_call(o)
-        if call is None:
-            return "The call has already ended."
-        if not call.call_id:
-            return ("The phone system doesn't support putting calls through yet "
-                    "(its dialplan must pass the call id).")
-        target = str(args.get("to") or "").strip()
-        if not target:
-            return "Who should I put you through to?"
-        b = book()
-        name = ""
-        entries = b.find(target) if b is not None else []
-        if len(entries) == 1:
-            name, number = entries[0]["name"], entries[0]["number"]
-        elif len(entries) > 1:
-            return ("More than one phone matches: "
-                    + ", ".join(e["name"] for e in entries) + ". Ask which one.")
-        else:
-            try:
-                number = check_number(target)
-            except PhonebookError:
-                if clean_number(target).lstrip("+").isdigit():
-                    return ("Only the house's own phones for now: calls outside the "
-                            "house aren't set up yet.")
-                return (f"I don't know the '{target}' phone yet. Ask for its extension, "
-                        "save it with phonebook_save, then put the call through.")
-        if number == o[len(PHONE_PREFIX):]:
-            return "That's the phone you're calling from."
-        request_forward(call, number)
-        log.info(f"[phonebook] {o} → forward to {number} ({name or 'by number'})")
-        return f"Putting you through to {name or 'extension ' + number}."
+        return put_through(state, o, str(args.get("to") or ""))
 
     tools.register(
         "phonebook_save",

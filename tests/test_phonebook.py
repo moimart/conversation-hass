@@ -224,6 +224,89 @@ async def test_call_hangs_up_after_the_forward_reply():
     assert phone.take_forward("c-1") == "102"
 
 
+def _call_with(transcript, reply, forward_in_tool=False, missed="", put_through=None):
+    from tests.test_phone import FakeLine, make_wav
+    line = FakeLine()
+    turns = []
+
+    async def transcribe(pcm):
+        return transcript
+
+    async def run_turn(origin, text):
+        turns.append(text)
+        if forward_in_tool:
+            phone.request_forward(call, "102")
+        return reply, make_wav(0.2)
+
+    async def synthesize(text, origin):
+        turns.append(("said", text))
+        return make_wav(0.1)
+
+    call = phone.PhoneCall(send_text=line.send_text, send_bytes=line.send_bytes,
+                           receive=line.receive, transcribe=transcribe, run_turn=run_turn,
+                           synthesize=synthesize, speech_prob=lambda c: 1.0 if any(c) else 0.0,
+                           caller="101", call_id="c-2", greeting="", missed=missed,
+                           put_through=put_through)
+    call.endpointer = phone.Endpointer(lambda c: 1.0 if any(c) else 0.0, end_s=0.2)
+    return line, call, turns
+
+
+async def _one_turn(line, call, hangs_up=True):
+    from tests.test_phone import loud, quiet
+    phone.register_call(call)
+    task = asyncio.create_task(call.run())
+    await line.inbox.put(("text", json.dumps({"event": "MEDIA_START", "optimal_frame_size": 640})))
+    await line.inbox.put(("bytes", loud(20) + quiet(10)))
+    if not hangs_up:
+        for _ in range(100):
+            if call.turns and call._turn_task is not None and call._turn_task.done():
+                break
+            await asyncio.sleep(0.02)
+        await line.inbox.put(("close", None))
+    await asyncio.wait_for(task, 5)
+
+
+def test_claimed_forward():
+    assert phone.claimed_forward("Putting you through to 102 now.") == "102"
+    assert phone.claimed_forward("Putting you through to extension 103.") == "103"
+    assert phone.claimed_forward("Connecting you to the kitchen, one moment.") == "the kitchen"
+    assert phone.claimed_forward("I'll put you on hold.") == ""
+    assert phone.claimed_forward("Sure.") == ""
+
+
+@pytest.mark.asyncio
+async def test_a_claimed_forward_without_the_tool_still_forwards(tmp_path):
+    """Live bug (Dec 15): the model said "Putting you through to 102 now." without
+    calling forward_call, so the call just ended."""
+    from server.app.phonebook_tools import put_through
+    state = SimpleNamespace(phonebook=None)
+    line, call, _ = _call_with("put me through 102", "Putting you through to 102 now.",
+                               put_through=lambda o, t: put_through(state, o, t))
+    await _one_turn(line, call)
+    assert call.forward_to == "102"
+    assert line.commands()[-1] == "HANGUP"
+    assert phone.take_forward("c-2") == "102"
+
+
+@pytest.mark.asyncio
+async def test_a_claim_that_cannot_be_done_is_corrected():
+    line, call, turns = _call_with("put me through to the garage",
+                                   "Putting you through to the garage.",
+                                   put_through=lambda o, t: "I don't know the 'garage' phone yet.")
+    await _one_turn(line, call, hangs_up=False)
+    assert call.forward_to == ""
+    assert ("said", "I don't know the 'garage' phone yet.") in turns
+
+
+@pytest.mark.asyncio
+async def test_try_again_after_nobody_answered_names_the_phone():
+    line, call, turns = _call_with("Call it again.", "Putting you through to extension 102.",
+                                   forward_in_tool=True, missed="102")
+    await _one_turn(line, call)
+    assert turns[0] == "Put me through to 102 again."
+    assert phone.take_forward("c-2") == "102"
+
+
 # ---- the dialplan's question ---------------------------------------------------------
 
 def test_forward_route(monkeypatch):
@@ -263,6 +346,8 @@ def test_gateway_does_not_proxy_the_forward_route():
     ("Put me through to the kitchen", "the kitchen"),
     ("could you call the office for me please", "the office"),
     ("connect me to 103.", "103"),
+    ("Put me through 102.", "102"),                 # no "to" (missed live, Dec 15)
+    ("Can you put me through 102?", "102"),
     ("ring Mama's phone", "Mama's phone"),
 ])
 def test_phone_turns_forward_instead_of_intercom(text, target):

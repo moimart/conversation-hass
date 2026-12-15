@@ -293,7 +293,7 @@ _INTENT_HINTS: list = [
 
 _FORWARD_RE = re.compile(
     r"\b(?:put|patch|transfer|connect|forward|send|pass)\s+(?:me|us|this(?:\s+call)?|the\s+call|it)\s+"
-    r"(?:through\s+|over\s+|on\s+)?(?:to|with)\s+(?P<target>.+?)\s*[.!?]*$"
+    r"(?:through\s+(?:to\s+)?|(?:over\s+|on\s+)?(?:to|with)\s+)(?P<target>.+?)\s*[.!?]*$"
     r"|^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:call|ring|dial)\s+(?P<target2>.+?)"
     r"(?:\s+for\s+me)?\s*[.!?]*$", re.I)
 

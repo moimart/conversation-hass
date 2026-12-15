@@ -205,6 +205,8 @@ class PhoneCall:
                  speech_prob: Callable[[bytes], float],
                  caller: str | None = None,
                  call_id: str = "",
+                 missed: str = "",
+                 put_through: Callable[[str, str], str] | None = None,
                  greeting: str = "How can I help you?",
                  barge_in: bool = True, idle_timeout_s: float = 120.0,
                  max_call_s: float = 1800.0):
@@ -218,6 +220,11 @@ class PhoneCall:
         self.origin = phone_origin(caller)
         self.call_id = re.sub(r"[^0-9A-Za-z._-]", "", call_id or "")[:64]
         self.forward_to = ""         # set by forward_call: hang up, the PBX rings it
+        # The phone nobody answered on the last forward ("try again" rings it).
+        self.missed = re.sub(r"[^0-9]", "", missed or "")[:6]
+        # (origin, target) -> line to say; arms forward_to. The backstop for a
+        # reply that says "putting you through" without calling forward_call.
+        self._put_through = put_through
         self.greeting = greeting
         self.barge_in = barge_in
         self.idle_timeout_s = idle_timeout_s
@@ -313,9 +320,21 @@ class PhoneCall:
             self._hangup_after_play = True
             return
         self.turns += 1
+        if self.missed and _RETRY_RE.search(text):
+            # "try again" after nobody answered: say which phone, so the
+            # forward hint (and its guard) fire.
+            text = f"Put me through to {self.missed} again."
         reply, wav = await self._run_turn(self.origin, text)
         if self.closed:
             return
+        target = claimed_forward(reply)
+        if target and not self.forward_to and self._put_through is not None:
+            # The model said it but never called forward_call: do it now.
+            line = self._put_through(self.origin, target)
+            log.info(f"[phone] {self.origin}: reply claimed a forward to {target!r} "
+                     f"without the tool → {line!r}")
+            if not self.forward_to and line != reply:
+                reply, wav = line, None
         if not wav and reply:
             wav = await self._synthesize(reply, self.origin)
         pcm = await asyncio.to_thread(wav_to_pcm, wav) if wav else b""
@@ -457,6 +476,19 @@ def unregister_call(call: "PhoneCall") -> None:
 def active_call(origin: str | None) -> "PhoneCall | None":
     call = _active.get(origin or "")
     return call if call is not None and not call.closed else None
+
+
+_RETRY_RE = re.compile(
+    r"\b(?:try|call|ring|dial|put)\b[^.?!]{0,25}\bagain\b|\bretry\b|\bone more time\b", re.I)
+_CLAIM_RE = re.compile(
+    r"\b(?:putting|connecting|transferring)\s+you\s+(?:through\s+to|through|to)\s+"
+    r"(?:extension\s+)?(?P<t>[^.!?,;]+?)(?:\s+now)?\s*(?:[.!?,;]|$)", re.I)
+
+
+def claimed_forward(reply: str) -> str:
+    """The target of a reply like "Putting you through to 102 now.", else ""."""
+    m = _CLAIM_RE.search(reply or "")
+    return m.group("t").strip() if m else ""
 
 
 def request_forward(call: "PhoneCall", number: str) -> None:

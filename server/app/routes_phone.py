@@ -113,7 +113,8 @@ async def ws_phone(websocket: WebSocket):
         settings["greeting"] = missed_greeting(state, missed)
     call = PhoneCall(send_text=send_text, send_bytes=send_bytes, receive=receive,
                      transcribe=transcribe, run_turn=run_turn, synthesize=synthesize,
-                     speech_prob=prob, caller=caller, call_id=call_id, **settings)
+                     speech_prob=prob, caller=caller, call_id=call_id, missed=missed,
+                     put_through=lambda o, t: _put_through(state, o, t), **settings)
     register_call(call)
     try:
         await call.run()
@@ -125,6 +126,11 @@ async def ws_phone(websocket: WebSocket):
             await websocket.close()
         except Exception:
             pass
+
+
+def _put_through(state, o: str, target: str) -> str:
+    from .phonebook_tools import put_through
+    return put_through(state, o, target)
 
 
 def missed_greeting(state, number: str) -> str:
