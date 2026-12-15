@@ -30,7 +30,9 @@ adventure, a skill, a restaurant, a concert).
 NOT list items: plain facts, thoughts, feelings, or things that are already done.
 
 Return ONLY a JSON object: {"wishes": ["...", ...]}
-- Each one: a short title in the note's language, in the imperative, that keeps their
+- Write every title in the SAME language as the note (a German note gives German titles,
+  e.g. "Kochkurs in Italien machen"); never translate.
+- Each one: a short title in the imperative, that keeps their
   meaning (e.g. "Call the plumber about the boiler", "See the northern lights in Norway").
   Never invent something that isn't in the note.
 - One item per task; a shopping run is one item ("Buy milk, eggs and bread").
