@@ -20,7 +20,7 @@
 - 📅 **Pops up a calendar overlay** (month / week / day) pulled from any HA calendar, on voice or HA button
 - 📜 **Keeps a conversation log** — every request, answer, and announcement persisted forever in PostgreSQL, browsable full-screen on the hub (by voice or HA button) and in the companion app, with timestamps, origin labels (which phone asked, which channel announced), and inline thumbnails of every image shown on the orb
 - ⏲️ **Voice timers** — "set a timer for 5 minutes" from the hub or any phone; auto-named (Timer 1, Timer 2, …, templates configurable in any language), the asking device shows the last 10 seconds as a big countdown inside the orb, and **every** device announces when it's done. Mirrored to HA `timer.*` helpers for dashboards/automations, with an Active Timers MQTT sensor
-- 🪣 **A household bucket list** — *"add see the northern lights to my bucket list"*, *"I did the cooking class, tick it off"*, *"what's on our bucket list?"*. Add and tick off items by voice, in the apps, in the web chat, or from any MCP client. Every morning PAL's local model tidies it up: categories, clean titles, duplicates merged, priorities, and a short note on what stands out. Your own words are always kept. See [Bucket list](#bucket-list).
+- 🪣 **A household bucket list** (everyday to-dos and someday wishes) — *"add see the northern lights to my bucket list"*, *"I did the cooking class, tick it off"*, *"what's on our bucket list?"*. Add and tick off items by voice, in the apps, in the web chat, or from any MCP client. Every morning PAL's local model tidies it up: categories, clean titles, duplicates merged, priorities, and a short note on what stands out. Your own words are always kept. See [Bucket list](#bucket-list).
 - 🖼️ **Photo frame mode** — ambient full-screen image from a configurable HA `image.*` entity, white drop-shadow clock + Ken-Burns zoom, auto-crossfades when HA rotates the photo, dismisses on any hub action; **optional auto-activate after N minutes of inactivity**
 - 💤 **Display power (DPMS)** — actually powers the panel off (not just a black overlay), with optional idle auto-blank; wakes automatically on the next wake word / PTT / TTS / takeover. Same code path on RPi (Wayland) and x86 (Wayland or X11).
 - 🎯 **Wake word** *or* **Push-to-Talk** — your choice per situation (PTT triggerable from HA, an HTTP call, a WebSocket, or the desktop popup app)
@@ -204,9 +204,10 @@ A shared list of the things the household wants to do, see, learn or try one day
   bucket list*, and it uploads without opening the app. Links get their page title,
   description and preview picture. An item shared with no words is named after its link,
   or "Photo shared by …" until the morning tidy-up or you rename it.
-- **From voice notes**: when a voice note mentions something you'd like to do one day ("…and some
-  day I want to see the northern lights"), PAL also puts it on the list. Errands and reminders
-  stay notes; a private note adds private items. Settings page → *Add wishes from voice notes*.
+- **From voice notes**: when a voice note mentions things to do, everyday ones ("call the plumber
+  about the boiler") or someday wishes ("…and one day I want to see the northern lights"), PAL
+  also puts them on the list. A private note adds private items. Settings page → *Add to-dos from
+  voice notes*.
 - **In the apps**: the bucket list button next to the notes button opens the list. Add items,
   tap the circle to tick one off, rename or delete from the ⋯ menu, or tidy it up right away.
   The hub shows the same view (read-only) when you ask for it.

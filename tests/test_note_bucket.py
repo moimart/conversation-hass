@@ -28,7 +28,7 @@ def test_parse_wishes_tolerates_fences_and_junk():
     assert nb.parse_wishes(raw) == ["See the northern lights"]
     assert nb.parse_wishes("no idea") == []
     assert nb.parse_wishes('{"wishes": "x"}') == []
-    many = json.dumps({"wishes": [f"wish {i}" for i in range(9)]})
+    many = json.dumps({"wishes": [f"wish {i}" for i in range(15)]})
     assert len(nb.parse_wishes(many)) == nb.MAX_WISHES
 
 
@@ -54,8 +54,8 @@ async def test_private_note_gives_private_items_for_its_owner(state):
 
 
 @pytest.mark.asyncio
-async def test_no_wishes_adds_nothing(state):
-    note = {"id": 6, "text": "remember the dentist on Tuesday", "origin": "x"}
+async def test_nothing_to_do_adds_nothing(state):
+    note = {"id": 6, "text": "the weather was lovely today", "origin": "x"}
     assert await nb.from_note(state, note, _llm('{"wishes": []}')) == []
     assert state.bucket.items() == []
 

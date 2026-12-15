@@ -204,9 +204,9 @@ def register(tools, state, show_targets) -> None:
     ITEM = {"type": "string", "description": "Which item: its id (from list_bucket_list) or a few of its words"}
     tools.register(
         "add_to_bucket_list",
-        "Add something to the household's bucket list (things to do, see, learn or try one "
-        "day). Use for 'add X to my bucket list', 'put X on the bucket list', 'one day I want "
-        "to X, remember that'. Pass the wish in the user's words; the morning tidy-up sorts it. "
+        "Add something to the household's bucket list (everyday to-dos like errands, chores "
+        "and calls, and things to do, see, learn or try one day). Use for 'add X to my bucket "
+        "list', 'put X on the bucket list', 'one day I want to X, remember that'. Pass the item in the user's words; the morning tidy-up sorts it. "
         "A link the user gives goes in url; in the web chat, set attach=true when they sent a "
         "photo or video for it ('add this to my bucket list').",
         {"type": "object", "properties": {

@@ -1,11 +1,10 @@
 """Voice notes → bucket list.
 
-After a voice note is stored, the local model reads it and picks out any
-wishes in it ("one day I'd love to see the northern lights") — things to do,
-see, learn or try someday. Each one is added to the bucket list with the
+After a voice note is stored, the local model reads it and picks out the
+things to do in it: everyday ones ("call the plumber") and someday wishes
+("one day I'd love to see the northern lights"). Each one is added to the bucket list with the
 note's privacy: a person's private note gives private items for that person;
-a household note gives shared items. Errands, reminders and to-dos are not
-bucket-list items and are left alone.
+a household note gives shared items. Plain facts and thoughts add nothing.
 
 Runs in the background (the note is answered first) and is switched with the
 settings page's `notes_to_bucket`. The morning tidy-up refines the wording.
@@ -20,22 +19,24 @@ from .bucket_list import MAX_TEXT, parse_plan_object
 
 log = logging.getLogger("hal.notes")
 
-MAX_WISHES = 5
+MAX_WISHES = 10
 MAX_NOTE_CHARS = 6000
 
-PROMPT = """You read a voice note someone recorded and decide whether it contains wishes for
-their bucket list: things they want to do, see, visit, learn, try or experience one day
-(a trip, an adventure, a skill, a restaurant, a concert, a project for fun).
+PROMPT = """You read a voice note someone recorded and pick out the things to do in it for
+their household list. The list holds both everyday things (errands, chores, shopping, calls
+to make, things to fix, appointments to book or remember) and someday wishes (a trip, an
+adventure, a skill, a restaurant, a concert).
 
-NOT bucket-list items: errands, chores, shopping, appointments, reminders, work tasks,
-plain facts, feelings, or things that already happened.
+NOT list items: plain facts, thoughts, feelings, or things that are already done.
 
 Return ONLY a JSON object: {"wishes": ["...", ...]}
-- Each wish: a short title in the note's language that keeps their meaning
-  (e.g. "See the northern lights in Norway"). Never invent a wish that isn't in the note.
-- Leave out wishes already on the list (given as "already_on_list").
-- Most notes have none: then return {"wishes": []}.
-- At most 5."""
+- Each one: a short title in the note's language, in the imperative, that keeps their
+  meaning (e.g. "Call the plumber about the boiler", "See the northern lights in Norway").
+  Never invent something that isn't in the note.
+- One item per task; a shopping run is one item ("Buy milk, eggs and bread").
+- Leave out things already on the list (given as "already_on_list").
+- A note with nothing to do returns {"wishes": []}.
+- At most 10."""
 
 
 def enabled(state) -> bool:

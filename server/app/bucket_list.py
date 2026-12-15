@@ -1,4 +1,4 @@
-"""The household bucket list: things to do, see, learn or try one day.
+"""The household bucket list: everyday to-dos and things to do, see, learn or try one day.
 
 Items come in from anywhere (voice, the apps, the web chat, MCP) exactly as
 said. Every morning PAL hands the open items to its local model, which tidies
@@ -440,8 +440,8 @@ class BucketList:
         return report
 
 
-ORGANIZER_PROMPT = """You organize a household's bucket list: things they want to do, see, learn or
-try one day. You get the open items as JSON. Return ONLY a JSON object:
+ORGANIZER_PROMPT = """You organize a household's bucket list: everyday things to do (errands, chores,
+shopping, calls, fixes) and things they want to do, see, learn or try one day. You get the open items as JSON. Return ONLY a JSON object:
 
 {"categories": ["Travel", "Adventures", ...],      // the categories you used, best first
  "items": [{"id": "...", "title": "...", "category": "...", "details": "...",
@@ -453,7 +453,7 @@ Rules:
 - title: short and clear, in the user's language, keeps their meaning (fix typos,
   drop filler like "I want to"). Never invent a different goal.
 - category: 3 to 8 broad categories overall (e.g. Travel, Adventures, Learning,
-  Food & drink, Experiences, Home & making, Health, People). Reuse the current
+  Food & drink, Experiences, Home & making, Health, People, Errands, Chores). Reuse the current
   ones when they fit.
 - details: one short helpful line (best season, how to start, rough effort) or "".
   No prices you aren't sure of, no links.

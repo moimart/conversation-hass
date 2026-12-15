@@ -92,10 +92,10 @@ SETTINGS: tuple[Setting, ...] = (
             "an invitation), PAL puts it in a calendar by itself. Automatic picks the calendar the "
             "event belongs in. Private items only go to their owner's own calendar (Household).",
             max_len=120),
-    Setting("notes_to_bucket", "bucket", "bool", "Add wishes from voice notes",
-            "When a voice note mentions something you'd like to do one day (a trip, a skill, "
-            "an experience), PAL also puts it on the bucket list. Errands and reminders stay "
-            "notes. A private note adds private items."),
+    Setting("notes_to_bucket", "bucket", "bool", "Add to-dos from voice notes",
+            "When a voice note mentions things to do, everyday ones (an errand, a call, "
+            "something to fix) or someday wishes (a trip, a skill), PAL also puts them on the "
+            "bucket list. A private note adds private items."),
     Setting("people_private_local", "people", "bool", "Keep personal things away from cloud AI",
             "When PAL answers with a cloud model, or a Claude connection asks, it sees only what "
             "the household shares, never anyone's private notes, list items or conversations."),
