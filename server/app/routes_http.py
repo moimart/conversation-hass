@@ -287,9 +287,7 @@ async def post_command(request: Request, req: CommandRequest):
 
     # Feed directly to conversation manager (skip wake word). Tag the turn origin
     # so the response/state/TTS callbacks route to the same destination.
-    conversation._pending_origin = origin
-    conversation._command_buffer.append(text)
-    conversation._wake_detected = True  # bypass wake word check in on_silence
+    # (run_private: one turn at a time, the hub's own listening state untouched.)
 
     if req.wait_reply:
         # Synchronous mode: run the turn inline and hand back the reply text.
@@ -297,7 +295,7 @@ async def post_command(request: Request, req: CommandRequest):
         # reply channel. The kiosk/satellite delivery inside the turn still
         # happens exactly as in the async path.
         try:
-            await asyncio.wait_for(conversation.on_silence(), timeout=90.0)
+            await asyncio.wait_for(conversation.run_private(origin, text), timeout=90.0)
         except asyncio.TimeoutError:
             return {"status": "ok", "reply": "",
                     "message": "Timed out waiting for the reply"}
@@ -309,7 +307,7 @@ async def post_command(request: Request, req: CommandRequest):
         return {"status": "ok", "reply": reply}
 
     # Process immediately as a background task (like on_silence)
-    asyncio.create_task(conversation.on_silence())
+    asyncio.create_task(conversation.run_private(origin, text))
 
     return {"status": "ok", "message": "Command received"}
 
@@ -850,7 +848,14 @@ async def post_snapshot(request: Request):
     if not body:
         return {"status": "error", "message": "Empty body"}
 
-    if state.display_orientation == "portrait":
+    # An extra kiosk says which one it is (?kiosk=<id>); none = the main kiosk.
+    from .kiosks import clean_id, snapshot_rotation
+    kid = clean_id(request.query_params.get("kiosk"))
+    kiosk = state.kiosks.get(kid) if (kid and state.kiosks is not None) else None
+    if kid is not None and kiosk is None:
+        return Response(status_code=404)
+
+    if snapshot_rotation(state, kid) == "portrait":
         try:
             from PIL import Image
             img = Image.open(io.BytesIO(body))
@@ -860,6 +865,12 @@ async def post_snapshot(request: Request):
             body = buf.getvalue()
         except Exception as e:
             log.warning(f"Snapshot rotation failed: {e}")
+
+    if kiosk is not None:
+        kiosk.last_snapshot = body
+        if state.mqtt_bridge:
+            await state.mqtt_bridge.publish_kiosk_snapshot(kid, body)
+        return {"status": "ok", "size": len(body)}
 
     # Cache for GET /api/snapshot.jpg
     state.last_snapshot = body
@@ -875,7 +886,14 @@ async def post_snapshot(request: Request):
 async def get_snapshot(request: Request):
     """Return the most recent JPEG snapshot."""
     from .main import _get_state
+    from .kiosks import clean_id
     state = _get_state(request.app)
+    kid = clean_id(request.query_params.get("kiosk"))
+    if kid is not None:
+        kiosk = state.kiosks.get(kid) if (kid and state.kiosks is not None) else None
+        if kiosk is None or not kiosk.last_snapshot:
+            return Response(status_code=404)
+        return Response(content=kiosk.last_snapshot, media_type="image/jpeg")
     if not state.last_snapshot:
         return Response(status_code=404)
     return Response(content=state.last_snapshot, media_type="image/jpeg")

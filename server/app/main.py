@@ -119,6 +119,7 @@ class AppState:
     webchat: object | None = None       # webchat.WebChat
     bucket: object | None = None        # bucket_list.BucketList
     phonebook: object | None = None     # phonebook.Phonebook (house phone extensions)
+    kiosks: object | None = None        # kiosks.KioskRegistry (extra kiosks; the hub is audio_websocket)
     people: object | None = None        # people.People (who is who, whose devices)
     voices: object | None = None        # voice_id.Voices (who speaks to the hub)
     bucket_gate: object | None = None   # bucket_list.OrganizeGate ("organize now")
@@ -656,6 +657,8 @@ async def lifespan(app: FastAPI):
     state.bucket = _bucket.BucketList()
     from .phonebook import Phonebook as _Phonebook
     state.phonebook = _Phonebook()
+    from .kiosks import KioskRegistry as _KioskRegistry
+    state.kiosks = _KioskRegistry()
     state.bucket_gate = _bucket.OrganizeGate()
 
     async def _bucket_changed(change: dict) -> None:
@@ -696,6 +699,10 @@ async def lifespan(app: FastAPI):
         if origin is None and origin_token and str(origin_token).startswith("phone:"):
             from .phone import phone_label
             origin = phone_label(origin_token)
+        if origin is None and origin_token and str(origin_token).startswith("kiosk:"):
+            from .kiosks import id_of
+            k = state.kiosks.get(id_of(origin_token)) if state.kiosks is not None else None
+            origin = k.name if k is not None else "Kiosk"
         if origin is None and origin_token and state.pairing is not None:
             origin = state.pairing.device_name(origin_token)
         await state.conversation_log.log(kind, text, origin=origin, meta=meta,
@@ -1146,7 +1153,13 @@ async def broadcast_to_ui(state: AppState, msg: dict):
 
 async def send_to_device(state: AppState, token: str, msg: dict) -> bool:
     """Send a JSON message to ONE satellite device (by pairing token). Returns
-    False if the device isn't connected; deregisters it on send failure."""
+    False if the device isn't connected; deregisters it on send failure.
+    An extra kiosk's origin ("kiosk:<id>") goes to that kiosk's socket."""
+    if isinstance(token, str) and token.startswith("kiosk:"):
+        from . import kiosks
+        if msg.get("type") in kiosks.NOT_FOR_KIOSKS:
+            return False
+        return await kiosks.send(state, kiosks.id_of(token), msg)
     ws = state.satellite_ws.get(token)
     if ws is None:
         return False
@@ -1187,6 +1200,8 @@ async def send_to_satellites(state: AppState, msg: dict) -> int:
     for token in list(state.satellite_ws.keys()):
         if await send_to_device(state, token, msg):
             delivered += 1
+    from . import kiosks
+    delivered += await kiosks.broadcast(state, msg)     # extra kiosks: household too
     return delivered
 
 
@@ -1320,6 +1335,8 @@ async def speak_to_satellites(state: AppState, text: str, audio_bytes: bytes | N
                 "mime": "audio/wav", "seq": seq,
             })
             spoken += 1
+    from . import kiosks
+    spoken += await kiosks.speak_all(state, text, audio_bytes)    # extra kiosks
     return spoken
 
 

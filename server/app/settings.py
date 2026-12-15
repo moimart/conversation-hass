@@ -180,6 +180,9 @@ def apply_local(state, key: str, value: Any) -> None:
     """Put one setting into effect on the server objects (no I/O)."""
     if key == "end_of_speech_s" and getattr(state, "pipeline", None) is not None:
         state.pipeline.silence_threshold = float(value)
+        for k in getattr(getattr(state, "kiosks", None), "kiosks", {}).values():
+            if k.pipeline is not None:
+                k.pipeline.silence_threshold = float(value)
     elif key == "followup_window_s" and getattr(state, "conversation", None) is not None:
         state.conversation.followup_window = float(value)
     elif key == "reply_length" and getattr(state, "conversation", None) is not None:
@@ -216,6 +219,8 @@ async def update(state, changes: dict) -> dict:
         asyncio.create_task(sync_all(state, state.bucket))     # dates already seen go in now
     if "kiosk_snapshot_s" in clean:
         await _push_to_rpi(state, kiosk_message(state.runtime_config))
+        from .kiosks import broadcast
+        await broadcast(state, kiosk_message(state.runtime_config))
     return values(state.runtime_config)
 
 

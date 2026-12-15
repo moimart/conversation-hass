@@ -278,6 +278,7 @@ def _settings_payload(state) -> dict:
         "phone": {"line_password": bool(os.environ.get("PAL_PHONE_KEY", "").strip())},
         "persona": {"text": persona, "edited": edited, "max": st.PERSONA_MAX},
         "kiosk": {"connected": getattr(state, "audio_websocket", None) is not None},
+        "kiosks": state.kiosks.summary() if getattr(state, "kiosks", None) is not None else [],
     }
 
 
@@ -351,3 +352,31 @@ async def reload_kiosk(request: Request):
         return _err(503, "the hub screen isn't connected")
     log.info("settings: hub screen reload requested")
     return {"ok": True}
+
+
+@router.post("/api/kiosks/{kid}/reload")
+async def reload_extra_kiosk(kid: str, request: Request):
+    from . import kiosks
+    state = _authorize(request)
+    if isinstance(state, Response):
+        return state
+    k = state.kiosks.get(kid) if state.kiosks is not None else None
+    if k is None:
+        return _err(404, "no such kiosk")
+    if not await kiosks.send(state, kid, {"type": "kiosk_reload"}):
+        return _err(503, f"{k.name} isn't connected")
+    return {"ok": True}
+
+
+@router.delete("/api/kiosks/{kid}")
+async def forget_kiosk(kid: str, request: Request):
+    """Forget an extra kiosk (and its HA device). A kiosk that's still running
+    comes back the next time it connects."""
+    from . import kiosks
+    state = _authorize(request)
+    if isinstance(state, Response):
+        return state
+    if not await kiosks.forget(state, kid):
+        return _err(404, "no such kiosk")
+    log.info(f"settings: kiosk {kid} forgotten")
+    return {"kiosks": state.kiosks.summary()}

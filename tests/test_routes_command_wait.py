@@ -31,6 +31,14 @@ def _conversation(reply="The lights are off."):
         conv.history.append({"role": "assistant", "content": reply})
 
     conv.on_silence = on_silence
+
+    async def run_private(origin, text):      # like ConversationManager.run_private
+        conv._pending_origin = origin
+        conv._command_buffer.append(text)
+        conv._wake_detected = True
+        await conv.on_silence()
+
+    conv.run_private = run_private
     return conv
 
 

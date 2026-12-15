@@ -440,6 +440,11 @@ class MQTTBridge:
         # switch payload (ON/OFF); the idle-blank timeout config lives in
         # the data-driven config registry (display_auto_off_seconds).
         self.on_display_set: Callable[[bool], Awaitable[None]] | None = None
+        # Extra kiosks (kiosks.py): each is its own HA device under
+        # hal/<device_id>/kiosk/<id>/...; one callback gets (kiosk id, key, payload).
+        self.on_kiosk_set: Callable[[str, str, str], Awaitable[None]] | None = None
+        # () -> the known kiosks.Kiosk objects, republished on every reconnect.
+        self.kiosks_provider: Callable[[], list] | None = None
         # Lists populated by main.py at startup so the select entities
         # advertise the right options. Empty lists publish a "none found"
         # placeholder so the entity still appears in HA.
@@ -1129,6 +1134,13 @@ class MQTTBridge:
                     await client.subscribe(f"{self.base}/photo_frame/show/set")
                     await client.subscribe(f"{self.base}/photo_frame/hide/set")
                     await client.subscribe(f"{self.base}/display/set")
+                    # Extra kiosks: their devices, state, and one wildcard for their controls.
+                    for _k in (self.kiosks_provider() if self.kiosks_provider else []):
+                        try:
+                            await self.publish_kiosk(_k, online=_k.connected)
+                        except Exception as e:
+                            log.warning(f"kiosk {_k.id}: republish failed: {e}")
+                    await client.subscribe(f"{self.base}/kiosk/+/+/set")
 
                     # Listen for messages
                     async for msg in client.messages:
@@ -1150,6 +1162,17 @@ class MQTTBridge:
         self._connected = False
 
     async def _handle_message(self, topic: str, raw_payload):
+        kiosk_prefix = f"{self.base}/kiosk/"
+        if topic.startswith(kiosk_prefix) and topic.endswith("/set"):
+            parts = topic[len(kiosk_prefix):].split("/")
+            if len(parts) == 3 and self.on_kiosk_set:
+                text = (raw_payload.decode("utf-8", "replace")
+                        if isinstance(raw_payload, (bytes, bytearray)) else str(raw_payload))
+                try:
+                    await self.on_kiosk_set(parts[0], parts[1], text.strip())
+                except Exception as e:
+                    log.warning(f"kiosk {parts[0]} {parts[1]}: {e}")
+            return
         # image/set carries arbitrary bytes (binary JPEG) OR text (URL or
         # JSON). Pass it through raw so the handler can decide.
         if topic == f"{self.base}/image/set":
@@ -1364,6 +1387,91 @@ class MQTTBridge:
             await self._client.publish(topic, payload, qos=1, retain=retain)
         except Exception as e:
             log.debug(f"MQTT publish failed for {topic}: {e}")
+
+    # Extra kiosks ------------------------------------------------------------
+
+    def kiosk_base(self, kid: str) -> str:
+        return f"{self.base}/kiosk/{kid}"
+
+    def _kiosk_discovery(self, k) -> list[tuple[str, dict]]:
+        """One HA device per extra kiosk: its screen, mic, volume, photo frame,
+        snapshot, orientation and reload. Theme/orb/weather stay on PAL's device."""
+        uid = f"{self.device_id}_kiosk_{k.id}"
+        base = self.kiosk_base(k.id)
+        device = {"identifiers": [uid], "name": f"PAL {k.name}",
+                  "manufacturer": "PAL Voice Assistant", "model": "Kiosk",
+                  "via_device": self.device_id}
+        avail = {"availability": [{"topic": self.availability_topic},
+                                  {"topic": f"{base}/availability"}],
+                 "availability_mode": "all", "device": device}
+
+        def ent(platform, key, cfg):
+            return (f"{DISCOVERY_PREFIX}/{platform}/{uid}/{key}/config",
+                    {"unique_id": f"{uid}_{key}", **cfg, **avail})
+
+        switch = {"payload_on": "ON", "payload_off": "OFF", "state_on": "ON", "state_off": "OFF"}
+        return [
+            ent("switch", "display", {"name": "Display", "icon": "mdi:monitor",
+                "state_topic": f"{base}/display/state", "command_topic": f"{base}/display/set", **switch}),
+            ent("switch", "mute", {"name": "Mute", "icon": "mdi:microphone-off",
+                "state_topic": f"{base}/mute/state", "command_topic": f"{base}/mute/set", **switch}),
+            ent("number", "volume", {"name": "Volume", "icon": "mdi:volume-high",
+                "state_topic": f"{base}/volume/state", "command_topic": f"{base}/volume/set",
+                "min": 0, "max": 100, "step": 1, "unit_of_measurement": "%"}),
+            ent("camera", "snapshot", {"name": "Screen", "icon": "mdi:monitor",
+                "topic": f"{base}/snapshot"}),
+            ent("button", "photo_frame_show", {"name": "Show Photo Frame", "icon": "mdi:image-frame",
+                "command_topic": f"{base}/photo_frame/set", "payload_press": "show"}),
+            ent("button", "photo_frame_hide", {"name": "Hide Photo Frame", "icon": "mdi:image-off-outline",
+                "command_topic": f"{base}/photo_frame/set", "payload_press": "hide"}),
+            ent("select", "orientation", {"name": "Orientation", "icon": "mdi:phone-rotate-landscape",
+                "state_topic": f"{base}/orientation/state", "command_topic": f"{base}/orientation/set",
+                "options": ["landscape", "portrait"], "entity_category": "config"}),
+            ent("select", "orb_side", {"name": "Orb Side", "icon": "mdi:circle-half-full",
+                "state_topic": f"{base}/orb_side/state", "command_topic": f"{base}/orb_side/set",
+                "options": ["left", "right"], "entity_category": "config"}),
+            ent("switch", "start_muted", {"name": "Start Muted", "icon": "mdi:microphone-settings",
+                "state_topic": f"{base}/start_muted/state", "command_topic": f"{base}/start_muted/set",
+                "entity_category": "config", **switch}),
+            ent("button", "reload", {"name": "Reload Screen", "icon": "mdi:refresh",
+                "command_topic": f"{base}/reload/set", "payload_press": "PRESS",
+                "entity_category": "config"}),
+        ]
+
+    async def publish_kiosk(self, k, online: bool = True) -> None:
+        """Discovery + current state + availability for one extra kiosk."""
+        for topic, payload in self._kiosk_discovery(k):
+            await self._safe_publish(topic, json.dumps(payload))
+        base = self.kiosk_base(k.id)
+        await self._safe_publish(f"{base}/volume/state", str(round(k.tts_volume * 100)))
+        await self._safe_publish(f"{base}/mute/state", "ON" if k.mic_muted else "OFF")
+        await self._safe_publish(f"{base}/display/state", (k.display_state or "on").upper())
+        await self._safe_publish(f"{base}/orientation/state", k.orientation)
+        await self._safe_publish(f"{base}/orb_side/state", k.orb_side)
+        await self._safe_publish(f"{base}/start_muted/state", "ON" if k.start_muted else "OFF")
+        await self.publish_kiosk_availability(k.id, online)
+
+    async def publish_kiosk_availability(self, kid: str, online: bool) -> None:
+        await self._safe_publish(f"{self.kiosk_base(kid)}/availability",
+                                 "online" if online else "offline")
+
+    async def publish_kiosk_value(self, kid: str, key: str, value) -> None:
+        await self._safe_publish(f"{self.kiosk_base(kid)}/{key}/state", str(value))
+
+    async def publish_kiosk_snapshot(self, kid: str, jpeg: bytes) -> None:
+        await self._safe_publish(f"{self.kiosk_base(kid)}/snapshot", jpeg)
+
+    async def remove_kiosk(self, kid: str) -> None:
+        """Forget a kiosk in HA: empty retained discovery configs remove its device."""
+        from types import SimpleNamespace
+        ghost = SimpleNamespace(id=kid, name=kid)
+        for topic, _ in self._kiosk_discovery(ghost):
+            await self._safe_publish(topic, "")
+        base = self.kiosk_base(kid)
+        for key in ("volume", "mute", "display", "orientation", "orb_side", "start_muted"):
+            await self._safe_publish(f"{base}/{key}/state", "")
+        await self._safe_publish(f"{base}/snapshot", "")
+        await self._safe_publish(f"{base}/availability", "")
 
     # Generic data-driven config API ---------------------------------------
 

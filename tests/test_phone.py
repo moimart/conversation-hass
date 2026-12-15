@@ -257,6 +257,10 @@ class FakeConversation:
         self._wake_detected = False
         self.seen = None
 
+    async def run_private(self, origin, text):      # like ConversationManager.run_private
+        self._pending_origin, self._command_buffer, self._wake_detected = origin, [text], True
+        await self.on_silence()
+
     async def on_silence(self):
         self.seen = (self._pending_origin, " ".join(self._command_buffer), self._wake_detected)
         self.history.append({"role": "assistant", "content": "It is noon."})

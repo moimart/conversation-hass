@@ -331,6 +331,10 @@ def build_local_tools(state) -> LocalToolsClient:
         entity_id = (args.get("entity_id") or "").strip()
         if not entity_id.startswith("camera."):
             return "entity_id must be a camera.* entity"
+        from .kiosks import is_kiosk_origin
+        if is_kiosk_origin(getattr(state.conversation, "_turn_origin", None)):
+            # Live video is the main kiosk's for now: show a snapshot instead.
+            return await show_camera({"entity_id": entity_id})
         try:
             duration_s = int(args.get("duration_s", 300))
         except (TypeError, ValueError):
@@ -497,6 +501,9 @@ def build_local_tools(state) -> LocalToolsClient:
         if not target:
             return "Who would you like to call?"
         origin = getattr(state.conversation, "_turn_origin", None)
+        from .kiosks import is_kiosk_origin
+        if is_kiosk_origin(origin):
+            return "Intercom calls from this screen aren't available yet; use the main hub or a phone."
         caller = origin if origin is not None else intercom.KIOSK_ID
         match = intercom.resolve_target(state, target, exclude_token=caller)
         if match is None:

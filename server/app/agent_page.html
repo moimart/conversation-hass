@@ -268,6 +268,7 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
       <button id="kiosk-reload">Reload screen</button>
     </div>
     <div class="card-b" data-group="kiosk"><div class="empty">Loading…</div></div>
+    <div class="card-b hidden" id="kiosk-others"></div>
   </section>
 
   <section class="card hidden" id="editor">
@@ -560,7 +561,38 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
       : 'No line password: any phone on the home network can reach PAL.';
     $('kiosk-reload').disabled = !settings.kiosk.connected;
     $('kiosk-reload').title = settings.kiosk.connected ? 'Reload the hub screen' : 'The hub screen is not connected';
+    renderKiosks(settings.kiosks || []);
   }
+
+  function renderKiosks(list) {
+    const box = $('kiosk-others');
+    box.classList.toggle('hidden', !list.length);
+    box.innerHTML = list.length ? `<label>Other kiosks</label>` + list.map(k => `
+      <div class="set" data-kiosk="${esc(k.id)}"><div class="set-top">
+        <div><div class="set-label">${esc(k.name)}</div>
+          <div class="set-help">${k.connected ? 'Connected' : 'Not connected'}</div></div>
+        <div class="set-ctl">
+          <button data-act="reload" ${k.connected ? '' : 'disabled'}>Reload screen</button>
+          <button data-act="forget">Forget</button>
+        </div>
+      </div></div>`).join('') : '';
+  }
+  $('kiosk-others').onclick = async (ev) => {
+    const btn = ev.target.closest('button[data-act]');
+    const row = ev.target.closest('[data-kiosk]');
+    if (!btn || !row) return;
+    const id = row.dataset.kiosk;
+    try {
+      if (btn.dataset.act === 'reload') {
+        await api('POST', `/api/kiosks/${encodeURIComponent(id)}/reload`); toast('Screen reloading');
+      } else {
+        if (btn.dataset.confirm !== '1') { btn.dataset.confirm = '1'; btn.textContent = 'Tap again to forget';
+          setTimeout(() => { btn.dataset.confirm = ''; btn.textContent = 'Forget'; }, 3000); return; }
+        const r = await api('DELETE', `/api/kiosks/${encodeURIComponent(id)}`);
+        renderKiosks(r.kiosks || []); toast('Kiosk forgotten');
+      }
+    } catch (e) { toast(e.message, true); }
+  };
 
   function renderPersona(p) {
     $('persona').value = p.text;

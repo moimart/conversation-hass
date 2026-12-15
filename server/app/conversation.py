@@ -470,6 +470,11 @@ class ConversationManager:
 
         # Text buffer accumulated after wake word
         self._command_buffer: list[str] = []
+        # One turn at a time: the per-turn fields (_turn_origin, the buffer
+        # claim, history) are single, so overlapping turns would cross-route
+        # replies. Created lazily (needs a running loop on older Pythons).
+        self._turn_lock: asyncio.Lock | None = None
+        self._after_claim = None
         self._wake_detected = False
         self._last_text_time = 0.0
         # Satellite mode: origin of the in-flight turn. `_pending_origin` is set
@@ -683,8 +688,54 @@ class ConversationManager:
         self._command_buffer.append(text)
         await self._set_state("listening")
 
+    @property
+    def turn_lock(self) -> asyncio.Lock:
+        if self._turn_lock is None:
+            self._turn_lock = asyncio.Lock()
+        return self._turn_lock
+
     async def on_silence(self):
         """Called when silence is detected after speech. Triggers LLM if in conversation."""
+        if not self.in_conversation or not self._command_buffer:
+            return
+        async with self.turn_lock:
+            await self._on_silence_locked()
+
+    async def run_private(self, origin: str | None, text: str) -> None:
+        """Run ONE turn for `origin` (a phone, watch, satellite, extra kiosk, or
+        None for a hub command) without touching the hub's own listening state:
+        the hub's half-heard words, wake and follow-up window are set aside just
+        long enough to claim this text, then put straight back, so the hub keeps
+        listening normally while this turn runs."""
+        text = (text or "").strip()
+        if not text:
+            return
+        async with self.turn_lock:
+            saved = (list(self._command_buffer), self._wake_detected,
+                     self._awaiting_followup, self._followup_since, self._pending_voice)
+
+            def restore() -> None:
+                self._command_buffer.extend(saved[0])
+                self._wake_detected = saved[1]
+                self._awaiting_followup, self._followup_since = saved[2], saved[3]
+                self._pending_voice = saved[4]
+
+            self._command_buffer.clear()
+            self._command_buffer.append(text)
+            self._pending_origin = origin
+            self._pending_voice = None
+            self._wake_detected = True
+            self._after_claim = restore
+            try:
+                await self._on_silence_locked()
+            finally:
+                if self._after_claim is restore:      # never claimed: put it back now
+                    self._after_claim = None
+                    self._command_buffer.clear()
+                    restore()
+                self._pending_origin = None
+
+    async def _on_silence_locked(self):
         if not self.in_conversation or not self._command_buffer:
             return
 
@@ -727,6 +778,9 @@ class ConversationManager:
             log.info(f"[engine] spoken choice: {self._turn_force}")
         self._wake_detected = False
         self._awaiting_followup = False
+        after, self._after_claim = self._after_claim, None
+        if after is not None:
+            after()            # a private turn: the hub's listening state goes straight back
 
         if not full_text:
             self._turn_origin = None
@@ -930,7 +984,9 @@ class ConversationManager:
                     log.debug(f"event_logger(assistant) failed: {e}")
 
             # If the LLM asked a question, stay in conversation for a follow-up
-            if response_text.rstrip().endswith("?") and self.followup_window > 0:
+            # (Hub turns only: a phone/kiosk/satellite keeps its own follow-up.)
+            if (response_text.rstrip().endswith("?") and self.followup_window > 0
+                    and self._turn_origin is None):
                 self._awaiting_followup = True
                 self._followup_since = time.monotonic()
                 log.info("LLM asked a question — awaiting follow-up")

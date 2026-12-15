@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import json
 import logging
 import time
@@ -37,6 +38,22 @@ async def audio_endpoint(websocket: WebSocket):
     state = _get_state(websocket.app)
     pipeline = state.pipeline
     conversation = state.conversation
+
+    # An extra kiosk (?kiosk=<id>): its own pipeline and turns (kiosks.py).
+    # No id (or "main") = the main kiosk, exactly as before.
+    from . import kiosks
+    kid = kiosks.clean_id(websocket.query_params.get("kiosk"))
+    if kid is not None:
+        if not kid or state.kiosks is None:
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        try:
+            rate = int(websocket.query_params.get("rate") or os.environ.get("SAMPLE_RATE", "48000"))
+        except ValueError:
+            rate = 48000
+        await kiosks.serve(state, websocket, kid, websocket.query_params.get("name"), rate)
+        return
 
     await websocket.accept()
     state.audio_websocket = websocket

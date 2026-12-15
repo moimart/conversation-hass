@@ -507,11 +507,8 @@ async def run_private_turn(state, origin: str, text: str,
     if conversation is None:
         return "", None
     before = (state.satellite_tts.get(origin) or {}).get("seq", 0)
-    conversation._pending_origin = origin
-    conversation._command_buffer.append(text)
-    conversation._wake_detected = True
     try:
-        await asyncio.wait_for(conversation.on_silence(), timeout=timeout)
+        await asyncio.wait_for(conversation.run_private(origin, text), timeout=timeout)
     except asyncio.TimeoutError:
         return "Sorry, that took too long.", None
     reply = ""

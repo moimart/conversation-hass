@@ -27,6 +27,7 @@ and [`MQTT.md`](./MQTT.md). For theme authoring see
 - [Satellite gateway (remote access)](#satellite-gateway-remote-access)
 - [Push notifications](#push-notifications)
 - [House phones (Asterisk)](#house-phones-asterisk)
+- [More than one kiosk](#more-than-one-kiosk)
 - [Web chat](#web-chat)
 - [Live runtime config](#live-runtime-config)
 - [Sendspin (multi-room audio)](#sendspin-multi-room-audio)
@@ -811,6 +812,46 @@ caller audio ─► Endpointer (Silero VAD, 32 ms windows; 0.7 s of silence, or
   never proxied; `PAL_PHONE_KEY` if set) and rings the extension it returns. If
   nobody answers, the caller goes back to PAL with `missed=<ext>` ("Nobody answered
   at Kitchen").
+
+---
+
+## More than one kiosk
+
+`server/app/kiosks.py`. The main kiosk keeps its own path (`state.audio_websocket`,
+`state.pipeline`, PAL's own HA device). An extra Pi sets `KIOSK_ID` / `KIOSK_NAME`.
+It then connects to `/ws/audio?kiosk=<id>&name=<name>&rate=<hz>`, and its
+snapshots go to `/api/snapshot?kiosk=<id>`.
+
+- **Its own ears**: one `AudioPipeline` per kiosk with its own Silero VAD. The STT
+  client and speaker filter are the main pipeline's (no second model load). The
+  wake word and follow-up window are kept on the `Kiosk` object (`hear` / `claim`,
+  the same rules as `ConversationManager.process_text`). Voice lessons stay on the
+  main hub (no `voice_hook`).
+- **Its turns** are private turns with origin `kiosk:<id>`
+  (`conversation.run_private`, like phone calls). `main.send_to_device` routes
+  `kiosk:` tokens to that kiosk's socket, so the turn's state, its reply text,
+  timer countdowns and the log/notes/bucket views reach only it. The reply audio is
+  taken from the satellite TTS cache and sent as `tts_start`, bytes and `tts_end`.
+  The kiosk's own pipeline is muted for the echo until `tts_finished`.
+- **Household messages**: `send_to_satellites` (behind `broadcast_force_action`)
+  and `speak_to_satellites` also call `kiosks.broadcast` / `speak_all`. Themes, orb,
+  weather, calendar, pictures, notes, bucket updates and announcements therefore
+  reach every kiosk. Live streams, WebRTC and `tts_play` are left out.
+- **One turn at a time**: `ConversationManager.turn_lock` covers `on_silence`
+  and `run_private`. A private turn claims only its own text and puts the hub's
+  half-heard words, wake and follow-up straight back (`_after_claim`). Only hub
+  turns open the hub's follow-up window. Phone, watch, satellite and HA `command`
+  turns use `run_private` too, so before this, overlapping turns could cross-route
+  replies.
+- **Home Assistant**: one device per kiosk (`<device_id>_kiosk_<id>`,
+  `via_device` PAL). Topics are under `hal/<device_id>/kiosk/<id>/…`, with one
+  wildcard subscription that calls `kiosks.control`. Availability needs both PAL's
+  and the kiosk's own. `runtime/kiosks.json` keeps the names and per-kiosk settings
+  (orientation, orb side, start muted, volume). Forgetting a kiosk publishes empty
+  discovery configs.
+- **Not yet on extra kiosks**: live camera video (`stream_camera` falls back to a
+  snapshot), intercom calls, voice lessons, the HA push-to-talk buttons. If two
+  kiosks hear the same "hey PAL", both answer.
 
 ---
 

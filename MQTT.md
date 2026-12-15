@@ -38,6 +38,7 @@ each, and the resulting HA entities.
 - [HA automation snippets](#ha-automation-snippets)
 - [Direct MQTT publishing (mosquitto_pub examples)](#direct-mqtt-publishing-mosquitto_pub-examples)
 - [Notes on retained payloads & cold-starts](#notes-on-retained-payloads--cold-starts)
+- [Extra kiosks](#extra-kiosks)
 
 ---
 
@@ -555,3 +556,28 @@ mosquitto_sub -h mqtt.broker.lan -t 'hal/hal-default/#' -v
   of the same surface).
 - [`THEMES.md`](./THEMES.md) — Plug-in theme authoring.
 - [`README.md`](./README.md) — Top-level architecture and setup.
+
+---
+
+## Extra kiosks
+
+Each extra kiosk (a Pi started with `KIOSK_ID`) is its own HA device,
+`PAL <name>`, linked to PAL's device (`via_device`). Its topics live under
+`hal/<device_id>/kiosk/<id>/`:
+
+| Entity | Type | State topic | Command topic |
+|---|---|---|---|
+| Display | switch | `…/display/state` | `…/display/set` (`ON`/`OFF`) |
+| Mute | switch | `…/mute/state` | `…/mute/set` |
+| Volume | number 0–100 | `…/volume/state` | `…/volume/set` |
+| Screen | camera | `…/snapshot` (JPEG) | |
+| Show / Hide Photo Frame | buttons | | `…/photo_frame/set` (`show`/`hide`) |
+| Orientation | select (config) | `…/orientation/state` | `…/orientation/set` |
+| Orb Side | select (config) | `…/orb_side/state` | `…/orb_side/set` |
+| Start Muted | switch (config) | `…/start_muted/state` | `…/start_muted/set` |
+| Reload Screen | button (config) | | `…/reload/set` |
+
+Availability: `…/availability` (online while the kiosk is connected) **and** PAL's
+own availability topic. Theme, orb, weather and the rest stay on PAL's device and
+apply to every kiosk.
+

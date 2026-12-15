@@ -694,7 +694,7 @@ class AudioManager:
         loop = asyncio.get_event_loop()
         stream = await loop.run_in_executor(None, self.open_input_stream)
 
-        uri = f"ws://{self.ai_server_host}:8765/ws/audio"
+        uri = f"ws://{self.ai_server_host}:8765/ws/audio{kiosk_query(self.sample_rate)}"
 
         # How long to let a single WS connection live before forcing a fresh
         # reconnect. Defensive against a class of bugs where the websockets
@@ -1019,7 +1019,7 @@ class AudioManager:
 
     async def _upload_snapshot(self, jpeg: bytes) -> web.Response:
         """POST a JPEG to the AI server's /api/snapshot endpoint."""
-        url = f"http://{self.ai_server_host}:8765/api/snapshot"
+        url = f"http://{self.ai_server_host}:8765/api/snapshot{kiosk_query()}"
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.post(
@@ -1246,6 +1246,23 @@ class AudioManager:
             self.hid_volume_listener(),
             self.cdp_snapshot_loop(),
         )
+
+
+def kiosk_query(sample_rate: int | None = None) -> str:
+    """For an EXTRA kiosk (KIOSK_ID set): "?kiosk=<id>&name=<name>[&rate=]" so
+    the server keeps its audio, turns and HA device apart from the main one.
+    Unset (the main hub) → "" and nothing changes."""
+    from urllib.parse import urlencode
+    kid = os.environ.get("KIOSK_ID", "").strip().lower()
+    if not kid or kid == "main":
+        return ""
+    q = {"kiosk": kid}
+    name = os.environ.get("KIOSK_NAME", "").strip()
+    if name:
+        q["name"] = name
+    if sample_rate:
+        q["rate"] = str(sample_rate)
+    return "?" + urlencode(q)
 
 
 def main():

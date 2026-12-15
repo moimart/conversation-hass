@@ -216,9 +216,7 @@ async def wire(state, bridge) -> None:
                 await state.audio_websocket.send_json(transcription_msg)
             except Exception:
                 pass
-        conversation._command_buffer.append(text)
-        conversation._wake_detected = True
-        asyncio.create_task(conversation.on_silence())
+        asyncio.create_task(conversation.run_private(None, text))
 
     # --- Live runtime-config handlers ---
 
@@ -378,6 +376,8 @@ async def wire(state, bridge) -> None:
             except Exception:
                 pass
         await broadcast_to_ui(state, msg)
+        from .kiosks import broadcast as _kiosks_broadcast
+        await _kiosks_broadcast(state, msg)
 
     if isinstance(state.themes, ThemeRegistry):
         state.themes.add_listener(_on_themes_changed)
@@ -1000,6 +1000,17 @@ async def wire(state, bridge) -> None:
     bridge.set_config_callback("intercom_announce_template", _cfg_intercom_announce_template)
     bridge.set_config_callback("start_muted", _cfg_start_muted)
     bridge.on_display_set = _mqtt_display_set
+
+    # Extra kiosks: each one's HA device controls (kiosks.control).
+    from . import kiosks as _kiosks
+
+    async def _mqtt_kiosk_set(kid: str, key: str, payload: str):
+        if not await _kiosks.control(state, kid, key, payload):
+            log.info(f"kiosk {kid}: ignored {key}={payload[:40]!r}")
+
+    bridge.on_kiosk_set = _mqtt_kiosk_set
+    bridge.kiosks_provider = lambda: (list(state.kiosks.kiosks.values())
+                                      if state.kiosks is not None else [])
     bridge.set_config_callback("display_auto_off_seconds", _cfg_display_auto_off_seconds)
     bridge.set_config_callback("photo_frame_idle_minutes", _cfg_photo_frame_idle_minutes)
 

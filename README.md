@@ -583,6 +583,26 @@ chromium-browser --hub http://localhost:8080 \
   --remote-debugging-port=9222
 ```
 
+### More than one kiosk
+
+Each Pi with a screen and a speakerphone can be its own kiosk. Set two variables
+in the extra Pi's `.env` and start it the same way. Leave them empty on the
+main hub:
+
+```bash
+KIOSK_ID=bedroom        # short id: letters, digits, dashes
+KIOSK_NAME=Bedroom      # how it shows up in Home Assistant and the activity log
+```
+
+Each kiosk has its own wake word and conversation. PAL answers on the kiosk you
+spoke to. Announcements, timers, themes, the orb, the weather and pictures that
+PAL shows to the whole house reach every kiosk. Each extra kiosk is its own Home
+Assistant device, **PAL Bedroom**, with screen on/off, mute, volume, photo frame,
+a screen snapshot, orientation and a reload button. The settings page lists them,
+and **Forget** removes one and its HA device. For now, live camera video and
+intercom calls stay on the main hub; an extra kiosk shows a camera snapshot
+instead.
+
 ### 5. (Optional) Desktop command popup
 
 A lightweight Rust/GTK4 Wayland overlay that types commands and hold-to-talks PTT from your Linux desktop.
