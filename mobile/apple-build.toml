@@ -1,0 +1,5 @@
+slug = "pal"
+type = "capacitor"
+# Debug: AppRelease.entitlements asks for production APNs, which the dev profiles don't carry.
+configuration = "Debug"
+martefactory = "pal"

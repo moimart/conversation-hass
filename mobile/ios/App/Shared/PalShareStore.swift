@@ -31,16 +31,25 @@ struct PalShareStore {
         return q
     }
 
-    static func load() -> PalShareStore {
+    static func load() -> PalShareStore { loadChecked().store }
+
+    /// The stored bases + token, and whether an empty result is real (`missing`:
+    /// the app never set it up, or it was cleared) or a read that failed for now
+    /// (e.g. the keychain isn't readable yet after a restart). The widgets keep
+    /// their last list on a failed read instead of going blank.
+    static func loadChecked() -> (store: PalShareStore, missing: Bool) {
         var q = query()
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+        let st = SecItemCopyMatching(q as CFDictionary, &out)
+        if st == errSecItemNotFound { return (PalShareStore(), true) }
+        guard st == errSecSuccess,
               let data = out as? Data,
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String]
-        else { return PalShareStore() }
-        return PalShareStore(home: obj["home"] ?? "", gateway: obj["gateway"] ?? "", token: obj["token"] ?? "")
+        else { return (PalShareStore(), false) }
+        let s = PalShareStore(home: obj["home"] ?? "", gateway: obj["gateway"] ?? "", token: obj["token"] ?? "")
+        return (s, !s.configured)
     }
 
     @discardableResult

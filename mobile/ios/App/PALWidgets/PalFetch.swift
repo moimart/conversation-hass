@@ -9,8 +9,10 @@ enum PalFetch {
     enum Failure: String { case setup, auth, offline }
 
     static func get(_ path: String) async -> Result<Data, FetchError> {
-        let s = PalShareStore.load()
-        guard s.configured else { return .failure(FetchError(kind: .setup)) }
+        let (s, missing) = PalShareStore.loadChecked()
+        if missing { return .failure(FetchError(kind: .setup)) }
+        // Couldn't read the keychain right now: keep the last list (offline), not "set up".
+        guard s.configured else { return .failure(FetchError(kind: .offline)) }
         var status = 0
         let bases: [(String, TimeInterval)] = [(s.home, 2.5), (s.gateway, 8)]
         for (i, (base, timeout)) in bases.enumerated() {
