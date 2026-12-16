@@ -13,7 +13,27 @@
 #include "cJSON.h"
 #include "lvgl.h"
 
+// Board (build.sh picks it: PAL_BOARD=175c | 185b).
+//   175c = ESP32-S3-Touch-AMOLED-1.75C: 466 px AMOLED, AXP2101, BOOT + PWR buttons.
+//   185b = ESP32-S3-Touch-LCD-1.85B:   360 px LCD, BQ27220, only BOOT is readable
+//          (PWR is wired to the power circuit), so BOOT does both jobs:
+//          tap = voice command, hold = voice note, double tap = screen on/off.
+// The model names the OTA image, so a board never installs the other's firmware.
+#ifdef PAL_BOARD_185B
+#define PAL_MODEL "pal-round-185b"
+#define PAL_SCREEN_PX 360
+#define PAL_ORB_PX 336        // ~93% of the screen, a multiple of 16 for the JPEG decoder
+#define PAL_ONE_BUTTON 1
+#define PAL_CAN_POWER_OFF 0
+#else
 #define PAL_MODEL "pal-round"
+#define PAL_SCREEN_PX 466
+#define PAL_ORB_PX 448        // ~96% of the screen, a multiple of 16 for the JPEG decoder
+#define PAL_ONE_BUTTON 0
+#define PAL_CAN_POWER_OFF 1
+#endif
+// Layout numbers in the UI are tuned for the 466 px screen; S() scales them.
+#define S(px) ((int)(px) * PAL_SCREEN_PX / 466)
 #define PAL_SAMPLE_RATE 16000
 
 // ---------------------------------------------------------------------------
@@ -65,6 +85,9 @@ typedef enum {
     EV_PWR_SINGLE,      // top button: a single press (no second press within the double-press window)
     EV_BTN_LOCKED,      // a physical button was pressed while the buttons are locked
     EV_LINK,            // str: "ble" (Wi-Fi gave up: go relay) | "c<passkey>" | "paired" | "pairend" | "pairfail"
+    EV_BOOT_TAP,        // one-button boards: a short BOOT press (released before the hold time)
+    EV_BOOT_SINGLE,     // ...that no second tap followed (= voice command)
+    EV_BOOT_HOLD,       // ...BOOT held down (= voice note)
 } app_event_type_t;
 
 typedef struct {

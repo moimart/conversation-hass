@@ -30,14 +30,14 @@ void fonts_init(void)
 {
     const lv_font_t *fb = &lv_font_montserrat_14;
     if (!pal_lock()) return;
-    g_fonts.text16 = load("inter", inter_ttf_start, inter_ttf_end, 17, 0, fb);
-    g_fonts.text20 = load("inter", inter_ttf_start, inter_ttf_end, 21, 0, fb);
-    g_fonts.text26 = load("inter", inter_ttf_start, inter_ttf_end, 27, 1, fb);
-    g_fonts.text40 = load("inter", inter_ttf_start, inter_ttf_end, 42, 1, fb);
-    g_fonts.clock = load("inter", inter_ttf_start, inter_ttf_end, 64, 1, fb);
-    g_fonts.icon22 = load("mdi", mdi_ttf_start, mdi_ttf_end, 24, 0, fb);
-    g_fonts.icon34 = load("mdi", mdi_ttf_start, mdi_ttf_end, 36, 0, fb);
-    g_fonts.icon56 = load("mdi", mdi_ttf_start, mdi_ttf_end, 60, 0, fb);
+    g_fonts.text16 = load("inter", inter_ttf_start, inter_ttf_end, S(17), 0, fb);
+    g_fonts.text20 = load("inter", inter_ttf_start, inter_ttf_end, S(21), 0, fb);
+    g_fonts.text26 = load("inter", inter_ttf_start, inter_ttf_end, S(27), 1, fb);
+    g_fonts.text40 = load("inter", inter_ttf_start, inter_ttf_end, S(42), 1, fb);
+    g_fonts.clock = load("inter", inter_ttf_start, inter_ttf_end, S(64), 1, fb);
+    g_fonts.icon22 = load("mdi", mdi_ttf_start, mdi_ttf_end, S(24), 0, fb);
+    g_fonts.icon34 = load("mdi", mdi_ttf_start, mdi_ttf_end, S(36), 0, fb);
+    g_fonts.icon56 = load("mdi", mdi_ttf_start, mdi_ttf_end, S(60), 0, fb);
     pal_unlock();
 }
 

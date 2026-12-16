@@ -1,8 +1,22 @@
 # PAL Round
 
-A native PAL satellite for the **Waveshare ESP32-S3-Touch-AMOLED-1.75C**
-(466×466 round AMOLED, capacitive touch, ES8311 speaker codec, ES7210 dual mic,
-AXP2101 PMU with battery, BOOT + PWR buttons).
+A native PAL satellite for two round Waveshare boards, built from the same code:
+
+| Board | Screen | Buttons PAL can read | Battery | Build |
+|---|---|---|---|---|
+| **ESP32-S3-Touch-AMOLED-1.75C** | 466×466 AMOLED | BOOT + PWR | AXP2101 PMU | `./build.sh` |
+| **ESP32-S3-Touch-LCD-1.85B** | 360×360 LCD (ST77916) | BOOT only (PWR is wired to the power circuit) | BQ27220 gauge | `PAL_BOARD=185b ./build.sh` |
+
+Both have capacitive touch, an ES8311 speaker codec and an ES7210 dual mic. The
+layout is tuned for 466 px and scaled for the 1.85B (`S()` in `main/app.h`); its
+orb is 336 px. Each board reports its own model (`pal-round` / `pal-round-185b`),
+so OTA never offers one board the other's firmware.
+
+**1.85B buttons:** BOOT does everything the two buttons do on the 1.75C — **tap** =
+voice command (tap again to send), **hold** (0.7 s) = voice note (tap or hold again
+to save), **double tap** = screen on / off. A tap while recording sends / saves at
+once; otherwise a single tap waits ~0.5 s for a possible second one. To switch it
+off, hold the PWR button (hardware; there is no software power-off).
 
 ## What it does
 
@@ -59,9 +73,14 @@ gateway URL it received at pairing.
 Needs only podman or docker. It uses Espressif's `espressif/idf:v5.5.2` image:
 
 ```bash
-./build.sh                    # build
+./build.sh                    # build (1.75C)
 ./build.sh flash /dev/ttyACM0 # flash over the USB-C port
+PAL_BOARD=185b ./build.sh flash /dev/ttyACM0   # the 1.85B (build-185b/, sdkconfig.185b)
 ```
+
+The 1.85B has 16 MB of flash (`partitions_16mb.csv`: two 5 MB app slots + a 5.9 MB
+cache) and its own BSP component (`components/esp32_s3_touch_lcd_1_85b`, same API as
+the 1.75C one).
 
 ## First setup
 
@@ -94,6 +113,8 @@ mkdir -p server/runtime/firmware/pal-round
 cp build/pal-round.bin server/runtime/firmware/pal-round/firmware.bin
 echo 0.1.1 > server/runtime/firmware/pal-round/version   # = CONFIG_APP_PROJECT_VER
 ```
+
+For the 1.85B use `server/runtime/firmware/pal-round-185b/` and `build-185b/pal-round.bin`.
 
 ## Notes
 

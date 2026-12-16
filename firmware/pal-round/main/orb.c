@@ -312,7 +312,7 @@ void orb_create(lv_obj_t *parent, int size)
     }
     s_wrap = lv_obj_create(parent);
     lv_obj_remove_style_all(s_wrap);
-    lv_obj_set_size(s_wrap, size + 40, size + 40);
+    lv_obj_set_size(s_wrap, size + S(40), size + S(40));
     lv_obj_remove_flag(s_wrap, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_wrap, LV_OBJ_FLAG_EVENT_BUBBLE);
 
@@ -331,7 +331,7 @@ void orb_create(lv_obj_t *parent, int size)
     lv_obj_set_style_radius(s_core, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(s_core, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_dir(s_core, LV_GRAD_DIR_VER, 0);
-    lv_obj_set_style_shadow_spread(s_core, 2, 0);
+    lv_obj_set_style_shadow_spread(s_core, S(2), 0);
     lv_obj_add_flag(s_core, LV_OBJ_FLAG_EVENT_BUBBLE);
 
     s_img = lv_image_create(s_wrap);
@@ -341,21 +341,21 @@ void orb_create(lv_obj_t *parent, int size)
 
     s_ring = lv_obj_create(s_wrap);
     lv_obj_remove_style_all(s_ring);
-    lv_obj_set_size(s_ring, size + 14, size + 14);
+    lv_obj_set_size(s_ring, size + S(14), size + S(14));
     lv_obj_center(s_ring);
     lv_obj_set_style_radius(s_ring, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_shadow_width(s_ring, 24, 0);
+    lv_obj_set_style_shadow_width(s_ring, S(24), 0);
     lv_obj_add_flag(s_ring, LV_OBJ_FLAG_EVENT_BUBBLE);
 
     s_arc = lv_arc_create(s_wrap);
-    lv_obj_set_size(s_arc, size + 30, size + 30);
+    lv_obj_set_size(s_arc, size + S(30), size + S(30));
     lv_obj_center(s_arc);
     lv_arc_set_bg_angles(s_arc, 0, 360);
     lv_arc_set_angles(s_arc, 0, 70);
     lv_obj_remove_style(s_arc, NULL, LV_PART_KNOB);
     lv_obj_remove_flag(s_arc, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_arc_opa(s_arc, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(s_arc, 5, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(s_arc, S(5), LV_PART_INDICATOR);
     lv_obj_add_flag(s_arc, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_anim_t a;
     lv_anim_init(&a);

@@ -305,14 +305,14 @@ static void open_dial(widget_t *w)
     lv_obj_set_style_bg_color(s_dial, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_dial, LV_OPA_COVER, 0);
     lv_obj_t *arc = lv_arc_create(s_dial);
-    lv_obj_set_size(arc, 420, 420);
+    lv_obj_set_size(arc, S(420), S(420));
     lv_obj_center(arc);
     lv_arc_set_rotation(arc, 135);
     lv_arc_set_bg_angles(arc, 0, 270);
     lv_arc_set_range(arc, 0, 100);
     lv_arc_set_value(arc, v);
-    lv_obj_set_style_arc_width(arc, 26, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(arc, 26, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(arc, S(26), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(arc, S(26), LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(arc, g_theme.accent, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(arc, lv_color_hex(0x26262c), LV_PART_MAIN);
     lv_obj_set_style_bg_color(arc, lv_color_white(), LV_PART_KNOB);
@@ -321,15 +321,15 @@ static void open_dial(widget_t *w)
     lv_obj_set_style_text_font(pct, g_fonts.text40, 0);
     lv_obj_set_style_text_color(pct, g_theme.text, 0);
     lv_label_set_text_fmt(pct, "%d%%", v);
-    lv_obj_align(pct, LV_ALIGN_CENTER, 0, -10);
+    lv_obj_align(pct, LV_ALIGN_CENTER, 0, S(-10));
     lv_obj_t *nm = lv_label_create(s_dial);
     lv_obj_set_style_text_font(nm, g_fonts.text16, 0);
     lv_obj_set_style_text_color(nm, g_theme.text_dim, 0);
     lv_label_set_text(nm, display_name(w, s));
-    lv_obj_align(nm, LV_ALIGN_CENTER, 0, 36);
+    lv_obj_align(nm, LV_ALIGN_CENTER, 0, S(36));
     lv_obj_t *close = lv_button_create(s_dial);
-    lv_obj_set_size(close, 72, 72);
-    lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, -18);
+    lv_obj_set_size(close, S(72), S(72));
+    lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, S(-18));
     lv_obj_set_style_radius(close, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(close, lv_color_hex(0x26262c), 0);
     lv_obj_t *x = lv_label_create(close);
@@ -405,18 +405,18 @@ static void build_tile(lv_obj_t *page, widget_t *w, int cx, int cy, int sz)
     lv_obj_set_pos(w->tile, cx - sz / 2, cy - sz / 2);
     lv_obj_set_style_radius(w->tile, sz / 4, 0);
     lv_obj_set_style_shadow_width(w->tile, 0, 0);
-    lv_obj_set_style_pad_all(w->tile, 8, 0);
+    lv_obj_set_style_pad_all(w->tile, S(8), 0);
     lv_obj_add_flag(w->tile, LV_OBJ_FLAG_EVENT_BUBBLE);  // swipes still reach the tileview
-    w->ic = label(w->tile, sz >= 180 ? g_fonts.icon56 : g_fonts.icon34, g_theme.accent);
+    w->ic = label(w->tile, sz >= S(180) ? g_fonts.icon56 : g_fonts.icon34, g_theme.accent);
     lv_label_set_text(w->ic, mdi(w->icon, ic));
     lv_obj_align(w->ic, LV_ALIGN_TOP_MID, 0, sz / 14);
     w->lname = label(w->tile, g_fonts.text16, g_theme.text);
-    lv_obj_set_width(w->lname, sz - 16);
+    lv_obj_set_width(w->lname, sz - S(16));
     lv_label_set_long_mode(w->lname, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(w->lname, 42);
+    lv_obj_set_height(w->lname, S(42));
     lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, sz / 10);
     w->lstate = label(w->tile, g_fonts.text16, g_theme.text_dim);
-    lv_obj_set_width(w->lstate, sz - 16);
+    lv_obj_set_width(w->lstate, sz - S(16));
     lv_label_set_long_mode(w->lstate, LV_LABEL_LONG_DOT);
     lv_obj_align(w->lstate, LV_ALIGN_BOTTOM_MID, 0, -sz / 16);
     lv_obj_add_event_cb(w->tile, tile_cb, LV_EVENT_SHORT_CLICKED, w);
@@ -426,17 +426,17 @@ static void build_tile(lv_obj_t *page, widget_t *w, int cx, int cy, int sz)
 static lv_obj_t *page_arc(lv_obj_t *page, int lo, int hi)
 {
     lv_obj_t *arc = lv_arc_create(page);
-    lv_obj_set_size(arc, 430, 430);
+    lv_obj_set_size(arc, S(430), S(430));
     lv_obj_center(arc);
     lv_arc_set_rotation(arc, 135);
     lv_arc_set_bg_angles(arc, 0, 270);
     lv_arc_set_range(arc, lo, hi);
-    lv_obj_set_style_arc_width(arc, 18, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(arc, 18, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(arc, S(18), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(arc, S(18), LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(arc, lv_color_hex(0x26262c), LV_PART_MAIN);
     lv_obj_set_style_arc_color(arc, g_theme.accent, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(arc, lv_color_white(), LV_PART_KNOB);
-    lv_obj_set_style_pad_all(arc, 4, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(arc, S(4), LV_PART_KNOB);
     ui_no_swipe(arc);
     return arc;
 }
@@ -450,20 +450,20 @@ static void build_big(lv_obj_t *page, widget_t *w)
         lv_obj_add_event_cb(w->arc, climate_release, LV_EVENT_RELEASED, w);
         w->ic = label(page, g_fonts.icon34, g_theme.accent);
         lv_label_set_text(w->ic, mdi(w->icon, ic));
-        lv_obj_align(w->ic, LV_ALIGN_CENTER, 0, -92);
+        lv_obj_align(w->ic, LV_ALIGN_CENTER, 0, S(-92));
         w->big = label(page, g_fonts.clock, g_theme.text);
-        lv_obj_align(w->big, LV_ALIGN_CENTER, 0, -16);
+        lv_obj_align(w->big, LV_ALIGN_CENTER, 0, S(-16));
         w->sub = label(page, g_fonts.text16, g_theme.text_dim);
-        lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, 40);
+        lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, S(40));
         w->lname = label(page, g_fonts.text20, g_theme.text);
-        lv_obj_set_width(w->lname, 260);
+        lv_obj_set_width(w->lname, S(260));
         lv_label_set_long_mode(w->lname, LV_LABEL_LONG_DOT);
-        lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, 80);
+        lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, S(80));
         if (!strncmp(w->e, "climate.", 8)) {   // not water_heater: no hvac_modes
             w->pill = lv_button_create(page);
-            lv_obj_set_size(w->pill, 150, 50);
-            lv_obj_align(w->pill, LV_ALIGN_CENTER, 0, 140);
-            lv_obj_set_style_radius(w->pill, 25, 0);
+            lv_obj_set_size(w->pill, S(150), S(50));
+            lv_obj_align(w->pill, LV_ALIGN_CENTER, 0, S(140));
+            lv_obj_set_style_radius(w->pill, S(25), 0);
             lv_obj_set_style_shadow_width(w->pill, 0, 0);
             lv_obj_t *pl = label(w->pill, g_fonts.text20, g_theme.text);
             lv_obj_center(pl);
@@ -473,26 +473,26 @@ static void build_big(lv_obj_t *page, widget_t *w)
         w->arc = page_arc(page, 0, 100);
         lv_obj_add_event_cb(w->arc, media_vol, LV_EVENT_RELEASED, w);
         w->lname = label(page, g_fonts.text16, g_theme.text_dim);
-        lv_obj_set_width(w->lname, 260);
+        lv_obj_set_width(w->lname, S(260));
         lv_label_set_long_mode(w->lname, LV_LABEL_LONG_DOT);
-        lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, -110);
+        lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, S(-110));
         w->big = label(page, g_fonts.text26, g_theme.text);
-        lv_obj_set_width(w->big, 300);
+        lv_obj_set_width(w->big, S(300));
         lv_label_set_long_mode(w->big, LV_LABEL_LONG_SCROLL_CIRCULAR);
-        lv_obj_align(w->big, LV_ALIGN_CENTER, 0, -60);
+        lv_obj_align(w->big, LV_ALIGN_CENTER, 0, S(-60));
         w->sub = label(page, g_fonts.text16, g_theme.text_dim);
-        lv_obj_set_width(w->sub, 280);
+        lv_obj_set_width(w->sub, S(280));
         lv_label_set_long_mode(w->sub, LV_LABEL_LONG_DOT);
-        lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, -24);
+        lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, S(-24));
         static const char *svc[3] = {"media_previous_track", "media_play_pause", "media_next_track"};
         static const uint32_t icons[3] = {ICON_SKIP_PREVIOUS, ICON_PLAY, ICON_SKIP_NEXT};
         for (int i = 0; i < 3; i++) {
             lv_obj_t *b = lv_button_create(page);
-            int sz = i == 1 ? 96 : 72;
+            int sz = i == 1 ? S(96) : S(72);
             lv_obj_set_size(b, sz, sz);
             lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
             lv_obj_set_style_bg_color(b, i == 1 ? g_theme.accent : lv_color_hex(0x26262c), 0);
-            lv_obj_align(b, LV_ALIGN_CENTER, (i - 1) * 104, 56);
+            lv_obj_align(b, LV_ALIGN_CENTER, (i - 1) * S(104), S(56));
             lv_obj_set_user_data(b, (void *)svc[i]);
             lv_obj_t *l = label(b, g_fonts.icon34, i == 1 ? lv_color_hex(0x0a0a0c) : g_theme.text);
             lv_label_set_text(l, mdi(icons[i], ic));
@@ -502,16 +502,16 @@ static void build_big(lv_obj_t *page, widget_t *w)
         }
     } else {  // weather
         w->ic = label(page, g_fonts.icon56, g_theme.accent);
-        lv_obj_align(w->ic, LV_ALIGN_CENTER, 0, -90);
+        lv_obj_align(w->ic, LV_ALIGN_CENTER, 0, S(-90));
         w->big = label(page, g_fonts.clock, g_theme.text);
-        lv_obj_align(w->big, LV_ALIGN_CENTER, 0, -6);
+        lv_obj_align(w->big, LV_ALIGN_CENTER, 0, S(-6));
         w->sub = label(page, g_fonts.text16, g_theme.text_dim);
-        lv_obj_set_width(w->sub, 320);
-        lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, 52);
+        lv_obj_set_width(w->sub, S(320));
+        lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, S(52));
         w->lname = label(page, g_fonts.text20, g_theme.text);
-        lv_obj_set_width(w->lname, 280);
+        lv_obj_set_width(w->lname, S(280));
         lv_label_set_long_mode(w->lname, LV_LABEL_LONG_DOT);
-        lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, 96);
+        lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, S(96));
     }
 }
 
@@ -631,7 +631,7 @@ static void light_refresh(widget_t *w, cJSON *s)
         for (int i = 0; i < 3; i++) {
             if (n > 1 && (m >> i) & 1) {
                 lv_obj_remove_flag(w->chip[i], LV_OBJ_FLAG_HIDDEN);
-                lv_obj_align(w->chip[i], LV_ALIGN_CENTER, (k++ * 2 - (n - 1)) * 38, 148);
+                lv_obj_align(w->chip[i], LV_ALIGN_CENTER, (k++ * 2 - (n - 1)) * S(38), S(148));
             } else {
                 lv_obj_add_flag(w->chip[i], LV_OBJ_FLAG_HIDDEN);
             }
@@ -733,6 +733,7 @@ static void light_chip(lv_event_t *e)
 
 static lv_obj_t *circle_btn(lv_obj_t *page, uint32_t icon, int size, const lv_font_t *f)
 {
+    size = S(size);
     char ic[6];
     lv_obj_t *b = lv_button_create(page);
     lv_obj_set_size(b, size, size);
@@ -750,17 +751,17 @@ static void build_lightpage(lv_obj_t *page, widget_t *w)
     // the coloured track behind the dial (temperature / colour modes)
     w->segs = lv_obj_create(page);
     lv_obj_remove_style_all(w->segs);
-    lv_obj_set_size(w->segs, 430, 430);
+    lv_obj_set_size(w->segs, S(430), S(430));
     lv_obj_center(w->segs);
     lv_obj_remove_flag(w->segs, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     for (int i = 0; i < N_SEG; i++) {
         lv_obj_t *a = lv_arc_create(w->segs);
-        lv_obj_set_size(a, 430, 430);
+        lv_obj_set_size(a, S(430), S(430));
         lv_obj_center(a);
         lv_arc_set_rotation(a, 135);
         lv_arc_set_bg_angles(a, i * 10, i * 10 + 11);   // 1° overlap: no hairline gaps
         lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_arc_width(a, 18, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(a, S(18), LV_PART_MAIN);
         lv_obj_set_style_arc_rounded(a, i == 0 || i == N_SEG - 1, LV_PART_MAIN);
         lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR);
         lv_obj_set_style_bg_opa(a, LV_OPA_TRANSP, LV_PART_KNOB);
@@ -771,25 +772,25 @@ static void build_lightpage(lv_obj_t *page, widget_t *w)
     lv_obj_add_event_cb(w->arc, light_changed, LV_EVENT_VALUE_CHANGED, w);
     lv_obj_add_event_cb(w->arc, light_release, LV_EVENT_RELEASED, w);
     w->pwr = circle_btn(page, w->icon, 84, g_fonts.icon34);
-    lv_obj_align(w->pwr, LV_ALIGN_CENTER, 0, -100);
+    lv_obj_align(w->pwr, LV_ALIGN_CENTER, 0, S(-100));
     lv_obj_add_event_cb(w->pwr, light_power, LV_EVENT_CLICKED, w);
     w->big = label(page, g_fonts.clock, g_theme.text);
-    lv_obj_align(w->big, LV_ALIGN_CENTER, 0, -8);
+    lv_obj_align(w->big, LV_ALIGN_CENTER, 0, S(-8));
     w->swatch = lv_obj_create(page);
     lv_obj_remove_style_all(w->swatch);
-    lv_obj_set_size(w->swatch, 76, 76);
-    lv_obj_align(w->swatch, LV_ALIGN_CENTER, 0, -8);
+    lv_obj_set_size(w->swatch, S(76), S(76));
+    lv_obj_align(w->swatch, LV_ALIGN_CENTER, 0, S(-8));
     lv_obj_set_style_radius(w->swatch, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(w->swatch, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(w->swatch, 3, 0);
+    lv_obj_set_style_border_width(w->swatch, S(3), 0);
     lv_obj_set_style_border_color(w->swatch, lv_color_white(), 0);
     lv_obj_add_flag(w->swatch, LV_OBJ_FLAG_HIDDEN);
     w->sub = label(page, g_fonts.text16, g_theme.text_dim);
-    lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, 48);
+    lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, S(48));
     w->lname = label(page, g_fonts.text20, g_theme.text);
-    lv_obj_set_width(w->lname, 280);
+    lv_obj_set_width(w->lname, S(280));
     lv_label_set_long_mode(w->lname, LV_LABEL_LONG_DOT);
-    lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, 82);
+    lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, S(82));
     static const uint32_t icons[3] = {ICON_BRIGHTNESS_6, ICON_WHITE_BALANCE_SUNNY, ICON_PALETTE};
     for (int i = 0; i < 3; i++) {
         w->chip[i] = circle_btn(page, icons[i], 60, g_fonts.icon22);
@@ -854,23 +855,23 @@ static void build_coverpage(lv_obj_t *page, widget_t *w)
     w->ic = label(page, g_fonts.icon34, g_theme.accent);
     char ic[6];
     lv_label_set_text(w->ic, mdi(w->icon, ic));
-    lv_obj_align(w->ic, LV_ALIGN_CENTER, 0, -120);
+    lv_obj_align(w->ic, LV_ALIGN_CENTER, 0, S(-120));
     w->big = label(page, g_fonts.clock, g_theme.text);
-    lv_obj_align(w->big, LV_ALIGN_CENTER, 0, -50);
+    lv_obj_align(w->big, LV_ALIGN_CENTER, 0, S(-50));
     w->lname = label(page, g_fonts.text20, g_theme.text);
-    lv_obj_set_width(w->lname, 280);
+    lv_obj_set_width(w->lname, S(280));
     lv_label_set_long_mode(w->lname, LV_LABEL_LONG_DOT);
-    lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, 4);
+    lv_obj_align(w->lname, LV_ALIGN_CENTER, 0, S(4));
     static const char *svc[3] = {"open_cover", "stop_cover", "close_cover"};
     static const uint32_t icons[3] = {ICON_CHEVRON_UP, ICON_STOP, ICON_CHEVRON_DOWN};
     for (int i = 0; i < 3; i++) {
         lv_obj_t *b = circle_btn(page, icons[i], 72, g_fonts.icon34);
-        lv_obj_align(b, LV_ALIGN_CENTER, (i - 1) * 96, 76);
+        lv_obj_align(b, LV_ALIGN_CENTER, (i - 1) * S(96), S(76));
         lv_obj_set_user_data(b, (void *)svc[i]);
         lv_obj_add_event_cb(b, cover_btn, LV_EVENT_CLICKED, w);
     }
     w->sub = label(page, g_fonts.text16, g_theme.text_dim);
-    lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, 140);
+    lv_obj_align(w->sub, LV_ALIGN_CENTER, 0, S(140));
 }
 
 // --- climate mode pill ------------------------------------------------------------------------
@@ -916,7 +917,7 @@ void ha_build_pages(cJSON *pages)
         if (!(cnt == 1 && k0 && big_kind(k0))) {   // whole-page controls show their own name
             lv_obj_t *t = label(page, g_fonts.text16, g_theme.text_dim);
             lv_label_set_text(t, cJSON_GetStringValue(cJSON_GetObjectItem(p, "title")) ?: "");
-            lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 26);
+            lv_obj_align(t, LV_ALIGN_TOP_MID, 0, S(26));
         }
         int idx = 0;
         cJSON *wj;
@@ -943,8 +944,8 @@ void ha_build_pages(cJSON *pages)
                     {{150, 152}, {316, 152}, {150, 318}, {316, 318}},
                 };
                 int n = cnt > 4 ? 4 : cnt;
-                int sz = n == 1 ? 220 : 156;
-                build_tile(page, w, pos[n - 1][idx][0], pos[n - 1][idx][1], sz);
+                int sz = n == 1 ? S(220) : S(156);
+                build_tile(page, w, S(pos[n - 1][idx][0]), S(pos[n - 1][idx][1]), sz);
             }
             idx++;
             refresh(w);

@@ -3,3 +3,6 @@ managed_components/
 sdkconfig
 sdkconfig.old
 dependencies.lock
+build-185b/
+sdkconfig.185b
+sdkconfig.185b.old

@@ -1,0 +1,16 @@
+dependencies:
+  esp_codec_dev:
+    public: true
+    version: ~1.5
+  espressif/esp_lcd_st77916: ^2.0.1
+  espressif/esp_lcd_touch_cst816s: ^1.1.0
+  espressif/esp_lvgl_adapter:
+    public: true
+    version: ~0.6
+  idf: '>=5.5'
+  lvgl/lvgl: '>=9,<10'
+description: PAL's BSP for the Waveshare ESP32-S3-Touch-LCD-1.85B (360x360 ST77916 QSPI LCD, CST816S touch, ES8311 + ES7210, BQ27220)
+targets:
+- esp32s3
+url: https://www.waveshare.com/esp32-s3-touch-lcd-1.85b.htm
+version: 1.0.0

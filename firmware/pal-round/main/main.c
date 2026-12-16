@@ -163,7 +163,7 @@ static void orb_fetch(void)
         pal_unlock();
     }
     char path[160];
-    snprintf(path, sizeof(path), "/api/device/orb?size=448&fps=12&orb=%s", orb);
+    snprintf(path, sizeof(path), "/api/device/orb?size=%d&fps=12&orb=%s", PAL_ORB_PX, orb);
     cJSON *m = pal_get_json(path, 90000);   // first render of a clip can take a while
     if (m) {
         orb_load_manifest(m);
@@ -776,6 +776,40 @@ static void buttons_task(void *arg)
     }
 }
 
+#if PAL_ONE_BUTTON
+// One readable button (1.85B): tap = voice command, hold = voice note, double
+// tap = screen on / off. Taps are decided in the app task (a tap while
+// something records sends / saves at once, with no double-tap wait).
+#define HOLD_US (700 * 1000LL)
+static volatile int64_t s_tap_at;      // when the last tap went down
+static void one_button_task(void *arg)
+{
+    int prev = 1, stable = 1;
+    int64_t down_at = 0;
+    bool held = false;
+    while (true) {
+        int lvl = gpio_get_level(BOOT_BTN);
+        int64_t now = esp_timer_get_time();
+        if (lvl == prev && lvl != stable) {
+            stable = lvl;
+            if (lvl == 0) {
+                down_at = now;
+                held = false;
+            } else if (!held) {
+                s_tap_at = down_at;
+                app_post(EV_BOOT_TAP);          // (locked: the app task decides)
+            }
+        }
+        if (stable == 0 && !held && now - down_at >= HOLD_US) {
+            held = true;
+            app_post(g_settings.btn_lock ? EV_BTN_LOCKED : EV_BOOT_HOLD);
+        }
+        prev = lvl;
+        vTaskDelay(pdMS_TO_TICKS(40));
+    }
+}
+#endif
+
 static void buttons_init(void)
 {
     gpio_config_t c = {
@@ -783,7 +817,11 @@ static void buttons_init(void)
         .intr_type = GPIO_INTR_DISABLE,
     };
     gpio_config(&c);
+#if PAL_ONE_BUTTON
+    xTaskCreateWithCaps(one_button_task, "btn", 2560, NULL, 6, NULL, MALLOC_CAP_SPIRAM);
+#else
     xTaskCreateWithCaps(buttons_task, "btn", 2560, NULL, 6, NULL, MALLOC_CAP_SPIRAM);
+#endif
 }
 
 static int s_lock_fails;   // consecutive ticks the display lock wasn't free
@@ -812,6 +850,7 @@ static void pwr_press(void)
     }
     esp_timer_start_once(s_pwr_timer, PWR_DOUBLE_US);
 }
+
 
 // --- app task --------------------------------------------------------------------------------
 
@@ -993,6 +1032,35 @@ static void note_press(void)
     note_begin();                  // (drops a voice command that was recording)
 }
 
+#if PAL_ONE_BUTTON
+static esp_timer_handle_t s_tap_timer;
+static void tap_single_cb(void *arg) { app_post(EV_BOOT_SINGLE); }
+
+// A tap: sends / saves at once while something records; otherwise waits out
+// the double-tap window (a second tap = screen on / off).
+static void boot_tap(void)
+{
+    if (!s_tap_timer) {
+        const esp_timer_create_args_t a = {.callback = tap_single_cb, .name = "tap2"};
+        esp_timer_create(&a, &s_tap_timer);
+    }
+    if (esp_timer_is_active(s_tap_timer)) {
+        esp_timer_stop(s_tap_timer);
+        if (pal_lock()) {
+            if (ui_screen_on()) ui_screen_off_by_button();
+            else ui_screen_wake();
+            pal_unlock();
+        }
+        return;
+    }
+    if (!g_settings.btn_lock) {
+        if (s_note_on) { note_press(); return; }
+        if (audio_recording()) { s_ptt_at = s_tap_at; command_press(); return; }
+    }
+    esp_timer_start_once(s_tap_timer, PWR_DOUBLE_US);
+}
+#endif
+
 static void app_task(void *arg)
 {
     app_event_t e;
@@ -1068,6 +1136,28 @@ static void app_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(1200));
             pmu_power_off();
             break;
+#if PAL_ONE_BUTTON
+        case EV_BOOT_TAP:
+            if (!g_settings.btn_lock && ble_pair_cancel()) break;
+            boot_tap();
+            break;
+        case EV_BOOT_SINGLE:               // a tap with no second one: voice command
+            if (g_settings.btn_lock) {
+                if (ui_screen_on()) toast("Locked - unlock on the page left of the orb");
+                break;
+            }
+            s_ptt_at = s_tap_at;
+            command_press();
+            break;
+        case EV_BOOT_HOLD:                 // held: voice note (start, or save the running one)
+            note_press();
+            break;
+#else
+        case EV_BOOT_TAP:
+        case EV_BOOT_SINGLE:
+        case EV_BOOT_HOLD:
+            break;
+#endif
         case EV_PAIR_CODE:
             redeem(e.str);
             break;

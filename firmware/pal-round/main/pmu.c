@@ -11,6 +11,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#ifndef PAL_BOARD_185B
 static const char *TAG = "pmu";
 static i2c_master_dev_handle_t s_dev;
 static bool s_ok;
@@ -104,3 +105,66 @@ void pmu_power_off(void)
         wr(REG_PWROFF, v | 0x01);
     }
 }
+
+#else  // PAL_BOARD_185B ----------------------------------------------------------------------
+
+// The 1.85B has no PMU: a BQ27220 fuel gauge reports the battery, and the PWR
+// button is wired to the power circuit (hold it to switch off), so there are
+// no key events and no software power-off.
+static const char *TAG = "gauge";
+static i2c_master_dev_handle_t s_dev;
+static bool s_ok;
+
+#define BQ_VOLTAGE 0x08      // mV
+#define BQ_CURRENT 0x0C      // mA, signed: > 0 = charging
+#define BQ_FLAGS 0x0A        // BatteryStatus
+#define BQ_SOC 0x2C          // %
+
+static esp_err_t rd16(uint8_t reg, uint16_t *v)
+{
+    uint8_t b[2];
+    esp_err_t err = i2c_master_transmit_receive(s_dev, &reg, 1, b, 2, 100);
+    if (err == ESP_OK) *v = (uint16_t)(b[0] | b[1] << 8);
+    return err;
+}
+
+void pmu_init(void)
+{
+    i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x55, .scl_speed_hz = 400000,
+    };
+    if (i2c_master_bus_add_device(bsp_i2c_get_handle(), &cfg, &s_dev) != ESP_OK) {
+        ESP_LOGE(TAG, "no BQ27220");
+        return;
+    }
+    uint16_t mv;
+    if (rd16(BQ_VOLTAGE, &mv) != ESP_OK) {
+        ESP_LOGE(TAG, "BQ27220 not responding");
+        return;
+    }
+    s_ok = true;
+    ESP_LOGI(TAG, "battery %d%% (%u mV) charging=%d", pmu_battery_pct(), mv, pmu_charging());
+}
+
+int pmu_battery_pct(void)
+{
+    uint16_t mv, soc;
+    // No cell (USB only): the gauge reads a few hundred mV at most.
+    if (!s_ok || rd16(BQ_VOLTAGE, &mv) != ESP_OK || mv < 2500) return -1;
+    return rd16(BQ_SOC, &soc) == ESP_OK ? (soc > 100 ? 100 : soc) : -1;
+}
+
+bool pmu_charging(void)
+{
+    uint16_t cur;
+    return pmu_battery_pct() >= 0 && rd16(BQ_CURRENT, &cur) == ESP_OK && (int16_t)cur > 5;
+}
+
+bool pmu_vbus(void)
+{
+    return pmu_charging();   // no VBUS sense on this board: charging is the best hint
+}
+
+void pmu_power_off(void) {}
+
+#endif

@@ -1,5 +1,5 @@
 """Helpers for native (microcontroller) satellites — PAL Round (ESP32-S3 +
-466×466 round AMOLED, firmware in firmware/pal-round).
+466×466 AMOLED or 360×360 LCD, firmware in firmware/pal-round).
 
 A browser satellite can play H.264 orb clips, run Lovelace cards and parse
 theme CSS; an ESP32 can't. Everything here pre-digests those for the device:

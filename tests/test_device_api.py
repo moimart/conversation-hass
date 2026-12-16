@@ -679,3 +679,20 @@ async def test_round_picks_its_own_collection(rounds_state):
     msg = st.satellite_ws["rnd"].sent[-1]
     assert msg["type"] == "device_collections" and msg["collection"] == home["id"]
     assert [c["name"] for c in msg["collections"]] == ["Home"]
+
+
+def test_each_round_board_gets_its_own_firmware(tmp_path, monkeypatch):
+    """The 1.75C ("pal-round") and the 1.85B ("pal-round-185b") must never be
+    offered each other's OTA image."""
+    from server.app import routes_device
+    monkeypatch.setattr(routes_device, "_firmware_dir", lambda: str(tmp_path))
+    for model, ver, body in (("pal-round", "0.2.24", b"a" * 10), ("pal-round-185b", "0.3.0", b"b" * 20)):
+        d = tmp_path / model
+        d.mkdir()
+        (d / "firmware.bin").write_bytes(body)
+        (d / "version").write_text(ver)
+    a = routes_device.firmware_info("pal-round")
+    b = routes_device.firmware_info("pal-round-185b")
+    assert (a["version"], a["size"]) == ("0.2.24", 10)
+    assert (b["version"], b["size"], b["url"]) == ("0.3.0", 20, "/api/device/firmware/pal-round-185b.bin")
+    assert routes_device.firmware_info("../pal-round") is None
