@@ -703,10 +703,12 @@ async function mountRoundLink(cfg: HalConfig, back: HTMLElement): Promise<void> 
     pairing = true;
     pairBtn.disabled = true;
     setHint("Asking PAL to put the PAL Round in pairing mode…");
-    const n = await requestRoundPairingMode(cfg);
+    const n = await requestRoundPairingMode(cfg, (status.devices ?? []).map((d) => d.name));
     // Scan regardless: the Round may already be in pairing mode by hand.
     setHint(n === 0
-      ? "No PAL Round is online — on the Round open Settings → Pair a phone"
+      ? (status.paired
+        ? "No other PAL Round is online — on the new Round open Settings → Pair a phone"
+        : "No PAL Round is online — on the Round open Settings → Pair a phone")
       : "Looking for the PAL Round…");
     try {
       const s = await PalLink.pair(gwHost ? { gatewayHost: gwHost } : {});

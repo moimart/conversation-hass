@@ -679,7 +679,8 @@ async def ble_pair(request: Request):
     """A paired phone (the Android app) asks every online PAL Round to open
     Bluetooth pairing for 2 minutes, so the phone can bond and relay the
     Round's traffic when it has no Wi-Fi. The Round then shows a passkey the
-    user types into Android's pairing dialog. -> {"ok", "devices": N}."""
+    user types into Android's pairing dialog. Body {"skip": [Round names]} leaves
+    out the Rounds this phone has already paired. -> {"ok", "devices": N}."""
     from .main import _get_state
     from .pairing import extract_bearer
     state = _get_state(request.app)
@@ -689,10 +690,18 @@ async def ble_pair(request: Request):
     if not state.pairing.scope_allows(token, "ws_ui"):
         return Response(status_code=403)
     requester = state.pairing.device_name(token) or "a phone"
+    # {"skip": [names]}: Rounds this phone already relays for. They'd only open a
+    # pointless window (and restart when it closes), so they're left alone.
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    skip = body.get("skip") if isinstance(body, dict) else None
+    skip = {str(n).strip().lower() for n in skip[:20]} if isinstance(skip, list) else set()
     sent = 0
     for tok, ws in list(state.satellite_ws.items()):
         name = state.pairing.device_name(tok) or ""
-        if tok == token or not name.startswith(ROUND_NAME_PREFIX):
+        if tok == token or not name.startswith(ROUND_NAME_PREFIX) or name.strip().lower() in skip:
             continue
         try:
             await ws.send_json({"type": "ble_pair", "from": requester})

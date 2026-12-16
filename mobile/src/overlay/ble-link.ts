@@ -57,10 +57,11 @@ export function gatewayHostFor(cfg: HalConfig): string | null {
   }
 }
 
-/** Ask the PAL server to put online PAL Rounds into Bluetooth pairing mode.
- *  Resolves the number of Rounds that got the request, or null if the server
- *  couldn't be asked (offline / older server). */
-export async function requestRoundPairingMode(cfg: HalConfig): Promise<number | null> {
+/** Ask the PAL server to put online PAL Rounds into Bluetooth pairing mode,
+ *  except `skip` (names of Rounds this phone already relays for: a pairing
+ *  window they don't need ends in a restart). Resolves the number of Rounds
+ *  that got the request, or null if the server couldn't be asked. */
+export async function requestRoundPairingMode(cfg: HalConfig, skip: string[] = []): Promise<number | null> {
   try {
     const res = await fetch(`${cfg.serverBaseUrl.replace(/\/+$/, "")}/api/satellite/ble_pair`, {
       method: "POST",
@@ -68,7 +69,7 @@ export async function requestRoundPairingMode(cfg: HalConfig): Promise<number | 
         "Content-Type": "application/json",
         ...(cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}),
       },
-      body: "{}",
+      body: JSON.stringify({ skip }),
     });
     if (!res.ok) return null;
     const j = await res.json();
