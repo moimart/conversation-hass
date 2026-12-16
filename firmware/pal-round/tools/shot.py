@@ -11,12 +11,16 @@ orb's video frames go straight to the panel, so they don't show up (its LVGL
 fallback does). Needs pyserial + Pillow (system python).
 """
 import argparse
+import re
 import base64
 import sys
 import time
 
 import serial
 from PIL import Image, ImageDraw
+
+
+_B64 = re.compile(r"[A-Za-z0-9+/=]+")
 
 
 def read_layers(port, timeout):
@@ -40,8 +44,8 @@ def read_layers(port, timeout):
             cur = None
             if len(layers) == 2:
                 return layers
-        elif cur:
-            buf.append(line)
+        elif cur and len(line) % 4 == 0 and _B64.fullmatch(line):
+            buf.append(line)            # (log lines from other tasks can land in between)
     sys.exit(f"timed out (got {list(layers)})")
 
 

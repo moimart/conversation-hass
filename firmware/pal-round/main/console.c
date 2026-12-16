@@ -69,6 +69,8 @@ static void shot_layer(const char *name, lv_obj_t *obj)
         mbedtls_base64_encode(out, sizeof(out), &olen, aligned + off, n);
         out[olen] = 0;
         printf("%s\n", out);
+        fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(3));   // let USB drain: a full burst lost lines
     }
     printf("END\n");
     fflush(stdout);
@@ -191,5 +193,5 @@ void console_start(void)
         return;
     }
     usb_serial_jtag_vfs_use_driver();
-    xTaskCreateWithCaps(console_task, "console", 4096, NULL, 3, NULL, MALLOC_CAP_SPIRAM);
+    xTaskCreateWithCaps(console_task, "console", 12288, NULL, 3, NULL, MALLOC_CAP_SPIRAM);   // "shot" renders on this stack
 }
