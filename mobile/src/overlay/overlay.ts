@@ -22,7 +22,7 @@ import { openChat } from "./chat";
 import { hasHomeAssistant, markDevice, openHomeAssistant } from "./apps";
 import {
   PalLink, isBleLinkSupported, gatewayHostFor, requestRoundPairingMode, bleStatusText,
-  type BleLinkStatus,
+  bleDeviceText, type BleLinkStatus,
 } from "./ble-link";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
 
@@ -513,8 +513,8 @@ ${ROUND_PAGES_HTML}
           <button class="hal-switch" id="hal-round-toggle" role="switch" aria-checked="false" aria-label="Share internet with PAL Round"></button>
         </div>
         <div class="hal-sheet-row-sub" id="hal-round-hint" hidden></div>
+        <div id="hal-round-list" style="display:contents"></div>
         <button class="hal-sheet-btn" id="hal-round-pair">Pair a PAL Round</button>
-        <button class="hal-sheet-btn danger" id="hal-round-forget" hidden>Forget PAL Round</button>
       </div>
       </div>
       <div class="hal-sheet-page" data-page="pal" hidden>
@@ -605,8 +605,8 @@ async function mountRoundLink(cfg: HalConfig, back: HTMLElement): Promise<void> 
   const statusEl = back.querySelector<HTMLElement>("#hal-round-status");
   const hint = back.querySelector<HTMLElement>("#hal-round-hint");
   const pairBtn = back.querySelector<HTMLButtonElement>("#hal-round-pair");
-  const forgetBtn = back.querySelector<HTMLButtonElement>("#hal-round-forget");
-  if (!box || !toggle || !statusEl || !hint || !pairBtn || !forgetBtn) return;
+  const list = back.querySelector<HTMLElement>("#hal-round-list");
+  if (!box || !toggle || !statusEl || !hint || !pairBtn || !list) return;
 
   let status: BleLinkStatus;
   try { status = await PalLink.status(); } catch { return; }   // plugin missing (old build)
@@ -626,15 +626,48 @@ async function mountRoundLink(cfg: HalConfig, back: HTMLElement): Promise<void> 
     toggle.setAttribute("aria-checked", String(on));
     toggle.disabled = !s.paired || (!gwHost && !on);
     statusEl.textContent = bleStatusText(s);
-    pairBtn.textContent = s.paired ? "Pair a different PAL Round" : "Pair a PAL Round";
+    pairBtn.textContent = s.paired ? "Pair another PAL Round" : "Pair a PAL Round";
     pairBtn.disabled = pairing;
-    forgetBtn.hidden = !s.paired;
+    renderList(s);
     if (!pairing) {
       setHint(!gwHost
         ? "This app has no gateway address — re-pair it with PAL to enable sharing."
         : null);
     }
   };
+  // One row per paired Round: its name, its own link state and a Forget button.
+  function renderList(s: BleLinkStatus): void {
+    if (!list) return;
+    const devs = s.devices ?? (s.paired
+      ? [{ address: "", name: s.deviceName || "PAL Round", connected: s.connected, streams: s.streams }]
+      : []);
+    list.replaceChildren(...devs.map((d) => {
+      const row = document.createElement("div");
+      row.className = "hal-sheet-row";
+      const text = document.createElement("div");
+      text.className = "hal-sheet-row-text";
+      const label = document.createElement("div");
+      label.className = "hal-sheet-row-label";
+      label.textContent = d.name;
+      const sub = document.createElement("div");
+      sub.className = "hal-sheet-row-sub";
+      sub.textContent = bleDeviceText(s, d);
+      text.append(label, sub);
+      const forget = document.createElement("button");
+      forget.className = "hal-sheet-btn danger";
+      forget.style.width = "auto";
+      forget.style.margin = "0";
+      forget.textContent = "Forget";
+      forget.addEventListener("click", async () => {
+        if (!confirm(`Forget ${d.name}? It will stop using this phone's internet.`)) return;
+        try { render(await PalLink.unpair(d.address ? { address: d.address } : undefined)); }
+        catch (e) { setHint(`Couldn't forget: ${(e as Error).message}`); }
+      });
+      row.append(text, forget);
+      return row;
+    }));
+  }
+
   render(status);
 
   let handles: Array<{ remove(): Promise<void> }> = [];
@@ -679,18 +712,13 @@ async function mountRoundLink(cfg: HalConfig, back: HTMLElement): Promise<void> 
       const s = await PalLink.pair(gwHost ? { gatewayHost: gwHost } : {});
       pairing = false;
       render(s);
-      setHint(`Paired with ${s.deviceName || "PAL Round"}.`);
+      const newest = s.devices?.[s.devices.length - 1]?.name;
+      setHint(`Paired with ${newest || s.deviceName || "PAL Round"}.`);
     } catch (e) {
       pairing = false;
       render(status);
       setHint((e as Error).message || "Pairing failed");
     }
-  });
-
-  forgetBtn.addEventListener("click", async () => {
-    if (!confirm("Forget this PAL Round? It will stop using this phone's internet.")) return;
-    try { render(await PalLink.unpair()); }
-    catch (e) { setHint(`Couldn't forget: ${(e as Error).message}`); }
   });
 }
 

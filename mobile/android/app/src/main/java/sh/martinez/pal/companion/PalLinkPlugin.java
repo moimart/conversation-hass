@@ -25,6 +25,7 @@ import android.util.Log;
 
 import androidx.core.content.ContextCompat;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -43,13 +44,16 @@ import java.util.List;
  * firmware/pal-round/BLE_LINK.md).
  *
  *   pair({gatewayHost?})  scan for the link service (~20 s), connect, createBond()
- *                         (Android shows the passkey dialog), store the device;
- *                         with gatewayHost also enables + starts the relay.
+ *                         (Android shows the passkey dialog), add the device to the
+ *                         paired Rounds; with gatewayHost also enables + starts the relay.
+ *                         Rounds already paired and bonded are skipped while scanning.
  *   cancelPair()
- *   unpair()              stop, forget the device, best-effort removeBond.
+ *   unpair({address?})    forget one Round (all of them without an address),
+ *                         best-effort removeBond.
  *   start({gatewayHost})  enable the relay (persisted) and start the service.
  *   stop()                disable the relay.
- *   status()              {enabled, paired, deviceName, connected, streams, gatewayHost}
+ *   status()              {enabled, paired, deviceName, connected, streams, gatewayHost,
+ *                          devices: [{address, name, connected, streams}]}
  *   events: statusChange (same shape as status), pairState {state: scanning|bonding}
  *
  * Scanning happens ONLY inside pair().
@@ -206,6 +210,11 @@ public class PalLinkPlugin extends Plugin {
 
     private void onFound(ScanResult result) {
         if (pairCall == null || pairDevice != null) return;   // already handling one
+        BluetoothDevice d = result.getDevice();
+        if (d == null) return;
+        // A Round this phone already relays for may be advertising too: keep looking
+        // for the one in pairing mode.
+        if (d.getBondState() == BluetoothDevice.BOND_BONDED && isPairedAddress(d.getAddress())) return;
         stopScan();
         pairDevice = result.getDevice();
         String name = result.getScanRecord() != null ? result.getScanRecord().getDeviceName() : null;
@@ -263,6 +272,13 @@ public class PalLinkPlugin extends Plugin {
         }
     };
 
+    private boolean isPairedAddress(String address) {
+        for (PalLinkState.Device x : PalLinkState.devices(getContext())) {
+            if (x.address.equalsIgnoreCase(address)) return true;
+        }
+        return false;
+    }
+
     private void emitPairState(String state) {
         JSObject o = new JSObject();
         o.put("state", state);
@@ -276,15 +292,13 @@ public class PalLinkPlugin extends Plugin {
         String name = pairName;
         String host = pairGatewayHost;
         cleanupPair();
-        android.content.SharedPreferences.Editor e = PalLinkState.prefs(getContext()).edit()
-            .putString(PalLinkState.KEY_ADDRESS, addr)
-            .putString(PalLinkState.KEY_NAME, name);
+        PalLinkState.addDevice(getContext(), addr, name);
         if (host != null && !host.isEmpty()) {
-            e.putBoolean(PalLinkState.KEY_ENABLED, true).putString(PalLinkState.KEY_HOST, host);
+            PalLinkState.prefs(getContext()).edit()
+                .putBoolean(PalLinkState.KEY_ENABLED, true).putString(PalLinkState.KEY_HOST, host).apply();
         }
-        e.apply();
         Log.i(TAG, "pair: bonded with " + name + " " + addr);
-        // A running service re-targets the new address in onStartCommand.
+        // A running service adds a link for it in onStartCommand.
         PalLinkState.startIfEnabled(getContext());
         PalLinkState.notifyChanged();
         call.resolve(statusObj());
@@ -326,14 +340,14 @@ public class PalLinkPlugin extends Plugin {
     @PluginMethod
     public void unpair(PluginCall call) {
         Context ctx = getContext();
-        String addr = PalLinkState.address(ctx);
-        PalLinkService.stop(ctx);
-        PalLinkState.prefs(ctx).edit()
-            .remove(PalLinkState.KEY_ADDRESS)
-            .remove(PalLinkState.KEY_NAME)
-            .putBoolean(PalLinkState.KEY_ENABLED, false)
-            .apply();
-        if (addr != null && hasBlePerms(false)) {
+        String only = call.getString("address", null);
+        List<String> gone = new ArrayList<>();
+        for (PalLinkState.Device d : PalLinkState.devices(ctx)) {
+            if (only == null || d.address.equalsIgnoreCase(only)) gone.add(d.address);
+        }
+        for (String addr : gone) {
+            PalLinkState.removeDevice(ctx, addr);
+            if (!hasBlePerms(false)) continue;
             try {
                 BluetoothAdapter ad = adapter();
                 if (ad != null) {
@@ -344,6 +358,12 @@ public class PalLinkPlugin extends Plugin {
             } catch (Exception e) {
                 Log.w(TAG, "removeBond failed (forget it in Bluetooth settings)", e);
             }
+        }
+        if (!PalLinkState.isPaired(ctx)) {
+            PalLinkService.stop(ctx);
+            PalLinkState.prefs(ctx).edit().putBoolean(PalLinkState.KEY_ENABLED, false).apply();
+        } else {
+            PalLinkState.startIfEnabled(ctx);   // the running service drops the forgotten link
         }
         PalLinkState.notifyChanged();
         call.resolve(statusObj());
@@ -398,8 +418,23 @@ public class PalLinkPlugin extends Plugin {
         JSObject o = new JSObject();
         o.put("supported", true);
         o.put("enabled", PalLinkState.isEnabled(ctx));
-        o.put("paired", PalLinkState.isPaired(ctx));
-        o.put("deviceName", PalLinkState.deviceName(ctx));
+        List<PalLinkState.Device> devs = PalLinkState.devices(ctx);
+        o.put("paired", !devs.isEmpty());
+        JSArray arr = new JSArray();
+        StringBuilder names = new StringBuilder();
+        for (PalLinkState.Device d : devs) {
+            PalLinkState.Live l = PalLinkState.liveOf(d.address);
+            JSObject x = new JSObject();
+            x.put("address", d.address);
+            x.put("name", d.name != null ? d.name : "PAL Round");
+            x.put("connected", l.linkUp);
+            x.put("streams", l.streams);
+            arr.put(x);
+            if (names.length() > 0) names.append(", ");
+            names.append(d.name != null ? d.name : "PAL Round");
+        }
+        o.put("devices", arr);
+        o.put("deviceName", devs.isEmpty() ? null : names.toString());
         o.put("gatewayHost", PalLinkState.gatewayHost(ctx));
         o.put("connected", PalLinkState.isLinkUp());
         o.put("streams", PalLinkState.streamCount());

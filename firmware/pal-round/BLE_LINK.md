@@ -13,6 +13,13 @@ device's pairing token.
  phone:  PAL app foreground service ── TCP ──► <gateway host>:443
 ```
 
+**Several Rounds, one phone:** the app keeps a list of paired Rounds and runs one
+link per Round inside the same foreground service (own GATT client, op queue,
+streams and finder scan each; one shared notification). Settings → PAL Round lists
+them with their own state and a Forget button each; "Pair another PAL Round" adds
+one (a Round already paired and bonded is skipped while scanning, so the one in
+pairing mode is found). Older single-Round installs are migrated on first start.
+
 ## GATT
 
 | | UUID | Properties |
