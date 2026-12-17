@@ -175,7 +175,10 @@ bool pmu_charging(void)
 
 bool pmu_vbus(void)
 {
-    return pmu_charging();   // no VBUS sense on this board: charging is the best hint
+    // No VBUS sense on this board. On USB the board runs from VBUS (diode-ORed),
+    // so the cell is charging or idle (full); on battery it carries the whole load.
+    uint16_t cur;
+    return pmu_battery_pct() >= 0 && rd16(BQ_CURRENT, &cur) == ESP_OK && (int16_t)cur > -15;
 }
 
 void pmu_power_off(void) {}

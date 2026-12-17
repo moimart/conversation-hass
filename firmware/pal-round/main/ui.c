@@ -493,12 +493,12 @@ static void build_clock_page(void)
 
 // Battery level, top centre of the clock page [1] and the how-to page [0]
 // (hidden on USB-only power).
-static const int s_batt_y[2] = {-190, -150};
+static const int s_batt_y[2] = {-180, -150};
 
 static void batt_make(int i, lv_obj_t *page)
 {
-    s_batt_ic[i] = mk_label(page, g_fonts.icon22, g_theme.accent, "");
-    s_batt_t[i] = mk_label(page, g_fonts.text20, g_theme.text_dim, "");
+    s_batt_ic[i] = mk_label(page, g_fonts.icon34, g_theme.accent, "");
+    s_batt_t[i] = mk_label(page, g_fonts.text26, g_theme.text, "");
     lv_obj_add_flag(s_batt_ic[i], LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_batt_t[i], LV_OBJ_FLAG_HIDDEN);
 }
@@ -507,10 +507,12 @@ static void batt_sync(void)
 {
     int pct = pmu_battery_pct();
     bool chg = pct >= 0 && pmu_charging();
-    int key = pct < 0 ? -1 : pct * 2 + chg;
+    bool plug = pct >= 0 && !chg && pmu_vbus();   // on USB, full: the charger has stopped
+    int key = pct < 0 ? -1 : pct * 4 + chg * 2 + plug;
     if (key == s_batt_shown) return;
     s_batt_shown = key;
     uint32_t icon = chg ? ICON_BATTERY_CHARGING
+                  : plug ? ICON_POWER_PLUG
                   : pct >= 95 ? ICON_BATTERY
                   : pct >= 80 ? ICON_BATTERY_90
                   : pct >= 60 ? ICON_BATTERY_70
@@ -518,7 +520,7 @@ static void batt_sync(void)
                   : pct >= 25 ? ICON_BATTERY_30
                   : pct >= 15 ? ICON_BATTERY_20
                   : pct >= 8 ? ICON_BATTERY_10 : ICON_BATTERY_ALERT;
-    lv_color_t c = (pct <= 15 && !chg) ? lv_color_hex(0xFF6B6B) : g_theme.accent;
+    lv_color_t c = (pct <= 15 && !chg && !plug) ? lv_color_hex(0xFF6B6B) : g_theme.accent;
     for (int i = 0; i < 2; i++) {
         lv_obj_t *ico = s_batt_ic[i], *txt = s_batt_t[i];
         if (!ico) continue;
@@ -841,7 +843,8 @@ info:;
     lv_obj_set_style_bg_color(s_update_btn, g_choices.update[0] ? g_theme.accent_deep : lv_color_hex(0x26262c), 0);
     int bat = pmu_battery_pct();
     char batt[32] = "USB power";
-    if (bat >= 0) snprintf(batt, sizeof(batt), "Battery %d%%%s", bat, pmu_charging() ? ", charging" : "");
+    if (bat >= 0) snprintf(batt, sizeof(batt), "Battery %d%%%s", bat,
+                           pmu_charging() ? ", charging" : pmu_vbus() ? ", plugged in" : "");
     lv_label_set_text_fmt(s_info, "%s\nFirmware %s\n%s\n%s · %d dBm\n%s", pal_device_name(), pal_fw_version(),
                           pal_base(), net_ssid(), net_rssi(), batt);
 }
