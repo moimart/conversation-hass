@@ -831,9 +831,9 @@ static void buttons_task(void *arg)
 }
 
 #if PAL_ONE_BUTTON
-// One readable button (1.85B): tap = voice command, hold = voice note, double
-// tap = screen on / off. Taps are decided in the app task (a tap while
-// something records sends / saves at once, with no double-tap wait).
+// One readable button (1.85B): 1 tap = voice note, 2 taps = lock, 3 taps =
+// voice command, hold = screen on / off; one tap stops a recording. Taps are
+// counted in the app task (boot_tap).
 #define HOLD_US (700 * 1000LL)
 static volatile int64_t s_tap_at;      // when the last tap went down
 static void one_button_task(void *arg)
@@ -856,7 +856,7 @@ static void one_button_task(void *arg)
         }
         if (stable == 0 && !held && now - down_at >= HOLD_US) {
             held = true;
-            app_post(g_settings.btn_lock ? EV_BTN_LOCKED : EV_BOOT_HOLD);
+            app_post(EV_BOOT_HOLD);
         }
         prev = lvl;
         vTaskDelay(pdMS_TO_TICKS(40));
@@ -1087,31 +1087,50 @@ static void note_press(void)
 }
 
 #if PAL_ONE_BUTTON
+// Taps on BOOT, counted until a short pause: 1 = voice note, 2 = lock / unlock,
+// 3 = voice command. While a note or a command is recording, one tap stops it
+// at once (no counting). Holding BOOT turns the screen on / off.
 static esp_timer_handle_t s_tap_timer;
-static void tap_single_cb(void *arg) { app_post(EV_BOOT_SINGLE); }
+static volatile int s_taps;
+static void tap_count_cb(void *arg) { app_post(EV_BOOT_SINGLE); }
 
-// A tap: sends / saves at once while something records; otherwise waits out
-// the double-tap window (a second tap = screen on / off).
 static void boot_tap(void)
 {
     if (!s_tap_timer) {
-        const esp_timer_create_args_t a = {.callback = tap_single_cb, .name = "tap2"};
+        const esp_timer_create_args_t a = {.callback = tap_count_cb, .name = "taps"};
         esp_timer_create(&a, &s_tap_timer);
     }
-    if (esp_timer_is_active(s_tap_timer)) {
-        esp_timer_stop(s_tap_timer);
-        if (pal_lock()) {
-            if (ui_screen_on()) ui_screen_off_by_button();
-            else ui_screen_wake();
-            pal_unlock();
-        }
+    bool counting = esp_timer_is_active(s_tap_timer);
+    if (!counting && !g_settings.btn_lock) {
+        if (s_note_on) { note_press(); return; }                                   // save the note
+        if (audio_recording()) { s_ptt_at = s_tap_at; command_press(); return; }  // send the command
+    }
+    if (counting) esp_timer_stop(s_tap_timer);
+    if (++s_taps >= 3) {                 // nothing above 3: act now
+        app_post(EV_BOOT_SINGLE);
         return;
     }
-    if (!g_settings.btn_lock) {
-        if (s_note_on) { note_press(); return; }
-        if (audio_recording()) { s_ptt_at = s_tap_at; command_press(); return; }
-    }
     esp_timer_start_once(s_tap_timer, PWR_DOUBLE_US);
+}
+
+static void boot_taps_done(void)
+{
+    int n = s_taps;
+    s_taps = 0;
+    if (n == 2) {                        // lock / unlock (works while locked, of course)
+        ui_debug("lock", "");
+        return;
+    }
+    if (g_settings.btn_lock) {
+        if (ui_screen_on()) toast("Locked - tap twice to unlock");
+        return;
+    }
+    if (n == 1) {
+        note_press();                    // voice note (wakes the screen itself)
+    } else if (n >= 3) {
+        s_ptt_at = s_tap_at;
+        command_press();                 // voice command
+    }
 }
 #endif
 
@@ -1195,16 +1214,15 @@ static void app_task(void *arg)
             if (!g_settings.btn_lock && ble_pair_cancel()) break;
             boot_tap();
             break;
-        case EV_BOOT_SINGLE:               // a tap with no second one: voice command
-            if (g_settings.btn_lock) {
-                if (ui_screen_on()) toast("Locked - unlock on the page left of the orb");
-                break;
-            }
-            s_ptt_at = s_tap_at;
-            command_press();
+        case EV_BOOT_SINGLE:               // the taps are counted: act on them
+            boot_taps_done();
             break;
-        case EV_BOOT_HOLD:                 // held: voice note (start, or save the running one)
-            note_press();
+        case EV_BOOT_HOLD:                 // held: screen on / off (also while locked)
+            if (pal_lock()) {
+                if (ui_screen_on()) ui_screen_off_by_button();
+                else ui_screen_wake();
+                pal_unlock();
+            }
             break;
 #else
         case EV_BOOT_TAP:

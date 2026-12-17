@@ -12,11 +12,11 @@ layout is tuned for 466 px and scaled for the 1.85B (`S()` in `main/app.h`); its
 orb is 336 px. Each board reports its own model (`pal-round` / `pal-round-185b`),
 so OTA never offers one board the other's firmware.
 
-**1.85B buttons:** BOOT does everything the two buttons do on the 1.75C — **tap** =
-voice command (tap again to send), **hold** (0.7 s) = voice note (tap or hold again
-to save), **double tap** = screen on / off. A tap while recording sends / saves at
-once; otherwise a single tap waits ~0.5 s for a possible second one. To switch it
-off, hold the PWR button (hardware; there is no software power-off).
+**1.85B buttons:** BOOT does everything (PWR only switches the board on / off, in
+hardware): **1 tap** = voice note, **2 taps** = lock / unlock, **3 taps** = voice
+command; while a note or a command is recording, **one tap** stops it (at once, no
+counting). **Hold** = screen on / off (also while locked). Taps are counted until a
+~0.5 s pause. To switch it off, hold the PWR button (there is no software power-off).
 
 ## What it does
 

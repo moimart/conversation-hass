@@ -16,8 +16,9 @@
 // Board (build.sh picks it: PAL_BOARD=175c | 185b).
 //   175c = ESP32-S3-Touch-AMOLED-1.75C: 466 px AMOLED, AXP2101, BOOT + PWR buttons.
 //   185b = ESP32-S3-Touch-LCD-1.85B:   360 px LCD, BQ27220, only BOOT is readable
-//          (PWR is wired to the power circuit), so BOOT does both jobs:
-//          tap = voice command, hold = voice note, double tap = screen on/off.
+//          (PWR is wired to the power circuit), so BOOT does everything:
+//          1 tap = voice note, 2 taps = lock, 3 taps = voice command (1 tap
+//          stops a recording), hold = screen on/off.
 // The model names the OTA image, so a board never installs the other's firmware.
 #ifdef PAL_BOARD_185B
 #define PAL_MODEL "pal-round-185b"
