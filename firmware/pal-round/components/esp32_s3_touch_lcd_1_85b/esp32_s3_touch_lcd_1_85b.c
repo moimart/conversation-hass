@@ -286,12 +286,16 @@ esp_err_t bsp_display_brightness_init(void)
     if (backlight_ready) return ESP_OK;
     const ledc_timer_config_t timer = {
         .speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_10_BIT,
-        .timer_num = BL_TIMER, .freq_hz = 5000, .clk_cfg = LEDC_AUTO_CLK,
+        // RC_FAST, not the APB clock: PAL scales the CPU/APB (240 <-> 40 MHz) and
+        // light-sleeps, which made an APB-clocked PWM flicker and drop out (the
+        // screen went dark).
+        .timer_num = BL_TIMER, .freq_hz = 5000, .clk_cfg = LEDC_USE_RC_FAST_CLK,
     };
     ESP_RETURN_ON_ERROR(ledc_timer_config(&timer), TAG, "backlight timer");
     const ledc_channel_config_t ch = {
         .gpio_num = BSP_LCD_BACKLIGHT, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = BL_CH,
         .timer_sel = BL_TIMER, .duty = 0,
+        .sleep_mode = LEDC_SLEEP_MODE_KEEP_ALIVE,   // keep the backlight lit through light sleep
     };
     ESP_RETURN_ON_ERROR(ledc_channel_config(&ch), TAG, "backlight channel");
     backlight_ready = true;
