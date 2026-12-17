@@ -365,6 +365,14 @@ async def test_ble_pair_reaches_online_rounds_only(monkeypatch):
     assert out == {"ok": True, "devices": 1}
     assert round_ws.sent == [{"type": "ble_pair", "from": "Pixel"}]
     assert tab_ws.sent == [] and me_ws.sent == []
+    # Rounds the phone already relays for are left alone (they'd restart for nothing)
+    names["r2"] = "PAL Round 9D74"
+    new_ws = WS()
+    st.satellite_ws["r2"] = new_ws
+    round_ws.sent.clear()
+    out = await r.ble_pair(_req("full", body={"skip": ["pal round 0274"]}))
+    assert out == {"ok": True, "devices": 1}
+    assert round_ws.sent == [] and new_ws.sent == [{"type": "ble_pair", "from": "Pixel"}]
     assert (await r.ble_pair(_req("watch"))).status_code == 403
     assert (await r.ble_pair(_req("nope"))).status_code == 401
 

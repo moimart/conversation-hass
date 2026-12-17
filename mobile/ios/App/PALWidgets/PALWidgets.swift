@@ -60,7 +60,9 @@ struct PalProvider<S: Source>: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<PalEntry>) -> Void) {
         Task {
             let e = await load()
-            completion(Timeline(entries: [e], policy: .after(Date().addingTimeInterval(30 * 60))))
+            // A failed refresh tries again in 5 min instead of leaving stale/empty for 30.
+            let next: TimeInterval = e.error == nil ? 30 * 60 : 5 * 60
+            completion(Timeline(entries: [e], policy: .after(Date().addingTimeInterval(next))))
         }
     }
 
