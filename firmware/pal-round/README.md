@@ -12,6 +12,10 @@ layout is tuned for 466 px and scaled for the 1.85B (`S()` in `main/app.h`); its
 orb is 336 px. Each board reports its own model (`pal-round` / `pal-round-185b`),
 so OTA never offers one board the other's firmware.
 
+**1.85B orientation:** the picture is turned 90° counter-clockwise from the panel's
+native one, in the display controller (`bsp_display_new`), with matching touch flags
+(`bsp_display_start`).
+
 **1.85B buttons:** BOOT does everything (PWR only switches the board on / off, in
 hardware): **1 tap** = voice note, **2 taps** = lock / unlock, **3 taps** = voice
 command; while a note or a command is recording, **one tap** stops it (at once, no

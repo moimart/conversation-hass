@@ -444,6 +444,11 @@ esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_hand
     ESP_ERROR_CHECK(esp_lcd_new_panel_st77916(io_handle, &panel_config, &panel_handle));
     esp_lcd_panel_reset(panel_handle);
     esp_lcd_panel_init(panel_handle);
+    // PAL: the picture is turned 90 degrees counter-clockwise (how the board is
+    // held). Done in the controller (MADCTL MV|MY), so LVGL and the orb's direct
+    // blits both follow; the touch flags in bsp_display_start match it.
+    esp_lcd_panel_swap_xy(panel_handle, true);
+    esp_lcd_panel_mirror(panel_handle, false, true);
     esp_lcd_panel_disp_on_off(panel_handle, true);
 
     if (ret_panel) *ret_panel = panel_handle;
@@ -547,9 +552,10 @@ lv_display_t *bsp_display_start(void)
         .rotation = ESP_LV_ADAPTER_ROTATE_0,
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE,
         .touch_flags = {
-            .swap_xy = 0,
+            // glass (px, py) -> picture (360 - py, px): mirror y, then swap
+            .swap_xy = 1,
             .mirror_x = 0,
-            .mirror_y = 0}};
+            .mirror_y = 1}};
     return bsp_display_start_with_config(&cfg);
 }
 
