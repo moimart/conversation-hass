@@ -303,9 +303,33 @@ static void load_choices(void)
     }
 }
 
+// Why the chip last restarted, for PAL's logs (the first /api/device/info after
+// boot carries it): a Round that keeps rebooting on battery has no USB log.
+static const char *reset_name(void)
+{
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "poweron";
+    case ESP_RST_SW: return "sw";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "int_wdt";
+    case ESP_RST_TASK_WDT: return "task_wdt";
+    case ESP_RST_WDT: return "wdt";
+    case ESP_RST_DEEPSLEEP: return "deepsleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_JTAG: return "jtag";
+    default: return "other";
+    }
+}
+
 static void load_all(void)
 {
-    cJSON *info = pal_get_json("/api/device/info?model=" PAL_MODEL, 10000);
+    static bool s_told;
+    char path[96];
+    snprintf(path, sizeof(path), "/api/device/info?model=" PAL_MODEL "%s%s", s_told ? "" : "&reset=",
+             s_told ? "" : reset_name());
+    s_told = true;
+    cJSON *info = pal_get_json(path, 10000);
     if (info) {
         apply_info(info);
         cJSON_Delete(info);
@@ -1221,7 +1245,7 @@ void app_main(void)
     // only while a task is busy, drops to 40 MHz otherwise, and light-sleeps when
     // every task is waiting (Wi-Fi stays associated through modem sleep). While a
     // USB host is attached, light sleep is held off so the serial console works.
-    esp_pm_config_t pm = {.max_freq_mhz = 240, .min_freq_mhz = 40, .light_sleep_enable = true};
+    esp_pm_config_t pm = {.max_freq_mhz = 240, .min_freq_mhz = 40, .light_sleep_enable = PAL_LIGHT_SLEEP};
     esp_err_t pm_err = esp_pm_configure(&pm);
     if (pm_err != ESP_OK) ESP_LOGW(TAG, "power management: %s", esp_err_to_name(pm_err));
 

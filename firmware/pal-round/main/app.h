@@ -25,7 +25,12 @@
 #define PAL_ORB_PX 336        // ~93% of the screen, a multiple of 16 for the JPEG decoder
 #define PAL_ONE_BUTTON 1
 #define PAL_CAN_POWER_OFF 0
+// No automatic light sleep: on battery the board's power circuit switches itself
+// off when the load gets that small (PAL found it dead, coming back only as a
+// power-on reset). Frequency scaling (240 <-> 40 MHz) stays.
+#define PAL_LIGHT_SLEEP false
 #else
+#define PAL_LIGHT_SLEEP true
 #define PAL_MODEL "pal-round"
 #define PAL_SCREEN_PX 466
 #define PAL_ORB_PX 448        // ~96% of the screen, a multiple of 16 for the JPEG decoder
