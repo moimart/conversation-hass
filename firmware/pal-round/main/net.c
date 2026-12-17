@@ -164,6 +164,7 @@ void net_check_main(void)
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        if (PAL_WIFI_TX_QDBM) esp_wifi_set_max_tx_power(PAL_WIFI_TX_QDBM);
         if (g_settings.wifi_ssid[0] && !s_ble) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         if (s_up) app_post(EV_WIFI_DOWN);

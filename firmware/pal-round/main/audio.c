@@ -58,7 +58,7 @@ static bool dev_open(esp_codec_dev_handle_t dev)
     esp_codec_dev_sample_info_t fs = FS;
     bool ok = esp_codec_dev_open(dev, &fs) == ESP_CODEC_DEV_OK;
     if (ok && dev == s_mic) esp_codec_dev_set_in_gain(s_mic, 30.0f);
-    if (ok && dev == s_spk) esp_codec_dev_set_out_vol(s_spk, s_volume);
+    if (ok && dev == s_spk) esp_codec_dev_set_out_vol(s_spk, s_volume * PAL_MAX_VOLUME / 100);
     xSemaphoreGive(s_dev_lock);
     if (!ok) ESP_LOGE(TAG, "%s open failed", dev == s_mic ? "mic" : "speaker");
     return ok;
@@ -346,7 +346,7 @@ void audio_pop(void)
 void audio_set_volume(int vol)
 {
     s_volume = vol < 0 ? 0 : (vol > 100 ? 100 : vol);
-    if (s_spk && s_spk_open) esp_codec_dev_set_out_vol(s_spk, s_volume);
+    if (s_spk && s_spk_open) esp_codec_dev_set_out_vol(s_spk, s_volume * PAL_MAX_VOLUME / 100);
 }
 
 void audio_init(void)

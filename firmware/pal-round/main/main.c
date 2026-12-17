@@ -22,6 +22,7 @@
 #include "esp_pm.h"
 #include "freertos/stream_buffer.h"
 #include "esp_system.h"
+#include "nvs.h"
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
@@ -68,8 +69,33 @@ void app_post_str(app_event_type_t type, const char *s)
     if (s_q) xQueueSend(s_q, &e, 0);
 }
 
+// What the Round was doing, kept in NVS on every change: after a power loss
+// (no log survives one) the next boot reports it to PAL with the reset reason.
+static const char *STATE_NAMES[] = {"idle", "listening", "processing", "speaking"};
+static void crumb(const char *what)
+{
+    nvs_handle_t h;
+    if (nvs_open("crumb", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_str(h, "last", what);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static char s_prev[16] = "?";   // the crumb left by the previous run (read at boot)
+
+static void last_crumb(char *out, size_t n)
+{
+    nvs_handle_t h;
+    out[0] = 0;
+    if (nvs_open("crumb", NVS_READONLY, &h) != ESP_OK) return;
+    size_t len = n;
+    if (nvs_get_str(h, "last", out, &len) != ESP_OK) out[0] = 0;
+    nvs_close(h);
+}
+
 static void set_state(pal_state_t st)
 {
+    if (st != s_state && (unsigned)st < 4) crumb(STATE_NAMES[st]);
     s_state = st;
     if (pal_lock()) {
         ui_set_state(st);
@@ -325,9 +351,13 @@ static const char *reset_name(void)
 static void load_all(void)
 {
     static bool s_told;
-    char path[96];
-    snprintf(path, sizeof(path), "/api/device/info?model=" PAL_MODEL "%s%s", s_told ? "" : "&reset=",
-             s_told ? "" : reset_name());
+    char path[160];
+    if (!s_told) {
+        snprintf(path, sizeof(path), "/api/device/info?model=" PAL_MODEL "&reset=%s&last=%s&mv=%d&bat=%d",
+                 reset_name(), s_prev, pmu_battery_mv(), pmu_battery_pct());
+    } else {
+        snprintf(path, sizeof(path), "/api/device/info?model=" PAL_MODEL);
+    }
     s_told = true;
     cJSON *info = pal_get_json(path, 10000);
     if (info) {
@@ -1262,6 +1292,9 @@ void app_main(void)
         pal_unlock();
     }
     orb_load_cached();             // the last orb from flash, before PAL is even reachable
+    last_crumb(s_prev, sizeof(s_prev));
+    if (!s_prev[0]) strcpy(s_prev, "?");
+    crumb("boot");
     pmu_init();
     audio_init();
     buttons_init();

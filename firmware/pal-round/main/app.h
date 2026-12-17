@@ -29,8 +29,16 @@
 // off when the load gets that small (PAL found it dead, coming back only as a
 // power-on reset). Frequency scaling (240 <-> 40 MHz) stays.
 #define PAL_LIGHT_SLEEP false
+// Its battery feeds the power latch and the regulator directly (no PMU), so a
+// current burst that sags the cell can drop the latch and restart the board.
+// Keep the big bursts smaller: speaker amp at most 75% of the codec's range,
+// Wi-Fi TX capped at 15 dBm (units of 0.25 dBm).
+#define PAL_MAX_VOLUME 75
+#define PAL_WIFI_TX_QDBM 60
 #else
 #define PAL_LIGHT_SLEEP true
+#define PAL_MAX_VOLUME 100
+#define PAL_WIFI_TX_QDBM 0
 #define PAL_MODEL "pal-round"
 #define PAL_SCREEN_PX 466
 #define PAL_ORB_PX 448        // ~96% of the screen, a multiple of 16 for the JPEG decoder
@@ -200,6 +208,7 @@ void audio_pop(void);                            // fidget-page pop (skipped whi
 
 void pmu_init(void);
 int pmu_battery_pct(void);     // -1 = no battery
+int pmu_battery_mv(void);      // -1 = unknown
 bool pmu_charging(void);
 bool pmu_vbus(void);
 void pmu_power_off(void);

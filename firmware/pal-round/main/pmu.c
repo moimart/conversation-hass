@@ -84,6 +84,13 @@ int pmu_battery_pct(void)
     return rd(REG_BAT_PCT, &pct) == ESP_OK ? (pct > 100 ? 100 : pct) : -1;
 }
 
+int pmu_battery_mv(void)
+{
+    uint8_t hi, lo;
+    if (!s_ok || rd(0x34, &hi) != ESP_OK || rd(0x35, &lo) != ESP_OK) return -1;
+    return ((hi & 0x3F) << 8) | lo;
+}
+
 bool pmu_charging(void)
 {
     uint8_t s2;
@@ -152,6 +159,12 @@ int pmu_battery_pct(void)
     // No cell (USB only): the gauge reads a few hundred mV at most.
     if (!s_ok || rd16(BQ_VOLTAGE, &mv) != ESP_OK || mv < 2500) return -1;
     return rd16(BQ_SOC, &soc) == ESP_OK ? (soc > 100 ? 100 : soc) : -1;
+}
+
+int pmu_battery_mv(void)
+{
+    uint16_t mv;
+    return s_ok && rd16(BQ_VOLTAGE, &mv) == ESP_OK ? mv : -1;
 }
 
 bool pmu_charging(void)
