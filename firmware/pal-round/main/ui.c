@@ -534,8 +534,8 @@ static void batt_sync(void)
         lv_obj_remove_flag(ico, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(txt, LV_OBJ_FLAG_HIDDEN);
         lv_obj_update_layout(lv_obj_get_parent(ico));
-        int w = lv_obj_get_width(ico) + 6 + lv_obj_get_width(txt);
-        lv_obj_align(ico, LV_ALIGN_CENTER, -w / 2 + lv_obj_get_width(ico) / 2, s_batt_y[i]);
+        int w = lv_obj_get_width(ico) + S(6) + lv_obj_get_width(txt);
+        lv_obj_align(ico, LV_ALIGN_CENTER, -w / 2 + lv_obj_get_width(ico) / 2, S(s_batt_y[i]));
         lv_obj_align_to(txt, ico, LV_ALIGN_OUT_RIGHT_MID, S(6), 0);
     }
 }
