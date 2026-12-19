@@ -16,7 +16,8 @@ export function mountAlarmOverlay(send) {
             <button class="alarm-stop" type="button">Stop</button>
             <button class="alarm-snooze" type="button"></button>
         </div>`;
-    document.body.appendChild(root);
+    // Inside the orientation wrapper, so it turns with a portrait-mounted hub.
+    (document.getElementById("orientation-wrapper") || document.body).appendChild(root);
     const timeEl = root.querySelector(".alarm-time");
     const labelEl = root.querySelector(".alarm-label");
     const snoozeBtn = root.querySelector(".alarm-snooze");

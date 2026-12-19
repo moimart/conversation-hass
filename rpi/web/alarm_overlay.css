@@ -1,6 +1,6 @@
 /* Alarm screen (alarm_overlay.js): above everything while an alarm rings. */
 .alarm-layer {
-    position: fixed;
+    position: absolute;      /* inside #orientation-wrapper (turns with it) */
     inset: 0;
     z-index: 9000;
     display: flex;
