@@ -262,6 +262,9 @@ void ui_init(void);
 lv_obj_t *ui_add_page(void);                      // a new HA tile right of home
 void ui_clear_pages(void);
 void ui_show_setup(const char *title, const char *body, const char *qr);  // full-screen message
+void ui_alarm_show(const char *id, const char *time, const char *label, int snooze_min);
+void ui_alarm_hide(const char *id);   // NULL / "" = whatever is shown
+const char *ui_alarm_id(void);        // the ringing alarm shown, or NULL
 void ui_show_pairing(bool show, const char *err);
 void ui_show_home(void);
 void ui_set_state(pal_state_t st);

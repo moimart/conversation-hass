@@ -252,7 +252,54 @@ def _about_bucket_intent(match: "re.Match[str]", text: str) -> IntentHint | None
 
 _BUCKET = r"bucket[\s-]*list"
 
+def _alarm_stop_intent(match: "re.Match[str]", text: str) -> IntentHint | None:
+    """Only while an alarm rings: then "stop" / "snooze" mean it (and the guard
+    stops it if the model doesn't). Otherwise "turn off the 7:30 alarm" is a
+    cancel, handled below."""
+    from .alarms import SNOOZE_MIN, ringing_now
+    if not ringing_now():
+        return None
+    snooze = bool(re.search(r"\bsnooze\b|\bin\s+\d+\s*min", text, re.I))
+    mins = re.search(r"(\d+)\s*min", text)
+    n = int(mins.group(1)) if snooze and mins else (SNOOZE_MIN if snooze else 0)
+    return IntentHint(
+        tool="stop_alarm",
+        sentence=(f"An alarm is ringing. Call `stop_alarm`" + (f" with snooze_minutes={n}" if n else "")
+                  + " NOW and reply only with its one-line answer."),
+        guard_args={"snooze_minutes": n} if n else {})
+
+
+def _alarm_set_intent(match: "re.Match[str]", text: str) -> IntentHint | None:
+    return IntentHint(
+        tool="set_alarm",
+        sentence=("The user wants an alarm at a clock time: call `set_alarm` (time HH:MM 24 h; "
+                  "repeat for 'every …'; devices only if they named where; 'here' = this device)."),
+        guard_args=None)
+
+
+def _alarm_cancel_intent(match: "re.Match[str]", text: str) -> IntentHint | None:
+    return IntentHint(
+        tool="cancel_alarm",
+        sentence="The user wants an alarm removed (or its next ring skipped): call `cancel_alarm`.",
+        guard_args=None)
+
+
+_ALARM_STOP_RE = re.compile(
+    r"\bsnooze\b"
+    r"|\b(?:stop|silence|turn\s+off|switch\s+off|shut\s+off|dismiss|kill|end)\b.{0,15}\b(?:the\s+|that\s+|this\s+)?alarms?\b"
+    r"|^\s*(?:please\s+)?(?:stop(?:\s+it)?|enough|ok(?:ay)?,?\s+stop|shut\s+up|be\s+quiet|i'?m\s+(?:up|awake))\s*[.!]*\s*$",
+    re.I)
+
+
 _INTENT_HINTS: list = [
+    # Alarms first: while one rings, "stop" means the alarm.
+    (_ALARM_STOP_RE, _alarm_stop_intent),
+    (re.compile(r"\b(?:cancel|delete|remove|clear|turn\s+off|switch\s+off|disable|skip)\b.{0,30}\balarms?\b", re.I),
+     _alarm_cancel_intent),
+    (re.compile(r"\b(?:set|create|add|make|put|start)\b.{0,30}\balarms?\b"
+                r"|\bwake\s+(?:me|us)(?:\s+up)?\b.{0,25}\b(?:at|for|every)\b"
+                r"|\balarm\b.{0,12}\b(?:at|for|every)\b", re.I),
+     _alarm_set_intent),
     # "add skydiving to my bucket list", "put see Japan on the bucket list"
     (re.compile(r"\b(?:add|put)\s+(?P<wish>.{2,200}?)\s+(?:to|on(?:to)?)\s+(?:my|our|the)\s+" + _BUCKET, re.I),
      _add_bucket_intent),

@@ -97,6 +97,7 @@ class AudioManager:
         # Last weather_update from the server, cached so a (re)connecting kiosk
         # page gets it immediately (it has no localStorage copy like the theme).
         self.last_weather: dict | None = None
+        self.ringing_alarms: dict[str, dict] = {}   # alarm_id -> alarm_ringing (replayed to a reloaded page)
         # Last photo_faces (face-aware Ken Burns boxes) for the open photo frame,
         # cached + replayed like weather so a reloaded page restores the pan.
         self.last_photo_faces: dict | None = None
@@ -598,6 +599,7 @@ class AudioManager:
             "show_notes", "hide_notes", "note_added",
             "show_bucket_list", "hide_bucket_list", "bucket_updated",
             "timer_countdown", "timer_countdown_cancel", "timer_countdown_dismiss",
+            "alarm_ringing", "alarm_stopped",
             "ptt_active",
             "show_photo_frame", "photo_frame_update", "hide_photo_frame",
             "show_photo_frame_video", "set_photo_frame_clock",
@@ -620,6 +622,10 @@ class AudioManager:
                 self.last_photo_frame = None
             elif msg_type == "set_photo_frame_style":
                 self.last_photo_style = msg
+            elif msg_type == "alarm_ringing" and msg.get("alarm_id"):
+                self.ringing_alarms[msg["alarm_id"]] = msg
+            elif msg_type == "alarm_stopped":
+                self.ringing_alarms.pop(msg.get("alarm_id"), None)
             if msg_type == "set_photo_frame_style" and self.last_photo_frame:
                 # Fold a live style change into the cached frame, else a page
                 # reload would replay the frame with the pre-change style.
@@ -845,6 +851,8 @@ class AudioManager:
         await ws.send_json({"type": "volume_sync", "level": self.tts_volume})
         if self.last_weather:
             await ws.send_json(self.last_weather)
+        for alarm in list(self.ringing_alarms.values()):   # a page reloaded mid-ring
+            await ws.send_json(alarm)
         if self.last_orb:
             await ws.send_json(self.last_orb)
         # Presentation first, so a re-mounted frame renders already styled.
@@ -895,6 +903,13 @@ class AudioManager:
                                 await self._server_ws.send(json.dumps(data))
                             except Exception as e:
                                 log.debug(f"intercom upstream forward failed: {e}")
+                    elif msg_type == "alarm_stop":
+                        # The alarm screen's Stop / Snooze button. Forward upstream.
+                        if self._server_ws:
+                            try:
+                                await self._server_ws.send(json.dumps(data))
+                            except Exception as e:
+                                log.debug(f"alarm_stop upstream forward failed: {e}")
                     elif msg_type == "photo_frame_dismissed":
                         # Kiosk auto-dismissed the photo frame (user
                         # interaction or state change). Forward upstream so

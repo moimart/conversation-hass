@@ -242,13 +242,16 @@ async def play(state, kid: str, wav: bytes | None) -> bool:
         return False
 
 
-async def speak_all(state, text: str, wav: bytes | None) -> int:
-    """A household announcement on every extra kiosk (text + audio)."""
+async def speak_all(state, text: str, wav: bytes | None, only: set | None = None) -> int:
+    """A household announcement on every extra kiosk (text + audio); `only`
+    (kiosk ids) limits it to those."""
     reg = registry(state)
     if reg is None:
         return 0
     n = 0
     for k in reg.connected():
+        if only is not None and k.id not in only:
+            continue
         if not await send(state, k.id, {"type": "response", "text": text}):
             continue
         if wav:
@@ -397,6 +400,9 @@ async def _on_text(state, k: Kiosk, msg: dict, pong) -> None:
             k.display_state = reported
             if bridge is not None:
                 await bridge.publish_kiosk_value(k.id, "display", reported.upper())
+    elif t == "alarm_stop":
+        from .main import handle_alarm_stop
+        await handle_alarm_stop(state, msg)
     elif t == "photo_frame_dismissed":
         from .photo_frame import stop_photo_frame_for_device
         await stop_photo_frame_for_device(state, k.origin, reason=str(msg.get("reason") or "kiosk"))

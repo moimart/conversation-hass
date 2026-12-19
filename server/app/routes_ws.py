@@ -58,6 +58,8 @@ async def audio_endpoint(websocket: WebSocket):
     await websocket.accept()
     state.audio_websocket = websocket
     log.info("Audio client connected")
+    from .main import replay_alarms
+    await replay_alarms(state, websocket)      # a hub that reconnects mid-ring gets its Stop button back
 
     # Push the configured "start muted" state so a freshly-booted
     # audio_streamer (which always inits mic_muted=False) lands in the
@@ -371,6 +373,9 @@ async def audio_endpoint(websocket: WebSocket):
                         step = 0.0
                     if step != 0.0:
                         asyncio.create_task(_ma_volume_step(state, step))
+                elif msg_type == "alarm_stop":
+                    from .main import handle_alarm_stop
+                    await handle_alarm_stop(state, msg)
                 elif msg_type == "photo_frame_dismissed":
                     # Kiosk auto-dismissed (state change / volume / pointer /
                     # preempt). Tear down the HA subscription so we don't
@@ -629,6 +634,9 @@ async def ui_endpoint(websocket: WebSocket):
                 # Satellite HA cards: live state + relayed subscriptions ride this
                 # socket (see ha_bridge.py). Gated on the token's `ha` scope.
                 await _handle_ha_message(state, token, websocket, mtype, msg)
+            elif mtype == "alarm_stop" and is_satellite:
+                from .main import handle_alarm_stop
+                await handle_alarm_stop(state, msg)
             elif mtype and mtype.startswith("intercom_") and is_satellite:
                 # 1:1 intercom call signaling — the server is a dumb relay between
                 # the two paired participants (see intercom.py). Media is P2P.

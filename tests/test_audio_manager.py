@@ -327,6 +327,18 @@ class TestServerMessageHandling:
         mgr.broadcast_to_ui.assert_awaited_with(msg)
 
     @pytest.mark.asyncio
+    async def test_alarm_screen_forwarded_and_cached_until_stopped(self, mgr):
+        mgr.broadcast_to_ui = AsyncMock()
+        ring = {"type": "alarm_ringing", "alarm_id": "a1", "label": "Wake", "time": "07:00"}
+        await mgr.handle_server_message("alarm_ringing", ring, MagicMock())
+        mgr.broadcast_to_ui.assert_awaited_with(ring)
+        assert mgr.ringing_alarms == {"a1": ring}       # replayed to a reloaded page
+        stop = {"type": "alarm_stopped", "alarm_id": "a1"}
+        await mgr.handle_server_message("alarm_stopped", stop, MagicMock())
+        mgr.broadcast_to_ui.assert_awaited_with(stop)
+        assert mgr.ringing_alarms == {}
+
+    @pytest.mark.asyncio
     async def test_unknown_type_ignored(self, mgr):
         mgr.broadcast_to_ui = AsyncMock()
         await mgr.handle_server_message("unknown_type", {}, MagicMock())

@@ -635,6 +635,20 @@ static void on_msg(cJSON *m)
             ui_timer_countdown(cJSON_GetStringValue(cJSON_GetObjectItem(m, "timer_id")), (int64_t)end->valuedouble);
             pal_unlock();
         }
+    } else if (!strcmp(type, "alarm_ringing")) {
+        cJSON *sn = cJSON_GetObjectItem(m, "snooze_min");
+        if (pal_lock()) {
+            ui_alarm_show(cJSON_GetStringValue(cJSON_GetObjectItem(m, "alarm_id")),
+                          cJSON_GetStringValue(cJSON_GetObjectItem(m, "time")),
+                          cJSON_GetStringValue(cJSON_GetObjectItem(m, "label")),
+                          cJSON_IsNumber(sn) ? sn->valueint : 9);
+            pal_unlock();
+        }
+    } else if (!strcmp(type, "alarm_stopped")) {
+        if (pal_lock()) {
+            ui_alarm_hide(cJSON_GetStringValue(cJSON_GetObjectItem(m, "alarm_id")));
+            pal_unlock();
+        }
     } else if (!strcmp(type, "timer_countdown_cancel") || !strcmp(type, "timer_countdown_dismiss")) {
         if (pal_lock()) {
             ui_timer_cancel(cJSON_GetStringValue(cJSON_GetObjectItem(m, "timer_id")));
@@ -712,8 +726,31 @@ static bool ble_pair_cancel(void)
     return true;
 }
 
+// A ringing alarm's Stop / Snooze (its screen's buttons, or any button press).
+static bool alarm_answer(bool snooze)
+{
+    char id[16] = "";
+    if (pal_lock()) {
+        const char *cur = ui_alarm_id();
+        if (cur) strlcpy(id, cur, sizeof(id));
+        if (cur) ui_alarm_hide(NULL);
+        pal_unlock();
+    }
+    if (!id[0]) return false;
+    char msg[96];
+    snprintf(msg, sizeof(msg), "{\"type\":\"alarm_stop\",\"alarm_id\":\"%s\",\"action\":\"%s\"}", id,
+             snooze ? "snooze" : "stop");
+    ws_send_text(msg);
+    audio_stop_playback();
+    return true;
+}
+
 static void do_action(const char *a)
 {
+    if (!strncmp(a, "alarm:", 6)) {
+        alarm_answer(!strcmp(a + 6, "snooze"));
+        return;
+    }
     if (!strncmp(a, "cloud:", 6)) {   // Settings → AI (the setting lives on PAL)
         int n = atoi(a + 6);
         char body[40];
@@ -1158,6 +1195,7 @@ static void app_task(void *arg)
             cJSON_Delete(e.json);
             break;
         case EV_PTT_PRESS:             // bottom button: voice command
+            if (alarm_answer(false)) break;   // a ringing alarm: any button stops it
             if (ble_pair_cancel()) break;
             command_press();
             break;
@@ -1185,10 +1223,12 @@ static void app_task(void *arg)
             if (!audio_playing() && s_state == PAL_SPEAKING) set_state(PAL_IDLE);
             break;
         case EV_BTN_LOCKED:
+            if (alarm_answer(false)) break;   // stopping an alarm works while locked
             // only a hint when someone is looking; a pocket press stays silent and dark
             if (ui_screen_on()) toast("Locked - unlock on the page left of the orb");
             break;
         case EV_PWR_SHORT:
+            if (alarm_answer(false)) break;
             // (even while locked: the double press still turns the screen off / on)
             if (!g_settings.btn_lock && ble_pair_cancel()) break;
             pwr_press();                   // single → EV_PWR_SINGLE (note), double → screen on/off
@@ -1211,6 +1251,7 @@ static void app_task(void *arg)
             break;
 #if PAL_ONE_BUTTON
         case EV_BOOT_TAP:
+            if (alarm_answer(false)) break;   // a ringing alarm: any press stops it
             if (!g_settings.btn_lock && ble_pair_cancel()) break;
             boot_tap();
             break;
@@ -1218,6 +1259,7 @@ static void app_task(void *arg)
             boot_taps_done();
             break;
         case EV_BOOT_HOLD:                 // held: screen on / off (also while locked)
+            if (alarm_answer(false)) break;
             if (pal_lock()) {
                 if (ui_screen_on()) ui_screen_off_by_button();
                 else ui_screen_wake();

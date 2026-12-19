@@ -1321,6 +1321,8 @@ def build_local_tools(state) -> LocalToolsClient:
     bucket_tools.register(tools, state, _conversation_log_targets)
     from . import phonebook_tools
     phonebook_tools.register(tools, state)
+    from . import alarm_tools
+    alarm_tools.register(tools, state)
 
     tools.override = lambda name: (web_alternatives.get(name)
                                    if getattr(state, "webchat_sink", None) is not None else None)

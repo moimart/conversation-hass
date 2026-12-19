@@ -1,0 +1,75 @@
+/* Alarm screen (alarm_overlay.js): above everything while an alarm rings. */
+.alarm-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 9000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.82);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+}
+.alarm-layer[hidden] { display: none; }
+.alarm-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2.2vmin;
+    padding: 5vmin;
+    text-align: center;
+    color: var(--text, #e8e8ec);
+}
+.alarm-bell {
+    font-size: 10vmin;
+    animation: alarm-shake 0.9s ease-in-out infinite;
+}
+.alarm-time {
+    font-size: 16vmin;
+    font-weight: 300;
+    letter-spacing: 0.02em;
+    line-height: 1;
+}
+.alarm-label {
+    font-size: 5vmin;
+    color: var(--text-dim, #a0a0ac);
+    max-width: 80vw;
+    overflow-wrap: anywhere;
+}
+.alarm-stop {
+    margin-top: 3vmin;
+    min-width: 46vmin;
+    padding: 4vmin 8vmin;
+    border: 0;
+    border-radius: 999px;
+    font: inherit;
+    font-size: 7vmin;
+    font-weight: 500;
+    color: #fff;
+    background: var(--accent, #ff2d2d);
+    box-shadow: 0 0 6vmin rgba(var(--accent-rgb, 255, 45, 45), 0.55);
+    cursor: pointer;
+    animation: alarm-pulse 1.4s ease-in-out infinite;
+}
+.alarm-snooze {
+    min-width: 46vmin;
+    padding: 2.6vmin 6vmin;
+    border: 0.4vmin solid rgba(255, 255, 255, 0.35);
+    border-radius: 999px;
+    font: inherit;
+    font-size: 4.2vmin;
+    color: var(--text, #e8e8ec);
+    background: transparent;
+    cursor: pointer;
+}
+@keyframes alarm-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.05); }
+}
+@keyframes alarm-shake {
+    0%, 100% { transform: rotate(0); }
+    20% { transform: rotate(-14deg); }
+    40% { transform: rotate(12deg); }
+    60% { transform: rotate(-8deg); }
+    80% { transform: rotate(5deg); }
+}

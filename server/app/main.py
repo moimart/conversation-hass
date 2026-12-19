@@ -204,6 +204,7 @@ class AppState:
     # Voice timers (timers.TimerManager) + the runtime templates that name
     # timers and word the finish announcement (HA-editable text config).
     timer_manager: object | None = None
+    alarms: object | None = None        # alarms.AlarmManager (clock-time alarms)
     timer_name_template: str = "Timer {n}"
     timer_announce_template: str = "{name} is ready."
     intercom_announce_template: str = "Incoming call from {name}"
@@ -761,6 +762,9 @@ async def lifespan(app: FastAPI):
     )
     state.timer_manager = TimerManager(state)
     asyncio.create_task(state.timer_manager.resync_pool_on_startup())
+    from .alarms import AlarmManager
+    state.alarms = AlarmManager(state)
+    state.alarms.start()
 
     # Register local tools (theme, volume, mute, sun-time helpers)
     state.local_tools = build_local_tools(state)
@@ -1235,6 +1239,39 @@ async def broadcast_force_action(state: AppState, msg: dict, *, dismiss_photo: b
     await send_to_satellites(state, msg)
 
 
+async def replay_alarms(state: AppState, ws) -> None:
+    """A screen that (re)connects while an alarm rings for it gets its Stop
+    button back (everywhere-alarms and ones aimed at this socket's device)."""
+    mgr = getattr(state, "alarms", None)
+    if mgr is None or not mgr.ringing:
+        return
+    from .alarms import SNOOZE_MIN, resolve_targets
+    token = state.satellite_ws_tokens.get(ws)
+    for r in list(mgr.ringing.values()):
+        hub, toks, _ = resolve_targets(state, r.alarm)
+        mine = not r.alarm.targets or (token in toks if token else hub)
+        if not mine:
+            continue
+        try:
+            await ws.send_json({"type": "alarm_ringing", "alarm_id": r.alarm.id, "label": r.alarm.label,
+                                "time": r.alarm.time, "snooze_min": SNOOZE_MIN})
+        except Exception:
+            pass
+
+
+async def handle_alarm_stop(state: AppState, msg: dict) -> None:
+    """A screen's Stop / Snooze button (or a PAL Round's button) for a ringing alarm."""
+    mgr = getattr(state, "alarms", None)
+    if mgr is None:
+        return
+    from .alarms import SNOOZE_MIN
+    aid = str(msg.get("alarm_id") or "") or None
+    snooze = SNOOZE_MIN if msg.get("action") == "snooze" else 0
+    stopped = await mgr.stop(aid, snooze)
+    if stopped:
+        log.info(f"alarm {'snoozed' if snooze else 'stopped'} from a screen: {[a.id for a in stopped]}")
+
+
 async def replay_visual_state(state: AppState, ws) -> None:
     """Catch a (re)connecting satellite up on the household's active visuals.
 
@@ -1243,6 +1280,7 @@ async def replay_visual_state(state: AppState, ws) -> None:
     is still live: the active WebRTC stream (the phone negotiates its own peer),
     else the last un-expired snapshot/video, plus any active calendar overlay —
     with duration_s adjusted to the REMAINING time. Best-effort."""
+    await replay_alarms(state, ws)
     try:
         sess = state.active_stream
         if sess:
@@ -1307,19 +1345,22 @@ def device_voice(state, token: str | None) -> str | None:
 
 
 async def speak_to_satellites(state: AppState, text: str, audio_bytes: bytes | None,
-                              *, alarm: bool = False) -> int:
+                              *, alarm: bool = False, only: set | None = None) -> int:
     """Make every connected satellite show + speak a force-spoken line: the
     response text (drives the orb to 'speaking') plus, when audio is available,
     PAL's server voice via the per-device TTS cache + tts_play. A device with
     its own voice gets the line re-synthesized in that voice (once per distinct
     voice; `alarm` re-prepends the timer beeps); if that fails it hears the hub
     audio. Text-only calls (audio_bytes=None) stay text-only. Returns the
-    number of satellites that received the audio cue."""
+    number of satellites that received the audio cue. `only` (pairing tokens
+    and "kiosk:<id>" origins) limits it to those devices (alarms)."""
     # Clear any idle photo frame so the spoken text shows on the orb.
     await dismiss_satellite_photo_frames(state)
     spoken = 0
     by_voice: dict[str, bytes | None] = {}
     for token in list(state.satellite_ws.keys()):
+        if only is not None and token not in only:
+            continue
         if not await send_to_device(state, token, {"type": "response", "text": text}):
             continue
         audio = audio_bytes
@@ -1336,7 +1377,8 @@ async def speak_to_satellites(state: AppState, text: str, audio_bytes: bytes | N
             })
             spoken += 1
     from . import kiosks
-    spoken += await kiosks.speak_all(state, text, audio_bytes)    # extra kiosks
+    kiosk_ids = None if only is None else {kiosks.id_of(t) for t in only if kiosks.is_kiosk_origin(t)}
+    spoken += await kiosks.speak_all(state, text, audio_bytes, only=kiosk_ids)    # extra kiosks
     return spoken
 
 
@@ -1358,7 +1400,8 @@ async def _synth_in_voice(state, text: str, voice: str, alarm: bool) -> bytes | 
     return audio
 
 
-async def push_announcement(state: AppState, text: str, kind: str = "speak") -> None:
+async def push_announcement(state: AppState, text: str, kind: str = "speak",
+                            tokens=None) -> None:
     """Push a spoken announcement to paired devices whose app is closed.
 
     The single place speak/timer text reaches closed apps. Every force-speak
@@ -1374,7 +1417,7 @@ async def push_announcement(state: AppState, text: str, kind: str = "speak") -> 
     if not text:
         return
     try:
-        await state.push.dispatch(state, kind, text, category=kind)
+        await state.push.dispatch(state, kind, text, category=kind, tokens=tokens)
     except Exception as e:
         log.debug(f"push_announcement failed: {type(e).__name__}: {e}")
 
@@ -1400,6 +1443,30 @@ async def speak_on_hub(state: AppState, text: str) -> bool:
         if state.pipeline:
             state.pipeline.set_ai_speaking(False)
         return False
+
+
+async def announce_on_hub(state: AppState, text: str, audio_bytes: bytes | None) -> None:
+    """Show + speak a line on the main kiosk (and its web mirrors). Best-effort."""
+    msg = {"type": "response", "text": text}
+    ws = state.audio_websocket
+    if ws:
+        try:
+            await ws.send_json(msg)
+        except Exception:
+            pass
+    await broadcast_to_ui(state, msg)
+    if ws and audio_bytes:
+        try:
+            await ws.send_json({"type": "tts_start", "size": len(audio_bytes)})
+            if state.pipeline:
+                state.pipeline.set_ai_speaking(True)
+            for i in range(0, len(audio_bytes), 8192):
+                await ws.send_bytes(audio_bytes[i:i + 8192])
+            await ws.send_json({"type": "tts_end"})
+        except Exception as e:
+            log.error(f"announce kiosk audio failed: {e}")
+            if state.pipeline:
+                state.pipeline.set_ai_speaking(False)
 
 
 async def announce_everywhere(state: AppState, text: str,
@@ -1428,27 +1495,8 @@ async def announce_everywhere(state: AppState, text: str,
             audio_bytes = prepend_alarm(audio_bytes)
         except Exception as e:
             log.warning(f"announce alarm prepend failed: {e}")
-    msg = {"type": "response", "text": text}
-    ws = state.audio_websocket
-    if ws:
-        try:
-            await ws.send_json(msg)
-        except Exception:
-            pass
-    await broadcast_to_ui(state, msg)
+    await announce_on_hub(state, text, audio_bytes)
     await speak_to_satellites(state, text, audio_bytes, alarm=alarm)
-    if ws and audio_bytes:
-        try:
-            await ws.send_json({"type": "tts_start", "size": len(audio_bytes)})
-            if state.pipeline:
-                state.pipeline.set_ai_speaking(True)
-            for i in range(0, len(audio_bytes), 8192):
-                await ws.send_bytes(audio_bytes[i:i + 8192])
-            await ws.send_json({"type": "tts_end"})
-        except Exception as e:
-            log.error(f"announce kiosk audio failed: {e}")
-            if state.pipeline:
-                state.pipeline.set_ai_speaking(False)
     if state.mqtt_bridge:
         try:
             await state.mqtt_bridge.publish_last_response(text)

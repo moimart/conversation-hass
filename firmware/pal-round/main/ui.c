@@ -105,7 +105,8 @@ static void make_jumpy(lv_obj_t *tv)
 
 static int s_page_cols;
 static lv_obj_t *s_set, *s_set_tv;
-static lv_obj_t *s_setup, *s_pair, *s_ota;
+static lv_obj_t *s_setup, *s_pair, *s_ota, *s_alarm;
+static char s_alarm_id[16];
 extern lv_obj_t *ha_dial_obj(void);
 static lv_point_t s_touch0;
 static bool s_swipe_armed;
@@ -146,7 +147,7 @@ static void swipe_poll(lv_timer_t *t)
     lv_obj_t *tv;
     int n;
     if (s_set && !lv_obj_has_flag(s_set, LV_OBJ_FLAG_HIDDEN)) { tv = s_set_tv; n = 5; }
-    else if (s_setup || s_pair || s_ota || ha_dial_obj()) return;
+    else if (s_setup || s_pair || s_ota || s_alarm || ha_dial_obj()) return;
     else {
         tv = s_tv;
         // locked: only the orb and the pages left of it (lock, fidget) are reachable
@@ -977,6 +978,61 @@ void ui_clear_pages(void)
 }
 
 // --- overlays -------------------------------------------------------------------------
+
+// --- alarm screen ------------------------------------------------------------------
+// Shown while an alarm rings for this Round (alarm_ringing): the time, its label,
+// a big Stop button and Snooze. Any button press also stops it (main.c).
+
+static void alarm_btn_cb(lv_event_t *e)
+{
+    bool snooze = (bool)(intptr_t)lv_event_get_user_data(e);
+    app_post_str(EV_ACTION, snooze ? "alarm:snooze" : "alarm:stop");
+}
+
+static lv_obj_t *alarm_btn(lv_obj_t *parent, const char *txt, bool primary, int w, int h)
+{
+    lv_obj_t *b = lv_button_create(parent);
+    lv_obj_set_size(b, w, h);
+    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    lv_obj_set_style_bg_color(b, primary ? g_theme.accent : lv_color_hex(0x26262c), 0);
+    lv_obj_t *l = mk_label(b, primary ? g_fonts.text40 : g_fonts.text20, primary ? lv_color_white() : g_theme.text, txt);
+    lv_obj_center(l);
+    lv_obj_add_event_cb(b, alarm_btn_cb, LV_EVENT_CLICKED, (void *)(intptr_t)!primary);
+    return b;
+}
+
+void ui_alarm_show(const char *id, const char *time, const char *label, int snooze_min)
+{
+    if (s_alarm) { lv_obj_delete(s_alarm); s_alarm = NULL; }
+    strlcpy(s_alarm_id, id ? id : "", sizeof(s_alarm_id));
+    ui_screen_wake();
+    s_alarm = overlay();
+    lv_obj_t *t = mk_label(s_alarm, g_fonts.clock, g_theme.text, time && time[0] ? time : "Alarm");
+    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, S(70));
+    lv_obj_t *l = mk_label(s_alarm, g_fonts.text20, g_theme.text_dim, label && label[0] ? label : "Alarm");
+    lv_obj_set_width(l, S(320));
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, S(150));
+    lv_obj_t *stop = alarm_btn(s_alarm, "Stop", true, S(240), S(96));
+    lv_obj_align(stop, LV_ALIGN_CENTER, 0, S(50));
+    char sz[24];
+    snprintf(sz, sizeof(sz), "Snooze %d min", snooze_min > 0 ? snooze_min : 9);
+    lv_obj_t *sn = alarm_btn(s_alarm, sz, false, S(220), S(64));
+    lv_obj_align(sn, LV_ALIGN_BOTTOM_MID, 0, S(-48));
+}
+
+void ui_alarm_hide(const char *id)
+{
+    if (!s_alarm) return;
+    if (id && id[0] && strcmp(id, s_alarm_id)) return;   // a different alarm stopped
+    lv_obj_delete(s_alarm);
+    s_alarm = NULL;
+    s_alarm_id[0] = 0;
+}
+
+const char *ui_alarm_id(void) { return s_alarm ? s_alarm_id : NULL; }
 
 void ui_show_setup(const char *title, const char *body, const char *qr)
 {

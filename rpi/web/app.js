@@ -628,6 +628,26 @@
         isShown: () => !!(bucketController && bucketController.isShown()),
     };
 
+    // --- Alarm screen (lazy-loaded on the first alarm_ringing) ---
+    let alarmController = null;
+    let alarmLoading = null;
+    function getAlarmOverlay() {
+        if (alarmController) return Promise.resolve(alarmController);
+        if (!alarmLoading) {
+            alarmLoading = import("./alarm_overlay.js").then((mod) => {
+                alarmController = mod.mountAlarmOverlay((m) => {
+                    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+                });
+                return alarmController;
+            }).catch((e) => {
+                console.error("[alarm] module load failed:", e);
+                alarmLoading = null;
+                throw e;
+            });
+        }
+        return alarmLoading;
+    }
+
     // --- Timer countdown overlay (lazy-loaded on first timer_countdown) ---
     let timerOverlayController = null;
     let timerOverlayLoading = null;
@@ -1126,6 +1146,16 @@
                     getTimerOverlay().then((t) => t.show(msg))
                         .catch((e) => console.error("[timer] show failed:", e));
                 }));
+                break;
+            case "alarm_ringing":
+                // Over everything (photo frame included): the Stop button must be reachable.
+                withPhotoFramePreempt(() => {
+                    getAlarmOverlay().then((a) => a.show(msg))
+                        .catch((e) => console.error("[alarm] show failed:", e));
+                });
+                break;
+            case "alarm_stopped":
+                if (alarmController) alarmController.dismiss(msg.alarm_id);
                 break;
             case "timer_countdown_cancel":
             case "timer_countdown_dismiss":
