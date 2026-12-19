@@ -20,6 +20,7 @@ and [`MQTT.md`](./MQTT.md). For theme authoring see
 - [Camera / video / image in the orb](#camera--video--image-in-the-orb)
 - [Conversation log](#conversation-log)
 - [Voice timers](#voice-timers)
+- [Alarms](#alarms)
 - [Bucket list](#bucket-list)
 - [Mobile satellites & pairing](#mobile-satellites--pairing)
 - [Satellite HA cards + layouts](#satellite-ha-cards--layouts)
@@ -464,6 +465,31 @@ pinch-to-zoom lightbox. Writes never raise — a DB hiccup degrades to
 warn-and-drop so a turn is never broken.
 
 ---
+
+## Alarms
+
+`server/app/alarms.py` (`AlarmManager` on `state.alarms`) + `alarm_tools.py` (`set_alarm`,
+`list_alarms`, `cancel_alarm`, `stop_alarm`). Alarms are kept in `runtime/alarms.json` (0600):
+`time` (HH:MM, the server's local time), either `date` (one-off) or `days` (repeating weekdays,
+with an optional one-day `skip`), a `label`, and `targets`: `[]` = everywhere, else `hub`,
+`kiosk:<id>` and `dev:<public_id>` (pairing public ids, resolved to tokens when it rings, so a
+re-paired device keeps nothing stale). A 1 s scheduler fires each alarm once per minute (or per
+snooze instant); an alarm missed by more than 2 minutes is dropped.
+
+A ringing alarm (`Ringing`, cancelled on stop) runs `deliver()` every `RING_EVERY_S` (60 s) for up
+to `RING_FOR_S` (5 min): `alarm_ringing` to its screens (hub via `_push_to_rpi` + the audio
+streamer's forward allowlist, satellites via `send_to_device`, extra kiosks), the line with the
+timer beeps prepended (`alarm.prepend_alarm`) through `announce_on_hub` / `speak_to_satellites(only=…)`
+/ `kiosks.speak_all(only=…)`, and on the first ring the activity log and `push_announcement(tokens=…)`
+(only the targeted closed apps). Stopping, from any source, sends `alarm_stopped` to the same
+screens. Sources: the `stop_alarm` tool (intent hint + guard, active only while something rings, so
+a bare "stop" means the alarm), and `{"type": "alarm_stop", "alarm_id", "action": "stop"|"snooze"}`
+from `/ws/ui` satellites, the hub (`/ws/audio`, forwarded by the audio streamer) and extra kiosks →
+`main.handle_alarm_stop`. Snooze = a one-off copy at now + 9 min. A screen that (re)connects mid-ring
+gets `alarm_ringing` again (`replay_alarms`; the audio streamer also replays it to a reloaded page).
+
+Screens: `rpi/web/alarm_overlay.js` (hub + apps; full-screen Stop / Snooze), PAL Round
+`ui_alarm_show` (any button press stops it too).
 
 ## Bucket list
 

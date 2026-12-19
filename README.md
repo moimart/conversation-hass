@@ -20,6 +20,7 @@
 - 📅 **Pops up a calendar overlay** (month / week / day) pulled from any HA calendar, on voice or HA button
 - 📜 **Keeps a conversation log** — every request, answer, and announcement persisted forever in PostgreSQL, browsable full-screen on the hub (by voice or HA button) and in the companion app, with timestamps, origin labels (which phone asked, which channel announced), and inline thumbnails of every image shown on the orb
 - ⏲️ **Voice timers** — "set a timer for 5 minutes" from the hub or any phone; auto-named (Timer 1, Timer 2, …, templates configurable in any language), the asking device shows the last 10 seconds as a big countdown inside the orb, and **every** device announces when it's done. Mirrored to HA `timer.*` helpers for dashboards/automations, with an Active Timers MQTT sensor
+- ⏰ **Alarms** — *"wake me at 7:30 tomorrow"*, *"set an alarm every weekday at 6:45 here"*, *"alarm at 18:00 on the Fold and the kitchen Round: take the pills"*. One-off or repeating, kept on PAL (they survive restarts), ringing everywhere or only on the devices you name. A ringing alarm beeps and speaks every minute until you stop it (say *"stop"* / *"snooze"*, tap **Stop** / **Snooze** on the screen, or press any button on a PAL Round), for up to 5 minutes. Closed apps get a push, but only the devices the alarm is for. See [Alarms](#alarms).
 - 🪣 **A household bucket list** (everyday to-dos and someday wishes) — *"add see the northern lights to my bucket list"*, *"I did the cooking class, tick it off"*, *"what's on our bucket list?"*. Add and tick off items by voice, in the apps, in the web chat, or from any MCP client. Every morning PAL's local model tidies it up: categories, clean titles, duplicates merged, priorities, and a short note on what stands out. Your own words are always kept. See [Bucket list](#bucket-list).
 - 🖼️ **Photo frame mode** — ambient full-screen image from a configurable HA `image.*` entity, white drop-shadow clock + Ken-Burns zoom, auto-crossfades when HA rotates the photo, dismisses on any hub action; **optional auto-activate after N minutes of inactivity**
 - 💤 **Display power (DPMS)** — actually powers the panel off (not just a black overlay), with optional idle auto-blank; wakes automatically on the next wake word / PTT / TTS / takeover. Same code path on RPi (Wayland) and x86 (Wayland or X11).
@@ -817,6 +818,25 @@ still makes noise). Timers mirror onto pre-created HA helpers
 `timer.finished` for automations) — PAL is the source of truth, so cancelling
 the HA entity does **not** stop the timer; cancel by voice ("cancel timer 2",
 "cancel all timers"). Active timers don't survive an AI-server restart.
+
+### Alarms
+
+Set them by voice or in any chat: *"set an alarm for 7"*, *"wake me at 6:30 on
+Saturday"*, *"every weekday at 6:45, here"*, *"alarm at 20:00 on the Fold: call
+grandma"*, *"what alarms do I have?"*, *"cancel the 7:30 alarm"*, *"skip tomorrow's
+alarm"* (a repeating one only skips its next ring).
+
+- **Where it rings:** everywhere unless you name devices (paired devices by their
+  name, *here* = the device you're talking to, *hub*, extra kiosks by name).
+- **Ringing:** the alarm beeps (the timer beep pattern) and says its label every
+  minute on its devices, and every screen it's for shows a big **Stop** button and
+  **Snooze 9 min**. It stops on *"stop"* / *"snooze"* (while it rings, a bare "stop"
+  means the alarm), on those buttons, or on any button press on a PAL Round, and
+  gives up after 5 minutes.
+- **Closed apps:** the first ring sends a push notification, only to the devices
+  the alarm is for.
+- Stored in `server/runtime/alarms.json`; times are the AI server's local time. An
+  alarm missed by more than 2 minutes (the server was down) doesn't ring late.
 
 ### Sendspin (multi-room audio)
 
