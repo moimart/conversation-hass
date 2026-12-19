@@ -18,7 +18,7 @@
     gap: 2.2vmin;
     padding: 5vmin;
     text-align: center;
-    color: var(--text, #e8e8ec);
+    color: #fff;             /* always on the dark scrim, whatever the theme */
 }
 .alarm-bell {
     font-size: 10vmin;
@@ -32,7 +32,7 @@
 }
 .alarm-label {
     font-size: 5vmin;
-    color: var(--text-dim, #a0a0ac);
+    color: rgba(255, 255, 255, 0.75);
     max-width: 80vw;
     overflow-wrap: anywhere;
 }
@@ -58,7 +58,7 @@
     border-radius: 999px;
     font: inherit;
     font-size: 4.2vmin;
-    color: var(--text, #e8e8ec);
+    color: #fff;
     background: transparent;
     cursor: pointer;
 }

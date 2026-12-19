@@ -10,7 +10,6 @@ export function mountAlarmOverlay(send) {
     root.hidden = true;
     root.innerHTML = `
         <div class="alarm-card" role="alertdialog" aria-live="assertive">
-            <div class="alarm-bell" aria-hidden="true">⏰</div>
             <div class="alarm-time"></div>
             <div class="alarm-label"></div>
             <button class="alarm-stop" type="button">Stop</button>
