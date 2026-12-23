@@ -663,6 +663,9 @@ async def lifespan(app: FastAPI):
     state.bucket_gate = _bucket.OrganizeGate()
 
     async def _bucket_changed(change: dict) -> None:
+        if change.get("op") == "add" and change.get("id"):
+            # a dated plan in its words ("tomorrow at 11 … add it to the calendar")
+            asyncio.create_task(_bucket_cal.sync_item_text(state, state.bucket, change["id"]))
         msg = {"type": "bucket_updated", "op": change.get("op", "")}
         await broadcast_force_action(state, msg)
         await _push_to_rpi(state, msg)
@@ -678,6 +681,7 @@ async def lifespan(app: FastAPI):
         await _bucket_cal.sync_all(state, state.bucket)
     state.bucket.on_seen = _bucket_seen
     state.bucket.after_looking = _bucket_cal_all
+    asyncio.create_task(_bucket_cal.sync_recent_text(state, state.bucket))
     state.bucket_task = asyncio.create_task(_bucket.run_daily(state, state.bucket, _bucket.model_caller(state)))
 
     # Persistent conversation log (postgres). connect() is backgrounded with

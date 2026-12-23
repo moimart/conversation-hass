@@ -277,6 +277,16 @@ class BucketList:
         await self._changed({"op": "update", "id": item_id})
         return out
 
+    async def set_calendar(self, item_id: str, record: dict) -> None:
+        """What happened with the event in the item's own words (bucket_calendar)."""
+        async with self._lock:
+            item = self.get(item_id)
+            if item is None:
+                return
+            item["calendar"] = record
+            self._save()
+        await self._changed({"op": "update", "id": item_id})
+
     async def remove(self, item_id: str, person=ALL) -> bool:
         async with self._lock:
             item = self.get(item_id, person)
@@ -591,6 +601,10 @@ def title_from_url(url: str, site: str = "") -> str:
 
 def attachment_summary(item: dict) -> list[str]:
     out = []
+    cal = item.get("calendar") or {}
+    if cal.get("status") in ("added", "exists"):
+        from .bucket_calendar import describe
+        out.append(describe(cal))
     for a in item.get("attachments", []):
         if a["kind"] == "link":
             bits = [a.get("title") or "", a.get("site") or "", a.get("description") or ""]

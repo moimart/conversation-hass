@@ -268,3 +268,49 @@ async def test_a_house_without_calendars_catches_up_when_it_gets_one(setup, tmp_
     house.append({"entity_id": "calendar.family", "name": "Family"})          # first calendar added
     assert await bc.sync_all(state, store) == 1
     assert ha.created[0]["entity"] == "calendar.family"
+
+
+# ---- an event in the item's own words -----------------------------------------------------
+
+def test_worth_reading_only_with_a_time_or_a_calendar_ask():
+    assert bc.worth_reading("Go to the furniture shop tomorrow at 11am with Sam")
+    assert bc.worth_reading("Dentist next Friday, put it in the calendar")
+    assert bc.worth_reading("Pick up Alex at 2:30")
+    assert not bc.worth_reading("Tomorrow buy bread")
+    assert not bc.worth_reading("See the northern lights")
+
+
+@pytest.mark.asyncio
+async def test_a_dated_plan_in_the_text_goes_into_the_calendar(setup, monkeypatch):
+    """"Go to the furniture shop tomorrow in the morning at 11am with Sam and Kim.
+    Add it to the calendar" was only a list item."""
+    state, store, _ = setup
+    ha = FakeHA().install(monkeypatch)
+    ha.answer = json.dumps({"event": {"title": "Furniture shop with Sam and Kim", "date": "2026-12-15",
+                                      "time": "11:00", "end_time": "", "location": "Furniture shop"}})
+    item = await store.add("Go to the furniture shop tomorrow in the morning at 11am with Sam and Kim. Add it to the calendar")
+    assert await bc.sync_item_text(state, store, item["id"]) == "added"
+    assert ha.asked[0]["text"].startswith("Go to the furniture shop") and "written_on" in ha.asked[0]
+    ev = ha.created[0]
+    assert ev["entity"] == "calendar.family" and ev["summary"] == "Furniture shop with Sam and Kim"
+    assert ev["start"] == datetime(2026, 12, 15, 11, 0) and not ev["all_day"]
+    rec = store.get(item["id"])["calendar"]
+    assert rec["status"] == "added"
+    assert bl.attachment_summary(store.get(item["id"]))[0].startswith("in the calendar Family: Furniture shop")
+    # read once: no second event, no second model call
+    assert await bc.sync_item_text(state, store, item["id"]) == ""
+    assert len(ha.created) == 1 and len(ha.asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_no_event_or_a_day_without_time_stays_a_list_item(setup, monkeypatch):
+    state, store, _ = setup
+    ha = FakeHA().install(monkeypatch)
+    ha.answer = json.dumps({"event": {"title": "Pick up Alex", "date": "2026-12-15", "time": "",
+                                      "end_time": "", "location": ""}})
+    item = await store.add("Pick up Alex tomorrow at school 2:30 or so")   # model gave no time
+    assert await bc.sync_item_text(state, store, item["id"]) == ""
+    assert store.get(item["id"])["calendar"]["status"] == "no-event" and ha.created == []
+    bread = await store.add("Tomorrow buy bread")         # never even asked
+    assert await bc.sync_item_text(state, store, bread["id"]) == ""
+    assert len(ha.asked) == 1 and "calendar" not in store.get(bread["id"])

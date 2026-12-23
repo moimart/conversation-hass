@@ -229,6 +229,12 @@ async def sync_all(state, bucket) -> int:
     """Every open picture with a date (e.g. after a calendar was chosen)."""
     n = 0
     for item in bucket.items(status="open"):
+        if (item.get("calendar") or {}).get("status") in ("none", "failed"):
+            try:
+                if await sync_item_text(state, bucket, item["id"]) == "added":
+                    n += 1
+            except Exception as e:
+                log.warning(f"[bucket] calendar (text) failed: {e}")
         for a in item.get("attachments", []):
             if (a.get("seen") or {}).get("event"):
                 try:
@@ -237,6 +243,109 @@ async def sync_all(state, bucket) -> int:
                 except Exception as e:
                     log.warning(f"[bucket] calendar sync failed: {e}")
     return n
+
+
+# ---- an event in the item's own words ------------------------------------------------------
+# "Furniture shop tomorrow at 11 with Sam. Add it to the calendar." The same
+# calendar choice as for pictures. Only a specific plan goes in: the words must
+# ask for the calendar, or give a day AND a time ("buy bread tomorrow" stays a
+# list item). Read once, when the item is added.
+
+_ASKS = re.compile(r"\b(calendar|calender|kalender|calendario|agenda|schedule it|put it in my diary)\b", re.I)
+_CLOCK = re.compile(r"\b(\d{1,2}([:.h]\d{2})?\s*(am|pm|a\.m\.|p\.m\.|uhr|h)\b|\d{1,2}[:.]\d{2}\b|noon|midday|mittag)", re.I)
+
+TEXT_PROMPT = """Someone added this to their household list. Find the ONE specific dated plan
+in it, if any: an appointment, a meeting, an outing on a given day. Dates are relative to
+"written_on". Return ONLY
+{"event": {"title": "...", "date": "YYYY-MM-DD", "time": "HH:MM" or "", "end_time": "HH:MM" or "",
+           "location": "..."}} or {"event": null}.
+- title: short, in the text's language, with who it's with if said ("Dentist with Sam and
+  Kim"); never the instruction itself ("add it to the calendar").
+- "in the morning" without a clock time → time ""; "at 11am" → "11:00".
+- No specific day → {"event": null}. Never invent a date."""
+
+
+def worth_reading(text: str) -> bool:
+    return bool(_ASKS.search(text or "") or _CLOCK.search(text or ""))
+
+
+async def text_event(state, item: dict) -> dict | None:
+    from .bucket_list import parse_plan_object
+    written = item.get("added_at") or ""
+    try:
+        wd = datetime.fromisoformat(written).astimezone()
+    except ValueError:
+        wd = datetime.now().astimezone()
+    raw = await ask_model(state, [
+        {"role": "system", "content": TEXT_PROMPT},
+        {"role": "user", "content": json.dumps({"text": item.get("text", ""),
+                                                "written_on": wd.strftime("%A %Y-%m-%d %H:%M")},
+                                               ensure_ascii=False)}])
+    ev = clean_event((parse_plan_object(raw) or {}).get("event"))
+    if ev and not ev["time"] and not _ASKS.search(item.get("text", "")):
+        return None           # a day but no time, and no one asked: it stays a list item
+    return ev
+
+
+async def sync_item_text(state, bucket, item_id: str, *, today: date | None = None) -> str:
+    """Put the event in the item's own words into the right calendar, once."""
+    from . import calendar_ha
+    item = bucket.get(item_id)
+    if item is None or item.get("status") != "open" or not worth_reading(item.get("text", "")):
+        return ""
+    setting = setting_for(state, item)
+    done = item.get("calendar") or {}
+    if done.get("status") in ("added", "exists", "no-event"):
+        return ""
+    if done and done.get("setting") == setting and not (
+            setting == "" and done.get("status") == "none" and done.get("calendars") != await _calendar_ids()):
+        return ""
+    ev = done.get("event") or await text_event(state, item)
+    if ev is None:
+        await bucket.set_calendar(item_id, {"status": "no-event", "setting": setting})
+        return ""
+    span = when(ev, today or date.today())
+    if span is None:
+        await bucket.set_calendar(item_id, {"status": "no-event", "setting": setting, "event": ev})
+        return ""
+    start, end, all_day = span
+    entity, why = await choose_calendar(state, item, ev)
+    if not entity:
+        await bucket.set_calendar(item_id, {"status": "none", "setting": setting, "why": why, "event": ev,
+                                            "calendars": await _calendar_ids()})
+        log.info(f"[bucket] calendar: none for {ev['title']} ({why})")
+        return "none"
+    names = {c["entity_id"]: c["name"] for c in await calendar_ha.list_calendars()}
+    record = {"entity": entity, "name": names.get(entity, entity.split(".", 1)[-1]),
+              "title": ev["title"], "start": start.isoformat(), "all_day": all_day,
+              "setting": setting, "why": why, "event": ev}
+    if await _exists(entity, ev["title"], start, all_day):
+        record["status"] = "exists"
+    else:
+        err = await calendar_ha.create_event(entity, ev["title"], start, end, all_day=all_day,
+                                             description=f"From the bucket list: {item.get('text', '')}"[:500],
+                                             location=ev["location"])
+        record["status"] = "failed" if err else "added"
+        if err:
+            record["error"] = err
+    log.info(f"[bucket] calendar {record['status']} (text): {ev['title']} on {ev['date']} → {entity}")
+    await bucket.set_calendar(item_id, record)
+    return record["status"]
+
+
+async def sync_recent_text(state, bucket, days: int = 2) -> None:
+    """At start: items added lately that were never read (e.g. added while PAL was restarting)."""
+    cutoff = datetime.now().astimezone() - timedelta(days=days)
+    for item in bucket.items(status="open"):
+        try:
+            added = datetime.fromisoformat(item.get("added_at") or "")
+        except ValueError:
+            continue
+        if added >= cutoff and "calendar" not in item:
+            try:
+                await sync_item_text(state, bucket, item["id"])
+            except Exception as e:
+                log.warning(f"[bucket] calendar (text) failed: {e}")
 
 
 def describe(record: dict) -> str:
