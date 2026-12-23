@@ -1,0 +1,41 @@
+name: PALDesktop
+options:
+  bundleIdPrefix: sh.martinez.pal
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: VDNKLKXK5J
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    ENABLE_HARDENED_RUNTIME: YES
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "Apple Development"
+    PROVISIONING_PROFILE_SPECIFIER: ""
+targets:
+  PALDesktop:
+    type: application
+    platform: macOS
+    sources: [PALDesktop]
+    info:
+      path: PALDesktop/Info.plist
+      properties:
+        CFBundleName: PAL
+        CFBundleDisplayName: PAL
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.productivity
+        NSLocalNetworkUsageDescription: PAL looks for your PAL server on the local network.
+        NSBonjourServices: [_pal._tcp]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSHumanReadableCopyright: PAL desktop satellite
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: sh.martinez.pal.desktop
+        PRODUCT_NAME: PAL
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
