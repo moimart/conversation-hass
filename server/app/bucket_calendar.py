@@ -334,7 +334,14 @@ async def sync_item_text(state, bucket, item_id: str, *, today: date | None = No
 
 
 async def sync_recent_text(state, bucket, days: int = 2) -> None:
-    """At start: items added lately that were never read (e.g. added while PAL was restarting)."""
+    """At start: items added lately that were never read (e.g. added while PAL was restarting).
+    Waits (up to 15 min) for the local model, which comes up after the server."""
+    import asyncio
+    for _ in range(90):
+        conv = getattr(state, "conversation", None)
+        if conv is not None and getattr(conv, "vllm", None) is not None:
+            break
+        await asyncio.sleep(10)
     cutoff = datetime.now().astimezone() - timedelta(days=days)
     for item in bucket.items(status="open"):
         try:
