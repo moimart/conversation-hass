@@ -95,6 +95,8 @@ struct SettingsView: View {
     @State private var status = ""
     @State private var working = false
     @State private var discovery = Discovery()
+    @State private var codeShown = false
+    @FocusState private var codeFocused: Bool
 
     var body: some View {
         Form {
@@ -114,11 +116,26 @@ struct SettingsView: View {
                         TextField("PAL address, e.g. http://192.168.1.20:8765", text: $address)
                         Button("Find") { discovery.find { address = $0 } }
                     }
-                    HStack {
-                        Button("Show a code on PAL") { showCode() }.disabled(address.isEmpty || working)
-                        TextField("6-digit code", text: $code).frame(width: 110)
-                        Button("Pair") { pair() }.disabled(code.count < 6 || address.isEmpty || working)
-                            .buttonStyle(.borderedProminent)
+                    Button(codeShown ? "Show a new code" : "1.  Show a code on PAL") { showCode() }
+                        .disabled(address.isEmpty || working)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("2.  Type the code PAL shows:").font(.callout)
+                        HStack(spacing: 12) {
+                            TextField("", text: $code, prompt: Text("000000"))
+                                .font(.system(size: 28, weight: .medium, design: .monospaced))
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 170)
+                                .focused($codeFocused)
+                                .onChange(of: code) { _, v in
+                                    let digits = String(v.filter(\.isNumber).prefix(6))
+                                    if digits != v { code = digits }
+                                }
+                                .onSubmit { if code.count == 6 { pair() } }
+                            Button("Pair") { pair() }
+                                .disabled(code.count < 6 || address.isEmpty || working)
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.large)
+                        }
                     }
                     if !status.isEmpty { Text(status).font(.callout).foregroundStyle(.secondary) }
                 }
@@ -135,8 +152,18 @@ struct SettingsView: View {
         .frame(width: 520)
         .padding(.vertical, 8)
         .onAppear {
+            takeKeyboard()
             address = store.home
             if address.isEmpty { discovery.find { if address.isEmpty { address = $0 } } }
+        }
+    }
+
+    /// A menu-bar app's Settings window doesn't get the keyboard by itself:
+    /// bring the app forward and make this window key, so typing lands here.
+    private func takeKeyboard() {
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async {
+            NSApp.windows.first { $0.isVisible && $0.canBecomeKey && !($0 is FloatingPanel) }?.makeKeyAndOrderFront(nil)
         }
     }
 
@@ -146,7 +173,10 @@ struct SettingsView: View {
         Task {
             do {
                 try await PAL.shared.requestCode(home: address)
-                status = "Type the code PAL shows on the hub (or on your phone)."
+                status = "The code is on the hub (and on your phone)."
+                codeShown = true
+                takeKeyboard()
+                codeFocused = true
             } catch {
                 status = error.localizedDescription
             }
