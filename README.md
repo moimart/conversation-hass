@@ -617,6 +617,18 @@ cd desktop && ./install.sh
 # Hyprland keybind:  bind = SUPER, H, exec, hal-command
 ```
 
+### 5b. (Optional) PAL on your Mac or Linux desktop
+
+Two satellite apps with global shortcuts: one popup adds to the bucket list
+(text, pasted pictures, files), the other talks to PAL and brings the answer
+forward (shown and spoken; alarms with Stop / Snooze).
+
+- **Mac:** `desktop/mac` — a menu-bar app (⌥⌘B note, ⌥⌘P command). See
+  [desktop/mac/README.md](desktop/mac/README.md).
+- **Linux:** `desktop/quickshell` — a Quickshell add-on in Material You colours
+  (`qs -c pal`), its own config next to your shell. See
+  [desktop/quickshell/README.md](desktop/quickshell/README.md).
+
 ### 6. (Optional) Companion app (iOS + Android)
 
 Pair a phone as a satellite. Build and run from `mobile/` (Capacitor):
