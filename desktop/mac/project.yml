@@ -7,8 +7,8 @@ options:
 settings:
   base:
     DEVELOPMENT_TEAM: VDNKLKXK5J
-    MARKETING_VERSION: "1.0.1"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "3"
     SWIFT_VERSION: "5.0"
     ENABLE_HARDENED_RUNTIME: YES
     CODE_SIGN_STYLE: Manual
@@ -18,7 +18,16 @@ targets:
   PALDesktop:
     type: application
     platform: macOS
-    sources: [PALDesktop]
+    sources:
+      - path: PALDesktop
+        excludes: ["Web/**"]
+      - path: PALDesktop/Web          # mobile/www (build.sh copies it), as one folder
+        type: folder
+        buildPhase: resources
+    entitlements:
+      path: PALDesktop/PALDesktop.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
     info:
       path: PALDesktop/Info.plist
       properties:
@@ -29,6 +38,7 @@ targets:
         LSUIElement: true
         LSApplicationCategoryType: public.app-category.productivity
         NSLocalNetworkUsageDescription: PAL looks for your PAL server on the local network.
+        NSMicrophoneUsageDescription: PAL listens when you talk to it or record a voice note.
         NSBonjourServices: [_pal._tcp]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

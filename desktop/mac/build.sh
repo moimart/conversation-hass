@@ -10,6 +10,10 @@ cd "$(dirname "$0")"
 REMOTE=${MAC_HOST:-minipro}
 W=/Volumes/Dock/apple-builds/pal-mac
 mkdir -p out
+# The PAL window is the phone app's satellite screen: build mobile/www here
+# (it bundles rpi/web) and ship it inside the app.
+( cd ../../mobile && npm run build >/dev/null )
+rm -rf PALDesktop/Web && cp -R ../../mobile/www PALDesktop/Web
 ssh "$REMOTE" "mkdir -p $W/src"
 rsync -a --delete --exclude out --exclude '*.xcodeproj' ./ "$REMOTE:$W/src/"
 ssh "$REMOTE" bash -s <<REMOTE_EOF

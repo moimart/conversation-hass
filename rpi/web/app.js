@@ -477,6 +477,10 @@
                 halWsListeners.forEach((l) => { try { l.onMessage && l.onMessage(msg); } catch (e) { console.error(e); } });
                 return;
             }
+            // Every message, for a native host around this page (the desktop
+            // apps run the satellite here and mirror replies / alarms into
+            // their own popups). Nothing on the kiosk listens.
+            halWsListeners.forEach((l) => { try { l.onAny && l.onAny(msg); } catch (e) { console.error(e); } });
             try {
                 handleMessage(msg);
             } catch (e) {

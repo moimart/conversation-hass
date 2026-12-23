@@ -22,6 +22,7 @@ struct MenuContent: View {
 
     var body: some View {
         if store.paired {
+            Button("Open PAL") { WebUI.shared.show() }
             Button("Add to the bucket list  \(store.noteHotKey.label)") { app.showNote() }
             Button("Tell PAL…  \(store.commandHotKey.label)") { app.showCommand() }
             Divider()
@@ -143,9 +144,6 @@ struct SettingsView: View {
             Section("Shortcuts") {
                 ShortcutRow(title: "Add to the bucket list", key: $store.noteHotKey) { app.bindHotKeys() }
                 ShortcutRow(title: "Tell PAL", key: $store.commandHotKey) { app.bindHotKeys() }
-            }
-            Section("Replies") {
-                Toggle("Say PAL's answers out loud", isOn: $store.speakReplies)
             }
         }
         .formStyle(.grouped)
