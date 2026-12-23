@@ -1,4 +1,4 @@
-"""Links, photos and videos on bucket list items.
+"""Links, photos, videos and other files on bucket list items.
 
 - A link is attached at once (status "processing") and its preview — title,
   description, site and a preview image saved on PAL — is fetched in the
@@ -120,9 +120,17 @@ async def _fill_link(bucket, item_id: str, att_id: str, url: str) -> None:
 
 # ---- photos and videos -------------------------------------------------------------------
 
-async def attach_file(bucket, item_id: str, raw_path: str, mime: str) -> dict | None:
-    """Attach an uploaded file (it's consumed: moved or deleted). Raises
-    ValueError for something that isn't a usable photo or video."""
+def clean_filename(name: str) -> str:
+    """A shown / download name: no folders, no control characters, ≤ 120 chars."""
+    name = os.path.basename(str(name or "").replace("\\", "/"))
+    name = "".join(c for c in name if c.isprintable() and c not in '"<>|:*?')
+    return name.strip(" .")[:120] or "file"
+
+
+async def attach_file(bucket, item_id: str, raw_path: str, mime: str, filename: str = "") -> dict | None:
+    """Attach an uploaded file (it's consumed: moved or deleted). A photo or a
+    video is processed; anything else is kept as it is, as a file (downloaded,
+    never shown inline). Raises ValueError for a photo that can't be read."""
     from .webchat import make_image
     os.makedirs(bucket.media_dir, exist_ok=True)
     mime = (mime or "").lower()
@@ -155,7 +163,17 @@ async def attach_file(bucket, item_id: str, raw_path: str, mime: str) -> dict | 
                 return None
             _spawn(_finish_video(bucket, item_id, att["id"], keep, name))
             return att
-        raise ValueError("Only photos and videos can be attached.")
+        name = _name() + ".dat"
+        dest = os.path.join(bucket.media_dir, name)
+        size = os.path.getsize(raw_path)
+        shutil.move(raw_path, dest)
+        att = await bucket.add_attachment(item_id, {"kind": "file", "file": name, "thumb": "",
+                                                     "name": clean_filename(filename),
+                                                     "mime": mime or "application/octet-stream",
+                                                     "size": size, "status": "ready"})
+        if att is None:
+            os.remove(dest)
+        return att
     finally:
         if os.path.exists(raw_path):
             os.remove(raw_path)

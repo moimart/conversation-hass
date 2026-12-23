@@ -158,8 +158,8 @@ async def _upload(state, request: Request, item_id: str, person):
     if not _ID.match(item_id) or state.bucket.get(item_id, person) is None:
         return Response(status_code=404)
     mime = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-    if not mime.startswith(("image/", "video/")):
-        return JSONResponse({"error": "Only photos and videos can be attached."}, status_code=415)
+    from urllib.parse import unquote
+    filename = unquote(request.headers.get("x-filename") or request.query_params.get("name") or "")
     try:
         path = await _save_body(request, state.bucket.media_dir, MAX_UPLOAD)
     except _TooLarge:
@@ -167,7 +167,7 @@ async def _upload(state, request: Request, item_id: str, person):
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     try:
-        att = await attach_file(state.bucket, item_id, path, mime)
+        att = await attach_file(state.bucket, item_id, path, mime, filename)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     if att is None:
@@ -187,6 +187,15 @@ def _media(state, name: str, person):
     item = state.bucket.item_with_media(name) if path else None
     if path is None or (item is not None and not visible(item, person)):
         return Response(status_code=404)
+    if name.endswith(".dat"):
+        # Any other file: always a download, never rendered in PAL's origin.
+        from urllib.parse import quote
+        att = state.bucket.attachment_with_media(name) or {}
+        shown = att.get("name") or "file"
+        return FileResponse(path, media_type="application/octet-stream", headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(shown)}",
+            "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=604800, immutable"})
     return FileResponse(path, media_type="video/mp4" if name.endswith(".mp4") else "image/jpeg",
                         headers={"Cache-Control": "private, max-age=604800, immutable",
                                  "X-Content-Type-Options": "nosniff"})

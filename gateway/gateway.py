@@ -90,7 +90,7 @@ _CHAT_ROUTES = [(m, re.compile(p)) for m, p in (
     ("POST", r"^/api/bucket$"),
     ("PATCH", r"^/api/bucket/b[0-9a-f]{8}$"),
     ("DELETE", r"^/api/bucket/b[0-9a-f]{8}$"),
-    ("GET",  r"^/api/bucket/media/[0-9a-f]{24}(-t)?\.(jpg|mp4)$"),
+    ("GET",  r"^/api/bucket/media/[0-9a-f]{24}(-t)?\.(jpg|mp4|dat)$"),
     ("DELETE", r"^/api/bucket/b[0-9a-f]{8}/media/a[0-9a-f]{8}$"),
     ("GET",  r"^/media/(in|out)-[0-9a-f]{12}(-f\d)?\.(jpg|mp4)$"),
     # PAL's browser, live (the server checks the chat session on each)
@@ -146,7 +146,7 @@ _ALLOWLIST = [
     ("POST",   r"^/api/bucket/organize$",               True,  False),
     ("POST",   r"^/api/bucket/b[0-9a-f]{8}/media$",     True,  False),
     ("DELETE", r"^/api/bucket/b[0-9a-f]{8}/media/a[0-9a-f]{8}$", True, False),
-    ("GET",    r"^/api/bucket/media/[0-9a-f]{24}(-t)?\.(jpg|mp4)$", True, False),
+    ("GET",    r"^/api/bucket/media/[0-9a-f]{24}(-t)?\.(jpg|mp4|dat)$", True, False),
     # The device's own TTS voice (pick from the TTS server's voices).
     # A phone asks online PAL Rounds to open Bluetooth pairing (BLE relay).
     ("POST", r"^/api/satellite/ble_pair$",              True,  False),

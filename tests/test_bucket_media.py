@@ -215,8 +215,9 @@ def routes(store, monkeypatch):
     return rb, st
 
 
-def _req(token=None, body=None, raw=b"", ctype="", query=None):
+def _req(token=None, body=None, raw=b"", ctype="", query=None, extra=None):
     headers = {"authorization": f"Bearer {token}"} if token else {}
+    headers.update(extra or {})
     if ctype:
         headers["content-type"] = ctype
     headers["content-length"] = str(len(raw))
@@ -256,7 +257,6 @@ async def test_route_share_link_then_photo(routes, monkeypatch):
 async def test_route_refusals(routes):
     rb, st = routes
     item = await st.bucket.add("x")
-    assert (await rb.upload_bucket_media(item["id"], _req("full", raw=b"hi", ctype="text/plain"))).status_code == 415
     assert (await rb.upload_bucket_media("bdeadbeef", _req("full", raw=b"hi", ctype="image/png"))).status_code == 404
     assert (await rb.upload_bucket_media(item["id"], _req("watch", raw=b"hi", ctype="image/png"))).status_code == 403
     r = await rb.post_bucket(_req("full", {"url": "http://10.20.30.80:8123/"}))
@@ -406,3 +406,35 @@ def test_parse_seen():
     assert bm.parse_seen('{"description": ""}') is None
     s = bm.parse_seen('{"description": "A bowl of ramen.", "tags": ["Food", 3, ""], "wish": "Cook ramen"}')
     assert s["tags"] == ["food"] and s["wish"] == "Cook ramen" and s["place"] == ""
+
+
+@pytest.mark.asyncio
+async def test_any_other_file_is_kept_and_only_ever_downloaded(routes):
+    """The desktop apps attach PDFs, documents…: stored as-is, named, and served
+    as a download (never inline in PAL's origin)."""
+    rb, st = routes
+    item = await st.bucket.add("Trip papers")
+    r = await rb.upload_bucket_media(item["id"], _req("full", raw=b"%PDF-1.7 hello", ctype="application/pdf",
+                                                      extra={"x-filename": "Flug%20Lissabon%20%C3%A4.pdf"}))
+    assert r.status_code == 202
+    att = json.loads(r.body)["attachment"]
+    assert (att["kind"], att["name"], att["mime"], att["size"]) == ("file", "Flug Lissabon ä.pdf", "application/pdf", 14)
+    assert att["file"].endswith(".dat")
+    resp = await rb.get_bucket_media(att["file"], _req("full"))
+    assert resp.status_code == 200 and resp.media_type == "application/octet-stream"
+    assert resp.headers["content-disposition"].startswith("attachment;")
+    assert "Flug%20Lissabon" in resp.headers["content-disposition"]
+    assert resp.headers["content-security-policy"] == "sandbox"
+    from server.app.bucket_list import attachment_summary
+    assert attachment_summary(st.bucket.get(item["id"])) == ["file: Flug Lissabon ä.pdf (14 bytes)"]
+    # a typed HTML file is a download too, and a hostile name loses its path
+    r = await rb.upload_bucket_media(item["id"], _req("full", raw=b"<script>x</script>", ctype="text/html",
+                                                      query={"name": "../../etc/evil.html"}))
+    att2 = json.loads(r.body)["attachment"]
+    assert att2["name"] == "evil.html"
+    resp = await rb.get_bucket_media(att2["file"], _req("full"))
+    assert resp.media_type == "application/octet-stream"
+    # removing the item removes the stored files
+    path = st.bucket.media_path(att["file"])
+    assert path and await st.bucket.remove(item["id"])
+    assert not os.path.exists(path)

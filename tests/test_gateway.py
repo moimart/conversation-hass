@@ -835,6 +835,7 @@ async def test_no_bucket_shortcut_without_a_chat_path(client, monkeypatch):
     ("DELETE", "/api/bucket/b0123abcd/media/a0123abcd"),
     ("GET", "/api/bucket/media/0123456789abcdef01234567.jpg"),
     ("GET", "/api/bucket/media/0123456789abcdef01234567-t.jpg"),
+    ("GET", "/api/bucket/media/0123456789abcdef01234567.dat"),   # any other file (a download)
 ])
 async def test_bucket_media_routes_need_token(client, method, path):
     cl, state = client

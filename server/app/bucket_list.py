@@ -40,7 +40,7 @@ MAX_TEXT = 300
 MAX_DETAILS = 300
 MAX_CATEGORY = 40
 MAX_ATTACHMENTS = 12
-MEDIA_NAME = re.compile(r"^[0-9a-f]{24}(-t)?\.(jpg|mp4)$")
+MEDIA_NAME = re.compile(r"^[0-9a-f]{24}(-t)?\.(jpg|mp4|dat)$")   # .dat = any other file
 DEFAULT_TIME = "07:00"
 ORGANIZE_MIN_GAP_S = 60          # "organize now" can't be hammered
 
@@ -184,6 +184,13 @@ class BucketList:
                     cats.get(i["category"], len(cats)), i.get("priority") or 9, i.get("order", 0),
                     i["added_at"])
         return [dict(i) for i in sorted(self._visible(person), key=key)]
+
+    def attachment_with_media(self, name: str) -> dict | None:
+        for i in self.data["items"]:
+            for a in i.get("attachments", []):
+                if name == a.get("file"):
+                    return a
+        return None
 
     def item_with_media(self, name: str) -> dict | None:
         """The item a media file belongs to (to check who may see it)."""
@@ -607,7 +614,18 @@ def attachment_summary(item: dict) -> list[str]:
                 bits.append(f"date on it: {ev['title']} {ev['date']} {ev.get('time', '')}".strip())
             bits = [b for b in bits if b]
             out.append(f"{what}: " + "; ".join(bits) if bits else what)
+        elif a["kind"] == "file":
+            out.append(f"file: {a.get('name') or 'a file'} ({file_size(a.get('size') or 0)})")
     return out
+
+
+def file_size(n: int) -> str:
+    n = int(n or 0)
+    if n >= 1024 * 1024:
+        return f"{n / 1024 / 1024:.1f} MB"
+    if n >= 1024:
+        return f"{n // 1024} KB"
+    return f"{n} bytes"
 
 
 def format_list(snap: dict, include_done: bool = False) -> str:

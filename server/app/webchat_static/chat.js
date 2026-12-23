@@ -355,7 +355,7 @@
     }
   }
   // attachments: shared links, photos and videos (media live on PAL, never third-party URLs)
-  const MEDIA_NAME = /^[0-9a-f]{24}(-t)?\.(jpg|mp4)$/;
+  const MEDIA_NAME = /^[0-9a-f]{24}(-t)?\.(jpg|mp4|dat)$/;
   function bkMedia(name) { return MEDIA_NAME.test(name || '') ? 'api/bucket/media/' + name : ''; }
   function safeHttp(url) {
     try { const u = new URL(url); return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : ''; }
@@ -419,11 +419,26 @@
     card.addEventListener('click', (e) => e.stopPropagation());
     return card;
   }
+  function attFile(a) {
+    // Any other file: a download link (served as an attachment, never inline).
+    const href = bkMedia(a.file);
+    const card = el(href ? 'a' : 'div', 'bk-att-link bk-att-file');
+    if (href) { card.href = href; card.download = a.name || 'file'; }
+    card.appendChild(el('div', 'bk-att-file-icon', '▤'));
+    const txt = el('div', 'bk-att-link-text');
+    const n = Number(a.size) || 0;
+    txt.appendChild(el('div', 'bk-att-ltitle', a.name || 'File'));
+    txt.appendChild(el('div', 'bk-att-site', n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' bytes'));
+    card.appendChild(txt);
+    card.addEventListener('click', (e) => e.stopPropagation());
+    return card;
+  }
   function attStrip(atts, compact) {
     const box = el('div', 'bk-atts' + (compact ? ' compact' : ''));
     const links = atts.filter((a) => a && a.kind === 'link');
     const media = atts.filter((a) => a && (a.kind === 'image' || a.kind === 'video'));
     links.slice(0, compact ? 1 : links.length).forEach((a) => box.appendChild(attLink(a)));
+    atts.filter((a) => a && a.kind === 'file').slice(0, compact ? 1 : 99).forEach((a) => box.appendChild(attFile(a)));
     if (media.length) {
       const strip = el('div', 'bk-att-strip');
       const max = compact ? 4 : media.length;

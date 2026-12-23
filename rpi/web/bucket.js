@@ -89,7 +89,7 @@ export function mountBucket(root) {
        only. Mobile: fetched with the Bearer header into object URLs (like the
        conversation log's images — no token in URLs), tap to open full screen. */
 
-    const MEDIA_NAME = /^[0-9a-f]{24}(-t)?\.(jpg|mp4)$/;
+    const MEDIA_NAME = /^[0-9a-f]{24}(-t)?\.(jpg|mp4|dat)$/;
     const blobUrls = new Map();          // name -> Promise<object URL>
 
     function mediaPath(name) {
@@ -202,12 +202,49 @@ export function mountBucket(root) {
         return card;
     }
 
+    function fmtSize(n) {
+        n = Number(n) || 0;
+        if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+        if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+        return `${n} bytes`;
+    }
+
+    // Any other file (a PDF, a document…): its name and size; on the apps a tap
+    // saves / opens it (fetched with the token, so no token in a URL).
+    function buildFile(a) {
+        const card = document.createElement(isMobile ? "button" : "div");
+        card.className = "batt-link batt-file";
+        const icon = span("batt-file-icon", "▤");
+        const txt = document.createElement("div");
+        txt.className = "batt-link-text";
+        txt.appendChild(span("batt-ltitle", a.name || "File"));
+        txt.appendChild(span("batt-site", fmtSize(a.size)));
+        card.append(icon, txt);
+        if (isMobile) {
+            card.type = "button";
+            card.addEventListener("click", (e) => {
+                e.stopPropagation();
+                mediaUrl(a.file).then((u) => {
+                    if (!u) return;
+                    const link = document.createElement("a");
+                    link.href = u;
+                    link.download = a.name || "file";
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                }).catch(() => {});
+            });
+        }
+        return card;
+    }
+
     function buildAttachments(atts) {
         const box = document.createElement("div");
         box.className = "batt";
         const links = atts.filter((a) => a.kind === "link");
         const media = atts.filter((a) => a.kind === "image" || a.kind === "video");
         for (const a of links) box.appendChild(buildLink(a));
+        for (const a of atts.filter((x) => x.kind === "file")) box.appendChild(buildFile(a));
         if (media.length) {
             const strip = document.createElement("div");
             strip.className = "batt-strip" + (media.length === 1 ? " is-single" : "");
