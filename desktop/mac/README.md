@@ -10,6 +10,11 @@ A menu-bar satellite (no Dock icon). Pair it like a phone: Settings → address
   which comes to the front, and PAL says it out loud (switch off in Settings). A
   ringing alarm shows there with Stop / Snooze.
 
+- **Open PAL** (menu bar): the PAL window — the full satellite screen, the same as
+  the phone app: the orb, chat, the bucket list, voice notes, the activity log,
+  talking by voice. It stays loaded while hidden: it is this Mac's connection to
+  PAL, and the popups get their answers and alarms through it.
+
 Both shortcuts can be changed in Settings. The token is kept in the Keychain.
 
 ## Build

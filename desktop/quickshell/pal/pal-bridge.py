@@ -18,6 +18,9 @@ commands, bucket list items with their files.
                                                     ones under the paste folder deleted
     {"op": "alarm_stop", "alarm_id", "action": "stop" | "snooze"}
     {"op": "speak", "on": bool}                      say replies out loud (saved)
+    {"op": "window"}                                 open (or raise) the PAL window: the
+                                                     satellite screen (web/, built from
+                                                     mobile/www) in a Chromium app window
   out (stdout):
     {"type": "status", "paired", "connected", "name", "home", "gateway", "speak"}
     {"type": "found", "home"}
@@ -43,6 +46,10 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import functools
+import http.server as httpserver
+import threading
 
 import websockets
 
@@ -202,6 +209,93 @@ async def handle(raw: str) -> None:
 
 player = None
 
+# ---- the PAL window -------------------------------------------------------------------------
+# The phone app's satellite screen, served from web/ on 127.0.0.1 (a secure
+# context, so the mic works) and shown in a Chromium app window with its own
+# profile. boot.html hands it this computer's pairing, then loads the app.
+# While the window is open it holds the satellite connection (same device), so
+# answers show and play there; when it closes, ours takes over again.
+WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+PROFILE = os.path.join(os.path.dirname(CONFIG), "web-profile")
+web_server = None
+window_proc = None
+
+
+class _Web(httpserver.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def do_GET(self):
+        if self.path.split("?")[0] == "/boot.html":
+            home = clean(cfg.get("home"))
+            conf = {"serverBaseUrl": home, "wsUrl": home.replace("http", "ws", 1) + "/ws/ui",
+                    "gatewayBaseUrl": clean(cfg.get("gateway")), "serverName": "PAL"}
+            page = ("<!doctype html><meta charset=utf-8><script>"
+                    f"localStorage.setItem('CapacitorStorage.hal.config.v1', {json.dumps(json.dumps(conf))});"
+                    f"localStorage.setItem('CapacitorStorage.hal.device.token', {json.dumps(cfg.get('token', ''))});"
+                    "location.replace('index.html');</script>").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
+        super().do_GET()
+
+
+def web_port() -> int:
+    global web_server
+    if web_server is None:
+        handler = functools.partial(_Web, directory=WEB_DIR)
+        web_server = httpserver.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=web_server.serve_forever, daemon=True).start()
+    return web_server.server_address[1]
+
+
+def browser() -> str | None:
+    for b in ("chromium", "google-chrome-stable", "google-chrome", "brave", "microsoft-edge-stable"):
+        if shutil.which(b):
+            return b
+    return None
+
+
+def open_window() -> str:
+    global window_proc
+    if not paired():
+        return "Pair this computer with PAL first."
+    if not os.path.isfile(os.path.join(WEB_DIR, "index.html")):
+        return "The PAL window isn't installed (run install.sh)."
+    if window_proc and window_proc.poll() is None:
+        subprocess.run(["hyprctl", "dispatch", "focuswindow", "class:pal"], capture_output=True)
+        return ""
+    b = browser()
+    if not b:
+        return "The PAL window needs Chromium (or Chrome)."
+    os.makedirs(PROFILE, mode=0o700, exist_ok=True)
+    url = f"http://127.0.0.1:{web_port()}/boot.html"
+    window_proc = subprocess.Popen([b, f"--app={url}", f"--user-data-dir={PROFILE}", "--class=pal",
+                                    "--autoplay-policy=no-user-gesture-required", "--window-size=1100,720",
+                                    "--no-first-run", "--no-default-browser-check"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return ""
+
+
+async def watch_window():
+    """When the window closes, reconnect our socket so replies come here again."""
+    while True:
+        await asyncio.sleep(2)
+        if window_proc is not None and window_proc.poll() is not None and getattr(watch_window, "open", False):
+            watch_window.open = False
+            if ws_conn is not None:
+                await ws_conn.close()          # socket_loop reconnects at once
+            wake.set()
+        elif window_proc is not None and window_proc.poll() is None:
+            watch_window.open = True
+
 
 def play(path: str) -> None:
     global player
@@ -306,6 +400,9 @@ async def run_op(m: dict) -> None:
             if ws_conn is not None:
                 await ws_conn.send(json.dumps({"type": "alarm_stop", "alarm_id": m.get("alarm_id"),
                                                "action": m.get("action") or "stop"}))
+        elif op == "window":
+            msg = await asyncio.to_thread(open_window)
+            result(not msg, msg)
         elif op == "speak":
             cfg["speak"] = bool(m.get("on"))
             save(cfg)
@@ -322,6 +419,7 @@ async def main():
     reader = asyncio.StreamReader()
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
     asyncio.create_task(socket_loop())
+    asyncio.create_task(watch_window())
     status()
     while True:
         line = await reader.readline()

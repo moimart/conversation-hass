@@ -619,9 +619,11 @@ cd desktop && ./install.sh
 
 ### 5b. (Optional) PAL on your Mac or Linux desktop
 
-Two satellite apps with global shortcuts: one popup adds to the bucket list
-(text, pasted pictures, files), the other talks to PAL and brings the answer
-forward (shown and spoken; alarms with Stop / Snooze).
+Two satellite apps: the PAL window (the phone app's satellite screen: orb, chat,
+bucket list, voice notes, activity log, voice) plus global shortcuts for two
+popups: one adds to the bucket list (text, pasted pictures, files), the other
+talks to PAL and brings the answer forward (shown and spoken; alarms with
+Stop / Snooze).
 
 - **Mac:** `desktop/mac` — a menu-bar app (⌥⌘B note, ⌥⌘P command). See
   [desktop/mac/README.md](desktop/mac/README.md).

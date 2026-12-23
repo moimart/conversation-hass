@@ -7,7 +7,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)/pal"
 mkdir -p ~/.config/quickshell
 ln -sfn "$here" ~/.config/quickshell/pal
-for t in qs python3 wl-paste zenity pw-play avahi-browse; do
+# The PAL window = the phone app's satellite screen (mobile/www, which bundles rpi/web).
+( cd "$here/../../../mobile" && npm run build >/dev/null ) && rm -rf "$here/web" && cp -R "$here/../../../mobile/www" "$here/web"
+for t in qs python3 wl-paste zenity pw-play avahi-browse chromium; do
   command -v "$t" >/dev/null || echo "missing: $t"
 done
 python3 -c "import websockets" 2>/dev/null || echo "missing: python websockets (python-websockets)"

@@ -33,6 +33,15 @@ ShellRoot {
         mode = (!paired && m !== "") ? "settings" : m;
     }
 
+    function openWindow(): void {
+        if (!paired) {
+            mode = "settings";
+            return;
+        }
+        mode = "";
+        send({ op: "window" });
+    }
+
     function send(obj: var): void {
         bridge.write(JSON.stringify(obj) + "\n");
     }
@@ -83,6 +92,10 @@ ShellRoot {
             found(m.home);
             break;
         case "result":
+            if (m.op === "window" && !m.ok) {
+                lines = lines.concat([{ who: "note", text: m.message, image: "" }]);
+                mode = "command";
+            }
             if (m.op === "command" && !m.ok) {
                 busy = false;
                 lines = lines.concat([{ who: "note", text: m.message, image: "" }]);
@@ -163,8 +176,15 @@ ShellRoot {
         description: "PAL: tell PAL something"
         onPressed: root.show(root.mode === "command" ? "" : "command")
     }
+    GlobalShortcut {
+        appid: "pal"
+        name: "window"
+        description: "PAL: open the PAL window (chat, bucket list, notes…)"
+        onPressed: root.openWindow()
+    }
     IpcHandler {
         target: "pal"
+        function window(): void { root.openWindow(); }
         function note(): void { root.show("note"); }
         function command(): void { root.show("command"); }
         function settings(): void { root.mode = "settings"; }

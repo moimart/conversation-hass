@@ -165,6 +165,13 @@ FocusScope {
                         opacity: 0.7
                     }
                 }
+                MButton {
+                    theme: p.theme
+                    kind: "text"
+                    icon: "open_in_new"
+                    implicitWidth: 40
+                    onClicked: p.app.openWindow()
+                }
                 Text {
                     visible: !p.app.connected
                     text: "cloud_off"

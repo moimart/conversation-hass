@@ -112,6 +112,13 @@ FocusScope {
                 }
                 MButton {
                     theme: p.theme
+                    kind: "tonal"
+                    icon: "open_in_new"
+                    text: "Open the PAL window"
+                    onClicked: p.app.openWindow()
+                }
+                MButton {
+                    theme: p.theme
                     kind: "text"
                     icon: "link_off"
                     text: "Unpair"
@@ -162,7 +169,7 @@ FocusScope {
             Layout.fillWidth: true
         }
         Label {
-            text: "Shortcuts: bind the global shortcuts pal:note and pal:command in Hyprland, or run\n`qs -c pal ipc call pal note|command|settings` from any keybind."
+            text: "Shortcuts: bind the global shortcuts pal:note, pal:command and pal:window in Hyprland, or run\n`qs -c pal ipc call pal note|command|window|settings` from any keybind."
             font.pixelSize: 12
             opacity: 0.8
             wrapMode: Text.Wrap

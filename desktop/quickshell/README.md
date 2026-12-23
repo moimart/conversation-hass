@@ -11,6 +11,11 @@ Quickshell config (`qs -c pal`), so it never touches the shell itself.
   back in this popup, which comes forward with the keyboard, and PAL says it out
   loud (switch that off in settings). A ringing alarm shows here with Stop / Snooze.
 
+- **The PAL window:** the full satellite screen, the same as the phone app — the
+  orb, chat, the bucket list, voice notes, the activity log, talking by voice. It
+  opens in a Chromium app window (own profile); while it's open it is this
+  computer's connection to PAL, so answers show and play there.
+
 ## Install
 
 ```bash
@@ -27,9 +32,10 @@ Hyprland global shortcuts (the popups toggle):
 ```
 bind = SUPER ALT, B, global, pal:note
 bind = SUPER ALT, P, global, pal:command
+bind = SUPER ALT, O, global, pal:window
 ```
 
-Any other compositor or launcher: `qs -c pal ipc call pal note|command|settings|hide`.
+Any other compositor or launcher: `qs -c pal ipc call pal note|command|window|settings|hide`.
 
 ## How it works
 

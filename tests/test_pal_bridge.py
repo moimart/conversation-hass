@@ -72,3 +72,28 @@ def test_token_file_is_private_and_never_in_status(bridge, capsys):
     bridge.status()
     st = lines(capsys)[0]
     assert st["paired"] is True and "secret-token" not in json.dumps(st)
+
+
+def test_window_server_hands_the_pairing_to_the_satellite_screen(bridge, tmp_path, monkeypatch):
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<html>satellite</html>")
+    monkeypatch.setattr(bridge, "WEB_DIR", str(web))
+    bridge.cfg.update(home="http://10.20.30.185:8765", gateway="https://pal.example", token="tok-123")
+    port = bridge.web_port()
+    import urllib.request
+    boot = urllib.request.urlopen(f"http://127.0.0.1:{port}/boot.html").read().decode()
+    assert "CapacitorStorage.hal.device.token" in boot and '"tok-123"' in boot
+    assert "ws://10.20.30.185:8765/ws/ui" in boot and "https://pal.example" in boot
+    assert "location.replace('index.html')" in boot
+    assert urllib.request.urlopen(f"http://127.0.0.1:{port}/index.html").read() == b"<html>satellite</html>"
+    assert bridge.web_server.server_address[0] == "127.0.0.1"     # never on the LAN
+    bridge.web_server.shutdown()
+
+
+def test_window_needs_pairing_and_the_bundle(bridge, monkeypatch, tmp_path):
+    bridge.cfg.clear()
+    assert "Pair" in bridge.open_window()
+    bridge.cfg.update(home="http://x:8765", token="t")
+    monkeypatch.setattr(bridge, "WEB_DIR", str(tmp_path / "missing"))
+    assert "install.sh" in bridge.open_window()
