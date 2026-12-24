@@ -54,11 +54,27 @@ def test_renumbering_onto_another_phones_number_is_refused(tmp_path):
         b.save("Kitchen", "103")
 
 
-@pytest.mark.parametrize("number", ["+49 30 1234567", "030 1234 5678"])
-def test_numbers_outside_the_house_are_refused_for_now(tmp_path, number):
+@pytest.mark.parametrize("number,stored", [
+    ("+49 30 1234567", "0049301234567"),
+    ("0049 151 2345 6789", "00491512345678" + "9"),
+    ("030 1234 5678", "03012345678"),
+])
+def test_outside_numbers_are_saved_as_dialled(tmp_path, number, stored):
     b = Phonebook(tmp_path / "pb.json")
-    with pytest.raises(PhonebookError, match="outside the house"):
-        b.save("Grandma", number)
+    e, what = b.save("Grandma", number)
+    assert what == "added" and e["number"] == stored
+    assert b.find("grandma")[0]["number"] == stored
+    assert b.find(number)[0]["name"] == "Grandma"
+
+
+@pytest.mark.parametrize("number,why", [
+    ("0900 123456", "Premium"), ("0190 123456", "Premium"), ("11833", "Premium"),
+    ("1234567", "area code"), ("12ab", "isn't a phone number"), ("+49 12", "isn't"),
+])
+def test_premium_and_incomplete_outside_numbers_are_refused(tmp_path, number, why):
+    b = Phonebook(tmp_path / "pb.json")
+    with pytest.raises(PhonebookError, match=why):
+        b.save("Shop", number)
     assert b.all() == []
 
 
@@ -168,7 +184,8 @@ def test_forward_by_extension_and_refusals(tmp_path):
     phone.register_call(call)
     assert "extension 103" in run(fns["forward_call"]({"to": "103"}))
     assert "calling from" in run(fns["forward_call"]({"to": "101"}))
-    assert "outside the house" in run(fns["forward_call"]({"to": "+49 30 1234567"}))
+    assert "0 0 4 9 3 0 1 2 3 4 5 6 7" in run(fns["forward_call"]({"to": "+49 30 1234567"}))
+    assert "Premium" in run(fns["forward_call"]({"to": "0900 123456"}))
     assert "don't know" in run(fns["forward_call"]({"to": "the garage"}))
 
 
@@ -333,6 +350,9 @@ def test_missed_greeting_names_the_phone(tmp_path):
     assert missed_greeting(state, "102") == "Nobody answered at extension 102. Anything else?"
     state.phonebook.save("Kitchen", "102")
     assert missed_greeting(state, "102") == "Nobody answered at Kitchen. Anything else?"
+    assert missed_greeting(state, "0049301234567") == "Nobody answered at 0 0 4 9 3 0 1 2 3 4 5 6 7. Anything else?"
+    state.phonebook.save("Grandma", "+49 30 1234567")
+    assert missed_greeting(state, "0049301234567") == "Nobody answered at Grandma. Anything else?"
 
 
 def test_gateway_does_not_proxy_the_forward_route():

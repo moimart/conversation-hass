@@ -136,7 +136,8 @@ def _put_through(state, o: str, target: str) -> str:
 def missed_greeting(state, number: str) -> str:
     book = getattr(state, "phonebook", None)
     name = book.name_for(number) if book is not None else ""
-    where = name or f"extension {''.join(c for c in number if c.isdigit())[:6]}"
+    from .phonebook import spoken
+    where = name or spoken("".join(c for c in number if c.isdigit())[:17])
     return f"Nobody answered at {where}. Anything else?"
 
 

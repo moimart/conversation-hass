@@ -2,9 +2,10 @@
 
 PAL learns entries little by little ("the kitchen phone is 102", "this is the
 office phone"), and uses them to put a call through ("put me through to the
-kitchen"). For now it holds the house's own extensions only — short numbers
-the PBX dials itself; numbers outside the house need a line to the outside
-world first and are refused.
+kitchen"). It holds the house's own extensions (short numbers the PBX dials
+itself) and outside numbers, which go out over the house's outside line:
+national ("030 …") or international ("0049 …" / "+49 …", stored as "00…").
+Premium-rate and directory numbers are refused, as the PBX blocks them too.
 
 Store: `runtime/phonebook.json` — {"entries": [{id, name, number, aliases,
 note, added_by, added_at, updated_at}]}. Shared by the household.
@@ -29,7 +30,11 @@ MAX_ENTRIES = 200
 MAX_NAME = 60
 MAX_NOTE = 200
 MAX_ALIASES = 8
-_INTERNAL = re.compile(r"^\d{1,6}$")
+_INTERNAL = re.compile(r"^[1-9]\d{0,5}$")     # 0… is the outside line
+# Outside numbers as the PBX dials them: national 0…, international 00….
+_OUTSIDE = re.compile(r"^(0[1-9]\d{4,14}|00[1-9]\d{5,14})$")
+# Premium-rate and directory prefixes (the PBX's dialplan blocks them too).
+_BLOCKED = ("0900", "0137", "0138", "0190", "118")
 _FILLER = re.compile(r"\b(the|a|an|my|our|phone|telephone|handset|line|extension|ext)\b", re.I)
 
 
@@ -41,24 +46,44 @@ def clean_number(number) -> str:
     """Digits of an extension ("1 0 2", "ext. 102" → "102"); "" if none."""
     s = str(number or "").strip()
     s = re.sub(r"(?i)^\s*(ext(ension)?\.?|x)\s*", "", s)
-    return re.sub(r"[\s\-./()]", "", s)
+    s = re.sub(r"[\s\-./()]", "", s)
+    if s.startswith("+") and s[1:].isdigit():
+        s = "00" + s[1:]                    # +49 … is dialled as 0049 …
+    return s
 
 
 def is_internal(number: str) -> bool:
     return bool(_INTERNAL.match(number or ""))
 
 
+def is_outside(number: str) -> bool:
+    return bool(_OUTSIDE.match(number or ""))
+
+
+def spoken(number: str) -> str:
+    """How a reply names a number: "extension 102", or an outside number
+    digit by digit ("0 0 4 9 …") so the voice reads it like a phone number."""
+    if is_internal(number):
+        return f"extension {number}"
+    return " ".join(number)
+
+
 def check_number(number) -> str:
-    """The cleaned extension, or PhonebookError with a sentence to say."""
+    """The cleaned extension or outside number, or PhonebookError with a
+    sentence to say."""
     n = clean_number(number)
     if not n:
-        raise PhonebookError("Which number? Say the phone's extension.")
-    if not is_internal(n):
-        if re.fullmatch(r"\+?\d{7,16}", n):
-            raise PhonebookError("Only the house's own phones for now: calls outside "
-                                 "the house aren't set up yet.")
-        raise PhonebookError(f"'{number}' isn't a phone extension.")
-    return n
+        raise PhonebookError("Which number? Say the phone's extension or number.")
+    if n.startswith(_BLOCKED):
+        raise PhonebookError("Premium-rate and directory numbers can't be called from here.")
+    if is_internal(n):
+        return n
+    if is_outside(n):
+        return n
+    if n.isdigit() and len(n) >= 7:
+        raise PhonebookError(f"'{number}' isn't a number the outside line can call: "
+                             "it needs the area code (0…) or the country code (00… or +…).")
+    raise PhonebookError(f"'{number}' isn't a phone number.")
 
 
 def key(name: str) -> str:
@@ -216,7 +241,7 @@ class Phonebook:
             listing = ", ".join(
                 f"{e['name']} {e['number']}" + (f" (also {', '.join(e['aliases'])})" if e.get("aliases") else "")
                 for e in entries)
-            parts.append(f"House phonebook (phone extensions): {listing}.")
+            parts.append(f"House phonebook (house extensions and outside numbers): {listing}.")
         ext = origin[len(PHONE_PREFIX):]
         known = self.name_for(ext)
         if known:
