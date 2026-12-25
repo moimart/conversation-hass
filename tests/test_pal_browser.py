@@ -172,7 +172,8 @@ async def test_config_and_relay_include_the_browser(monkeypatch):
             pass
     relay = ExtRelay(client_factory=C)
     await relay.sync([])
-    assert made == [{"url": "http://pal-browser:8931/mcp", "transport": "http", "headers": {}}]
+    assert made == [{"url": "http://pal-browser:8931/mcp", "transport": "http", "headers": {},
+                     "auth": "headers", "name": "pal_browser"}]
     for taken in ("browser", "pal_browser"):
         with pytest.raises(ha.ServerError):
             ha.clean_server({"name": taken, "url": "http://x/mcp"})

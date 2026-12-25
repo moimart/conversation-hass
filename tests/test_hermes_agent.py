@@ -17,7 +17,7 @@ def test_clean_server_accepts_url_servers():
     s = ha.clean_server({"name": "GitHub", "url": "https://api.example.com/mcp",
                          "headers": {"Authorization": "Bearer x"}, "include": "search_*, get_issue"})
     assert s == {"name": "github", "url": "https://api.example.com/mcp", "transport": "http",
-                 "enabled": True, "headers": {"Authorization": "Bearer x"},
+                 "auth": "headers", "enabled": True, "headers": {"Authorization": "Bearer x"},
                  "include": ["search_*", "get_issue"], "exclude": []}
 
 
@@ -416,7 +416,8 @@ async def test_relayed_server_through_agent_mcp_puts_pictures_in_the_chat():
     relay = ExtRelay(client_factory=lambda spec: made.append(spec) or Upstream(spec))
     await relay.sync([{"name": "caelestia", "url": "http://desk:8095/mcp", "headers": {"Authorization": "Bearer t"}},
                       {"name": "off", "url": "http://x/mcp", "enabled": False}])
-    assert made == [{"url": "http://desk:8095/mcp", "transport": "http", "headers": {"Authorization": "Bearer t"}}]
+    assert made == [{"url": "http://desk:8095/mcp", "transport": "http", "headers": {"Authorization": "Bearer t"},
+                     "auth": "headers", "name": "caelestia"}]
     shown, noted = [], []
 
     class Sink:

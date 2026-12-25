@@ -286,6 +286,12 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
         <option value="http">Streamable HTTP</option>
         <option value="sse">SSE</option>
       </select>
+      <label for="f-auth">Sign-in</label>
+      <select id="f-auth">
+        <option value="headers">None, or a key in the headers below</option>
+        <option value="oauth">Sign in at the service (OAuth)</option>
+      </select>
+      <div class="hint hidden" id="f-auth-hint" style="margin-top:6px;color:var(--text-dim);font-size:13px">Save the server, then press <b>Sign in</b> next to it: the service's own sign-in page opens, and PAL keeps the sign-in from then on.</div>
       <label>Headers <span style="text-transform:none;letter-spacing:0">(e.g. Authorization — values are stored on PAL and never shown again)</span></label>
       <div id="f-headers"></div>
       <button class="icon-btn" id="f-addh" style="margin-top:8px">+ Header</button>
@@ -356,9 +362,13 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
           <input type="checkbox" ${s.enabled ? 'checked' : ''} ${s.builtin ? 'disabled' : ''} data-toggle="${esc(s.name)}"><span></span>
         </label>
         <div class="srv-main">
-          <div class="srv-name mono">${esc(s.name)}${s.builtin ? '<span class="chip">built in</span>' : `<span class="chip">${s.transport === 'sse' ? 'SSE' : 'HTTP'}</span>`}</div>
+          <div class="srv-name mono">${esc(s.name)}${s.builtin ? '<span class="chip">built in</span>' : `<span class="chip">${s.transport === 'sse' ? 'SSE' : 'HTTP'}</span>`}${
+            s.auth === 'oauth' ? `<span class="chip">${s.oauth && s.oauth.signed_in ? 'signed in' : 'needs sign-in'}</span>` : ''}</div>
           <div class="srv-url">${esc(s.url)}</div>
         </div>
+        ${s.auth === 'oauth' ? (s.oauth && s.oauth.signed_in
+            ? `<button class="icon-btn" data-signout="${esc(s.name)}">Sign out</button>`
+            : `<button class="icon-btn" data-signin="${esc(s.name)}">Sign in</button>`) : ''}
         ${s.builtin ? `<button class="icon-btn" data-test="${esc(s.name)}">Tools</button>`
                     : `<button class="icon-btn" data-edit="${esc(s.name)}">Edit</button>`}
       </div>`).join('');
@@ -389,6 +399,8 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     $('f-name').value = s ? s.name : '';
     $('f-url').value = s ? s.url : '';
     $('f-transport').value = s ? s.transport : 'http';
+    $('f-auth').value = s && s.auth === 'oauth' ? 'oauth' : 'headers';
+    $('f-auth-hint').classList.toggle('hidden', $('f-auth').value !== 'oauth');
     $('f-include').value = s ? (s.include || []).join(', ') : '';
     $('f-exclude').value = s ? (s.exclude || []).join(', ') : '';
     $('f-headers').innerHTML = '';
@@ -407,7 +419,7 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     });
     const enabled = editing ? (servers.find(s => s.name === editing) || {}).enabled !== false : true;
     return { name: $('f-name').value.trim().toLowerCase(), url: $('f-url').value.trim(),
-             transport: $('f-transport').value, headers, enabled,
+             transport: $('f-transport').value, auth: $('f-auth').value, headers, enabled,
              include: $('f-include').value, exclude: $('f-exclude').value };
   }
 
@@ -417,7 +429,10 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
     box.innerHTML = res.ok
       ? `<b>Connected</b> — ${res.tools.length} tool${res.tools.length === 1 ? '' : 's'}:<br>` +
         res.tools.map(t => `<span class="tag mono">${esc(t)}</span>`).join('')
-      : `<b style="color:var(--accent)">Could not connect</b> — ${esc(res.error)}`;
+      : res.needs_sign_in
+        ? `<b style="color:var(--accent)">This server needs you to sign in.</b> Sign-in is now set to the service's own sign-in: save, then press <b>Sign in</b>.`
+        : `<b style="color:var(--accent)">Could not connect</b> — ${esc(res.error)}`;
+    if (!res.ok && res.needs_sign_in) { $('f-auth').value = 'oauth'; $('f-auth-hint').classList.remove('hidden'); }
   }
 
   function applied(res, what) {
@@ -428,6 +443,10 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
   $('add').onclick = () => openEditor(null);
   $('ed-close').onclick = () => $('editor').classList.add('hidden');
   $('f-addh').onclick = () => headerRow();
+  $('f-auth').onchange = () => $('f-auth-hint').classList.toggle('hidden', $('f-auth').value !== 'oauth');
+  // back from signing in (the callback tab tells us, or we just get focus again)
+  window.addEventListener('message', (ev) => { if (ev.data === 'pal-oauth') load(); });
+  window.addEventListener('focus', () => { if (servers.some(s => s.auth === 'oauth')) load(); });
   $('refresh').onclick = load;
 
   $('f-test').onclick = async () => {
@@ -463,6 +482,17 @@ textarea.persona { min-height: 260px; resize: vertical; font-size: 13.5px; line-
   $('servers').addEventListener('click', async (ev) => {
     const t = ev.target;
     if (t.dataset.edit) openEditor(servers.find(s => s.name === t.dataset.edit));
+    if (t.dataset.signin) {
+      const tab = window.open('', '_blank');       // opened now, inside the click, so it isn't blocked
+      try {
+        const res = await api('POST', '/api/agent/servers/' + encodeURIComponent(t.dataset.signin) + '/oauth/start');
+        if (tab) tab.location = res.url; else location.href = res.url;
+      } catch (e) { if (tab) tab.close(); toast(e.message, true); }
+    }
+    if (t.dataset.signout) {
+      try { applied(await api('POST', '/api/agent/servers/' + encodeURIComponent(t.dataset.signout) + '/oauth/signout'), 'Signed out'); await load(); }
+      catch (e) { toast(e.message, true); }
+    }
     if (t.dataset.test) {
       t.disabled = true;
       try {

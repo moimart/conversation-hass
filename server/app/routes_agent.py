@@ -19,6 +19,10 @@ route needs a token.
     PUT    /api/agent/servers/{name}          (same body; empty header value = keep the stored one)
     DELETE /api/agent/servers/{name}
     POST   /api/agent/servers/test            {url, transport, headers[, name]}
+    POST   /api/agent/servers/{name}/oauth/start   → {url}: open it to sign in at the service
+    POST   /api/agent/servers/{name}/oauth/signout
+    GET    /api/agent/oauth/callback          the service sends the browser back here
+                                              (no token: the one-use `state` is the proof)
 
 The same page carries PAL's other settings that HA and the apps don't show
 (settings.py): listening & replies, persona, phone calls, kiosk.
@@ -215,6 +219,11 @@ async def update_server(name: str, request: Request):
         return _err(409, f"a server named {new['name']!r} already exists")
     servers = [new if s["name"] == name else s for s in servers]
     ha.save_servers(servers)
+    from . import mcp_oauth_client
+    if new["auth"] != "oauth" or new["url"] != old["url"]:
+        mcp_oauth_client.get().forget(name)         # a different service: sign in again
+    elif new["name"] != name:
+        mcp_oauth_client.get().store.rename(name, new["name"])
     log.info(f"agent: MCP server {name!r} updated")
     return {"server": ha.public_server(new), **await _apply(state)}
 
@@ -228,6 +237,9 @@ async def delete_server(name: str, request: Request):
     if not any(s["name"] == name for s in servers):
         return _err(404, "no such server")
     ha.save_servers([s for s in servers if s["name"] != name])
+    from . import mcp_oauth_client
+    await mcp_oauth_client.get().sign_out(name)
+    mcp_oauth_client.get().forget(name)
     log.info(f"agent: MCP server {name!r} removed")
     return {"deleted": name, **await _apply(state)}
 
@@ -251,9 +263,84 @@ async def test_server(request: Request):
                 raw["name"] = "probe"
             s = ha.clean_server(raw)
             url, transport, headers = s["url"], s["transport"], s["headers"]
+            if s["auth"] == "oauth" and old is not None and old.get("url") == url:
+                from . import mcp_oauth_client
+                tok, _ = await mcp_oauth_client.get().access_token(name)
+                if tok:
+                    headers = {**headers, "Authorization": f"Bearer {tok}"}
     except ha.ServerError as e:
         return _err(400, str(e))
-    return await ha.probe_mcp(url, transport, headers)
+    res = await ha.probe_mcp(url, transport, headers)
+    if not res["ok"] and "Authorization" not in headers:
+        from . import mcp_oauth_client
+        res["needs_sign_in"] = await mcp_oauth_client.get().needs_sign_in(url)
+    return res
+
+
+def _callback_url(request: Request) -> str:
+    return str(request.base_url).rstrip("/") + "/api/agent/oauth/callback"
+
+
+@router.post("/api/agent/servers/{name}/oauth/start")
+async def oauth_start(name: str, request: Request):
+    state = _authorize(request)
+    if isinstance(state, Response):
+        return state
+    s = next((s for s in ha.load_servers() if s["name"] == name), None)
+    if s is None:
+        return _err(404, "no such server")
+    if s.get("auth") != "oauth":
+        return _err(400, "this server isn't set to sign in")
+    from . import mcp_oauth_client
+    try:
+        url = await mcp_oauth_client.get().start(name, s["url"], _callback_url(request))
+    except mcp_oauth_client.OAuthError as e:
+        return _err(400, str(e))
+    except Exception as e:
+        log.warning(f"agent: sign-in to {name!r} failed to start: {e}")
+        return _err(502, "couldn't reach the server's sign-in")
+    return {"url": url}
+
+
+@router.post("/api/agent/servers/{name}/oauth/signout")
+async def oauth_signout(name: str, request: Request):
+    state = _authorize(request)
+    if isinstance(state, Response):
+        return state
+    from . import mcp_oauth_client
+    await mcp_oauth_client.get().sign_out(name)
+    return {"signed_out": name, **await _apply(state)}
+
+
+_DONE_PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>PAL</title><body style="font:16px system-ui;background:#111;color:#eee;display:grid;place-items:center;min-height:90vh">
+<div style="max-width:28em;text-align:center"><h2>{title}</h2><p>{text}</p>
+<p><a style="color:#8cf" href="/settings">Back to PAL's settings</a></p></div>
+<script>try{{window.opener&&window.opener.postMessage('pal-oauth','*')}}catch(e){{}}</script>"""
+
+
+@router.get("/api/agent/oauth/callback")
+async def oauth_callback(request: Request):
+    from .main import _get_state
+    from . import mcp_oauth_client
+    q = request.query_params
+    if q.get("error"):
+        msg = html.escape((q.get("error_description") or q.get("error"))[:200])
+        return HTMLResponse(_DONE_PAGE.format(title="Not signed in", text=f"The service said: {msg}"), 400)
+    try:
+        name = await mcp_oauth_client.get().finish(q.get("state", ""), q.get("code", ""), q.get("iss", ""))
+    except mcp_oauth_client.OAuthError as e:
+        return HTMLResponse(_DONE_PAGE.format(title="Not signed in", text=html.escape(str(e))), 400)
+    except Exception as e:
+        log.warning(f"agent: sign-in callback failed: {e}")
+        return HTMLResponse(_DONE_PAGE.format(title="Not signed in",
+                                              text="The service couldn't be reached to finish signing in."), 502)
+    res = await _apply(_get_state(request.app))
+    text = (f"PAL is signed in to <b>{html.escape(name)}</b>; its tools are ready."
+            if res.get("applied") else
+            f"PAL is signed in to <b>{html.escape(name)}</b>, but the agent didn't restart: "
+            f"{html.escape(str(res.get('error')))}")
+    return HTMLResponse(_DONE_PAGE.format(title="Signed in", text=text + " You can close this tab."))
 
 
 # --- PAL settings (settings.py) ----------------------------------------------

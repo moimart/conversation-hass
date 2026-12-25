@@ -45,6 +45,7 @@ PAL_SERVER = "pal"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 URL_RE = re.compile(r"^https?://[^\s]+$")
 TRANSPORTS = ("http", "sse")
+AUTH_MODES = ("headers", "oauth")          # oauth = sign in at the service (mcp_oauth_client.py)
 MAX_SERVERS = 30
 
 # Hermes' built-in toolsets PAL turns off for its API-server agent. Everything
@@ -127,7 +128,10 @@ def clean_server(raw: dict) -> dict:
             raise ServerError(f"{key}: tool names / globs only")
         return out
 
-    return {"name": name, "url": url, "transport": transport,
+    auth = str(raw.get("auth") or "headers").strip().lower()
+    if auth not in AUTH_MODES:
+        raise ServerError("auth must be headers or oauth")
+    return {"name": name, "url": url, "transport": transport, "auth": auth,
             "enabled": bool(raw.get("enabled", True)), "headers": clean_headers,
             "include": _globs("include"), "exclude": _globs("exclude")}
 
@@ -161,8 +165,12 @@ def save_servers(servers: list[dict], path: str | None = None) -> None:
 
 def public_server(s: dict) -> dict:
     """A server for the page: header VALUES are never sent back."""
-    return {**s, "headers": {k: "" for k in s.get("headers", {})},
-            "header_names": sorted(s.get("headers", {}))}
+    out = {**s, "headers": {k: "" for k in s.get("headers", {})},
+           "header_names": sorted(s.get("headers", {}))}
+    if s.get("auth") == "oauth":
+        from . import mcp_oauth_client
+        out["oauth"] = mcp_oauth_client.get().status(s["name"])
+    return out
 
 
 def merge_headers(new: dict, old: dict | None) -> dict:

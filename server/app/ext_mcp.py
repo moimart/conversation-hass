@@ -2,7 +2,8 @@
 
 Hermes doesn't connect to them directly: it connects to
 `/agent-mcp/ext/<name>/mcp` (agent_mcp.py), and PAL forwards each call to the
-real server with the stored headers. So every tool call — PAL's own or a
+real server with the stored headers (or, for a server you sign in to, a
+current OAuth access token — mcp_oauth_client.py). So every tool call — PAL's own or a
 user server's — passes through PAL: pictures a tool returns (a desktop
 screenshot, a camera frame) land in the web chat, entity / calendar cards see
 the call, and the secrets in the headers never reach Hermes' config.
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 log = logging.getLogger("hal.ext_mcp")
 
@@ -18,17 +20,26 @@ log = logging.getLogger("hal.ext_mcp")
 class ExtRelay:
     """name → a live MCP client for each enabled user server."""
 
-    def __init__(self, client_factory=None):
+    def __init__(self, client_factory=None, oauth=None):
         from .mcp_client import MCPClient
         self._factory = client_factory or (lambda spec: MCPClient(
             server_url=spec["url"], headers=spec.get("headers"), transport=spec.get("transport", "http")))
+        self._oauth = oauth
+        self._expires: dict[str, int] = {}
         self.specs: dict[str, dict] = {}
         self.clients: dict[str, object] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
     @staticmethod
     def _spec(s: dict) -> dict:
-        return {"url": s["url"], "transport": s.get("transport", "http"), "headers": dict(s.get("headers") or {})}
+        return {"url": s["url"], "transport": s.get("transport", "http"), "headers": dict(s.get("headers") or {}),
+                "auth": s.get("auth", "headers"), "name": s.get("name", "")}
+
+    def oauth(self):
+        if self._oauth is None:
+            from . import mcp_oauth_client
+            self._oauth = mcp_oauth_client.get()
+        return self._oauth
 
     async def sync(self, servers: list[dict]) -> None:
         """Follow the saved list: connect new / changed servers, drop removed ones."""
@@ -58,9 +69,20 @@ class ExtRelay:
         lock = self._locks.setdefault(name, asyncio.Lock())
         async with lock:
             c = self.clients.get(name)
-            if c is not None and getattr(c, "connected", False):
+            exp = self._expires.get(name, 0)
+            fresh = not exp or exp - time.time() > 60
+            if c is not None and getattr(c, "connected", False) and fresh:
                 return c
             await self._drop(name)
+            if spec.get("auth") == "oauth":
+                token, exp = await self.oauth().access_token(name)
+                if not token:
+                    log.warning(f"[ext-mcp] {name}: not signed in (settings page → Sign in)")
+                    return None
+                spec = {**spec, "headers": {**spec["headers"], "Authorization": f"Bearer {token}"}}
+                self._expires[name] = exp
+            else:
+                self._expires.pop(name, None)
             c = self._factory(spec)
             try:
                 await c.connect(timeout=20)
